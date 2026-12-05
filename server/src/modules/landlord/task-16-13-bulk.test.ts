@@ -65,6 +65,13 @@ async function createPending(opts: { land?: boolean; landDetails?: Record<string
      VALUES ($1, $2, NULL, $3, $4, 'KES', 'per_property', 'monthly', 'active', $5)`,
     [propertyId, opts.land ? 'land' : 'property', opts.land ? 'sale' : 'rent', opts.land ? 5000000 : 45000, ownerId],
   );
+  for (let index = 0; index < 2; index += 1) {
+    await pool.query(
+      `INSERT INTO property_media (property_id, type, url, public_id, mime_type, sort_order, uploaded_by)
+       VALUES ($1, 'image', $2, $3, 'image/jpeg', $4, $5)`,
+      [propertyId, `https://example.test/bulk-${seq}-${index}.jpg`, `bulk-${seq}-${index}`, index, ownerId],
+    );
+  }
   return listing.rows[0].id as string;
 }
 

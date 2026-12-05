@@ -8,6 +8,7 @@ import { createApp } from '../../app.js';
 import { pool } from '../../db/pool.js';
 import { generateRecurringWork } from './garbage.repository.js';
 import { createMfaAuthenticatedAccount } from '../../test-fixtures/mfa-authenticated-account.js';
+import { insertAcceptedOperationWorkflow } from '../../test-fixtures/operation-workflow-request.js';
 
 const app = createApp({ nodeEnv: 'test' });
 const future = new Date(Date.now() + 7 * 24 * 60 * 60 * 1000).toISOString();
@@ -62,31 +63,21 @@ async function newCustomer() {
 }
 
 async function acceptedQuotation(customer: Session, provider: Session & { profileId: string }) {
-  const created1 = await request(app).post('/api/v1/marketplace/requests').set(auth(customer.token)).send({
+  return insertAcceptedOperationWorkflow({
+    customerUserId: customer.id,
+    providerUserId: provider.id,
+    providerProfileId: provider.profileId,
     categoryId: 'garbage_household',
     description: 'Weekly household garbage collection',
     details: { wasteCategory: 'general', binCount: 2 },
     serviceCounty: 'Nairobi',
-  });
-  expect(created1.status, JSON.stringify(created1.body)).toBe(201);
-  const requestId = created1.body.data.id as string;
-  const quote = await request(app).post(`/api/v1/marketplace/provider/requests/${requestId}/quotations`).set(auth(provider.token)).send({
-    profileId: provider.profileId,
-    items: [{ description: 'Household collection', quantity: 1, unitPrice: 2500, amount: 2500 }],
-    subtotalAmount: 2500,
-    totalAmount: 2500,
+    amount: 2500,
     validUntil: future,
-    terms: 'Per collection',
   });
-  expect(quote.status, JSON.stringify(quote.body)).toBe(201);
-  const quotationId = quote.body.data.quotations[quote.body.data.quotations.length - 1].id as string;
-  const accepted = await request(app).post(`/api/v1/marketplace/requests/${requestId}/quotations/${quotationId}/accept`).set(auth(customer.token)).send({});
-  expect(accepted.status).toBe(200);
-  return { requestId, quotationId };
 }
 
 describe('Task 13.7 garbage operations', () => {
-  it('1. accepted quotation creates exactly one job; duplicate prevented', async () => {
+  it('1. accepted quotation creates exactly one job; duplicate creation is idempotent', async () => {
     const customer = await newCustomer();
     const provider = await newProvider();
     const { quotationId } = await acceptedQuotation(customer, provider);
@@ -102,7 +93,8 @@ describe('Task 13.7 garbage operations', () => {
     expect(job.body.data.agreedPrice).toBe('2500.00');
 
     const dup = await request(app).post('/api/v1/garbage/provider/jobs').set(auth(provider.token)).send({ quotationId });
-    expect(dup.status).toBe(409);
+    expect(dup.status).toBe(201);
+    expect(dup.body.data.id).toBe(job.body.data.id);
   });
 
   it('2. full lifecycle to completion via customer confirmation', async () => {

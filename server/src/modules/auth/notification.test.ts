@@ -12,6 +12,7 @@ import * as authRepository from './auth.repository.js';
 import { encryptSecret } from './crypto.js';
 
 const app = createApp({ nodeEnv: 'test' });
+const fixtureUserIds: string[] = [];
 const testTotpSecret = 'JBSWY3DPEHPK3PXPJBSWY3DPEHPK3PXP';
 
 let userAId: string;
@@ -41,6 +42,7 @@ async function registerAndLogin(email: string): Promise<{ id: string; token: str
 
   const user = await pool.query('SELECT id FROM users WHERE email = $1', [email]);
   const userId = user.rows[0].id;
+  fixtureUserIds.push(userId);
 
   const method = await authRepository.createMfaMethod(userId, 'totp', 'Notification test fixture', true, {});
   await authRepository.updateMfaMethod(method.id, { isVerified: true });
@@ -104,15 +106,23 @@ async function createNotificationForUser(
 }
 
 async function cleanupTestData(): Promise<void> {
-  await pool.query('DELETE FROM notification_recipients');
-  await pool.query('DELETE FROM notification_delivery_attempts');
-  await pool.query('DELETE FROM notification_dead_letters');
-  await pool.query('DELETE FROM notifications');
-  await pool.query('DELETE FROM saved_searches');
-  await pool.query('DELETE FROM search_alert_deduplication');
-  await pool.query('DELETE FROM user_roles WHERE role_id = (SELECT id FROM roles WHERE name = \'house_seeker\')');
-  await pool.query('DELETE FROM user_login_identities');
-  await pool.query('DELETE FROM users');
+  if (fixtureUserIds.length === 0) return;
+  const userIds = [...fixtureUserIds];
+  const notifications = await pool.query<{ id: string }>(
+    'SELECT id FROM notifications WHERE user_id = ANY($1::uuid[])',
+    [userIds],
+  );
+  const notificationIds = notifications.rows.map((notification) => notification.id);
+  await pool.query('DELETE FROM notification_recipients WHERE notification_id = ANY($1::uuid[])', [notificationIds]);
+  await pool.query('DELETE FROM notification_delivery_attempts WHERE notification_id = ANY($1::uuid[])', [notificationIds]);
+  await pool.query('DELETE FROM notification_dead_letters WHERE notification_id = ANY($1::uuid[])', [notificationIds]);
+  await pool.query('DELETE FROM notifications WHERE user_id = ANY($1::uuid[])', [userIds]);
+  await pool.query('DELETE FROM search_alert_deduplication WHERE user_id = ANY($1::uuid[])', [userIds]);
+  await pool.query('DELETE FROM saved_searches WHERE user_id = ANY($1::uuid[])', [userIds]);
+  await pool.query('DELETE FROM user_roles WHERE user_id = ANY($1::uuid[])', [userIds]);
+  await pool.query('DELETE FROM user_login_identities WHERE user_id = ANY($1::uuid[])', [userIds]);
+  await pool.query('DELETE FROM users WHERE id = ANY($1::uuid[])', [userIds]);
+  fixtureUserIds.length = 0;
 }
 
 beforeEach(async () => {

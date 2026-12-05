@@ -9,6 +9,7 @@ import request from 'supertest';
 import { createApp } from '../../app.js';
 import { pool } from '../../db/pool.js';
 import { createMfaAuthenticatedAccount } from '../../test-fixtures/mfa-authenticated-account.js';
+import { insertAcceptedOperationWorkflow } from '../../test-fixtures/operation-workflow-request.js';
 
 const app = createApp({ nodeEnv: 'test' });
 const future = new Date(Date.now() + 7 * 24 * 60 * 60 * 1000).toISOString();
@@ -58,38 +59,31 @@ async function newProvider(categoryId = 'roofing', domain = 'roofing') {
   return { id, token, profileId };
 }
 
-async function newCustomer() {
-  const { id, token } = await registerUser('tenant');
+async function newCustomer(role = 'tenant') {
+  const { id, token } = await registerUser(role);
   created.users.push(id);
   return { id, token };
 }
 
-async function acceptedQuotation(customer: Session, provider: Session & { profileId: string }, categoryId = 'roofing', domain = 'roofing', details: Record<string, unknown> = {}) {
-  const created1 = await request(app).post('/api/v1/marketplace/requests').set(auth(customer.token)).send({
+async function acceptedQuotation(customer: Session, provider: Session & { profileId: string }, categoryId = 'roofing', details: Record<string, unknown> = {}) {
+  return insertAcceptedOperationWorkflow({
+    customerUserId: customer.id,
+    providerUserId: provider.id,
+    providerProfileId: provider.profileId,
     categoryId,
     description: 'Request for finishing service at my property',
     details,
     serviceCounty: 'Nairobi',
+    amount: 20000,
+    validUntil: future,
   });
-  expect(created1.status, JSON.stringify(created1.body)).toBe(201);
-  const requestId = created1.body.data.id as string;
-  const quote = await request(app).post(`/api/v1/marketplace/provider/requests/${requestId}/quotations`).set(auth(provider.token)).send({
-    profileId: provider.profileId,
-    items: [{ description: 'Finishing work', quantity: 1, unitPrice: 20000, amount: 20000 }],
-    subtotalAmount: 20000, totalAmount: 20000, validUntil: future, terms: 'On completion',
-  });
-  expect(quote.status, JSON.stringify(quote.body)).toBe(201);
-  const quotationId = quote.body.data.quotations[quote.body.data.quotations.length - 1].id as string;
-  const accepted = await request(app).post(`/api/v1/marketplace/requests/${requestId}/quotations/${quotationId}/accept`).set(auth(customer.token)).send({});
-  expect(accepted.status).toBe(200);
-  return { requestId, quotationId };
 }
 
 describe('Task 13.15 finishing & building services operations', () => {
   it('1. accepted quotation creates exactly one job (idempotent)', async () => {
     const customer = await newCustomer();
     const provider = await newProvider();
-    const { quotationId } = await acceptedQuotation(customer, provider, 'roofing', 'roofing', { roofType: 'pitched', jobType: 'repair', approximateAreaSqM: 40 });
+    const { quotationId } = await acceptedQuotation(customer, provider, 'roofing', { roofType: 'pitched', jobType: 'repair', approximateAreaSqM: 40 });
     const job = await request(app).post('/api/v1/finishing-operations/provider/jobs').set(auth(provider.token)).send({ quotationId });
     expect(job.status, JSON.stringify(job.body)).toBe(201);
     expect(job.body.data.status).toBe('confirmed');
@@ -261,11 +255,9 @@ describe('Task 13.15 finishing & building services operations', () => {
     expect(bad.status).toBe(409);
   });
 
-  it('9. Finishing saved locations are owner-scoped', async () => {
-    const customer = await newCustomer();
+  it('9. Personal marketplace saved locations are owner-scoped', async () => {
+    const customer = await newCustomer('house_seeker');
     const other = await newCustomer();
-    const provider = await newProvider();
-    const { quotationId } = await acceptedQuotation(customer, provider);
     const foreignLocation = await pool.query<{ id: string }>(
       `INSERT INTO saved_locations
          (user_id, location_type, latitude, longitude, formatted_address, county, city, location_source)
@@ -274,9 +266,9 @@ describe('Task 13.15 finishing & building services operations', () => {
       [other.id],
     );
     const job = await request(app).post('/api/v1/marketplace/requests').set(auth(customer.token)).send({
-      categoryId: 'roofing',
-      description: 'Repair the roof',
-      details: { roofType: 'pitched', jobType: 'repair', approximateAreaSqM: 40 },
+      categoryId: 'tv_installation',
+      description: 'Install a TV stand',
+      details: { tvQuantity: 1, installationType: 'stand' },
       savedLocationId: foreignLocation.rows[0]!.id,
     });
     expect(job.status).toBe(403);
@@ -289,9 +281,9 @@ describe('Task 13.15 finishing & building services operations', () => {
       [customer.id],
     );
     const own = await request(app).post('/api/v1/marketplace/requests').set(auth(customer.token)).send({
-      categoryId: 'roofing',
-      description: 'Repair the roof',
-      details: { roofType: 'pitched', jobType: 'repair', approximateAreaSqM: 40 },
+      categoryId: 'tv_installation',
+      description: 'Install a TV stand',
+      details: { tvQuantity: 1, installationType: 'stand' },
       savedLocationId: ownLocation.rows[0]!.id,
     });
     expect(own.status).toBe(201);

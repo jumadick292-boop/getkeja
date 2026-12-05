@@ -5,6 +5,7 @@ import { pool } from '../../db/pool.js';
 import { createMfaAuthenticatedAccount } from '../../test-fixtures/mfa-authenticated-account.js';
 
 const app = createApp({ nodeEnv: 'test' });
+const fixtureUserIds: string[] = [];
 
 let seekerUserId: string;
 let seekerToken: string;
@@ -23,6 +24,7 @@ async function registerAndLogin(role: string): Promise<{ id: string; token: stri
     legacyRole: role,
     provisionedRoles: [role],
   });
+  fixtureUserIds.push(account.id);
   await pool.query(
     `INSERT INTO user_profiles (user_id, phone_number) VALUES ($1, $2)
      ON CONFLICT (user_id) DO UPDATE SET phone_number = EXCLUDED.phone_number`,
@@ -65,6 +67,13 @@ async function createPublishedPropertyAndListing(ownerId: string): Promise<{ pro
 }
 
 async function cleanupTestData(): Promise<void> {
+  if (fixtureUserIds.length === 0) return;
+  const userIds = [...fixtureUserIds];
+  const properties = await pool.query<{ id: string }>(
+    'SELECT id FROM properties WHERE created_by = ANY($1::uuid[])',
+    [userIds],
+  );
+  const propertyIds = properties.rows.map((property) => property.id);
   await pool.query('ALTER TABLE listing_moderation_reviews DISABLE TRIGGER trg_listing_moderation_immutable');
   await pool.query('DELETE FROM listing_reports');
   await pool.query('DELETE FROM saved_searches');
@@ -91,19 +100,29 @@ async function cleanupTestData(): Promise<void> {
   await pool.query('DELETE FROM enquiry_assignments');
   await pool.query('DELETE FROM property_enquiries');
   await pool.query('DELETE FROM listing_status_history');
-  await pool.query('DELETE FROM property_listings');
-  await pool.query('DELETE FROM units');
-  await pool.query('DELETE FROM property_ownerships');
-  await pool.query('DELETE FROM properties');
+  await pool.query('DELETE FROM property_listings WHERE property_id = ANY($1::uuid[])', [propertyIds]);
+  await pool.query(
+    `DELETE FROM utility_billing_allocations
+     WHERE tenant_id IN (SELECT id FROM tenants WHERE property_id = ANY($1::uuid[]))`,
+    [propertyIds],
+  );
+  await pool.query(
+    'DELETE FROM tenancy_participants WHERE tenancy_id IN (SELECT id FROM tenancies WHERE property_id = ANY($1::uuid[]))',
+    [propertyIds],
+  );
+  await pool.query('DELETE FROM tenants WHERE property_id = ANY($1::uuid[])', [propertyIds]);
+  await pool.query('DELETE FROM tenancies WHERE property_id = ANY($1::uuid[])', [propertyIds]);
+  await pool.query('DELETE FROM units WHERE property_id = ANY($1::uuid[])', [propertyIds]);
+  await pool.query('DELETE FROM property_ownerships WHERE property_id = ANY($1::uuid[])', [propertyIds]);
+  await pool.query('DELETE FROM properties WHERE id = ANY($1::uuid[])', [propertyIds]);
   await pool.query('ALTER TABLE listing_moderation_reviews ENABLE TRIGGER trg_listing_moderation_immutable');
-  await pool.query(`DELETE FROM user_roles WHERE role_id IN ('landlord', 'house_seeker', 'tenant')`);
-  await pool.query(`DELETE FROM users WHERE email LIKE 'test%@example.com'`);
-  await pool.query(`DELETE FROM refresh_tokens WHERE user_id IN (SELECT id FROM users WHERE email LIKE 'mfa-fixture-%@example.invalid')`);
-  await pool.query(`DELETE FROM sessions WHERE user_id IN (SELECT id FROM users WHERE email LIKE 'mfa-fixture-%@example.invalid')`);
-  await pool.query(`DELETE FROM user_roles WHERE user_id IN (SELECT id FROM users WHERE email LIKE 'mfa-fixture-%@example.invalid')`);
-  await pool.query(`DELETE FROM user_profiles WHERE user_id IN (SELECT id FROM users WHERE email LIKE 'mfa-fixture-%@example.invalid')`);
-  await pool.query(`DELETE FROM user_login_identities WHERE user_id IN (SELECT id FROM users WHERE email LIKE 'mfa-fixture-%@example.invalid')`);
-  await pool.query(`DELETE FROM users WHERE email LIKE 'mfa-fixture-%@example.invalid'`);
+  await pool.query('DELETE FROM refresh_tokens WHERE user_id = ANY($1::uuid[])', [userIds]);
+  await pool.query('DELETE FROM sessions WHERE user_id = ANY($1::uuid[])', [userIds]);
+  await pool.query('DELETE FROM user_roles WHERE user_id = ANY($1::uuid[])', [userIds]);
+  await pool.query('DELETE FROM user_profiles WHERE user_id = ANY($1::uuid[])', [userIds]);
+  await pool.query('DELETE FROM user_login_identities WHERE user_id = ANY($1::uuid[])', [userIds]);
+  await pool.query('DELETE FROM users WHERE id = ANY($1::uuid[])', [userIds]);
+  fixtureUserIds.length = 0;
 }
 
 beforeEach(async () => {

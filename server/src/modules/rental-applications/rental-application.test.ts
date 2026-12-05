@@ -10,6 +10,7 @@ import { proposalIdempotencyKey } from '../auth/transactional-outbox.service.js'
 import { createMfaAuthenticatedAccount } from '../../test-fixtures/mfa-authenticated-account.js';
 
 const app = createApp({ nodeEnv: 'test' });
+const fixtureUserIds: string[] = [];
 
 let landlordToken: string;
 let landlordUserId: string;
@@ -28,6 +29,7 @@ async function registerAndLogin(role: string): Promise<{ id: string; token: stri
     legacyRole: role,
     provisionedRoles: role === 'house_seeker' ? [] : [role],
   });
+  fixtureUserIds.push(account.id);
   await pool.query(
     `INSERT INTO user_profiles (user_id, phone_number) VALUES ($1, $2)
       ON CONFLICT (user_id) DO UPDATE SET phone_number = EXCLUDED.phone_number`,
@@ -70,6 +72,13 @@ async function createProperty(ownerId: string): Promise<void> {
 }
 
 async function cleanup(): Promise<void> {
+  if (fixtureUserIds.length === 0) return;
+  const userIds = [...fixtureUserIds];
+  const properties = await pool.query<{ id: string }>(
+    'SELECT id FROM properties WHERE created_by = ANY($1::uuid[])',
+    [userIds],
+  );
+  const propertyIds = properties.rows.map((property) => property.id);
   await pool.query('ALTER TABLE listing_moderation_reviews DISABLE TRIGGER trg_listing_moderation_immutable');
   await pool.query('DELETE FROM notification_delivery_attempts');
   await pool.query('DELETE FROM notification_recipients');
@@ -83,22 +92,30 @@ async function cleanup(): Promise<void> {
   await pool.query('DELETE FROM rental_proposal_versions');
   await pool.query('DELETE FROM rental_proposals');
   await pool.query('DELETE FROM rental_billing_schedules');
-  await pool.query('DELETE FROM tenants');
-  await pool.query('DELETE FROM tenancies');
+  await pool.query(
+    `DELETE FROM utility_billing_allocations
+     WHERE tenant_id IN (SELECT id FROM tenants WHERE property_id = ANY($1::uuid[]))`,
+    [propertyIds],
+  );
+  await pool.query(
+    'DELETE FROM tenancy_participants WHERE tenancy_id IN (SELECT id FROM tenancies WHERE property_id = ANY($1::uuid[]))',
+    [propertyIds],
+  );
+  await pool.query('DELETE FROM tenants WHERE property_id = ANY($1::uuid[])', [propertyIds]);
+  await pool.query('DELETE FROM tenancies WHERE property_id = ANY($1::uuid[])', [propertyIds]);
   await pool.query('DELETE FROM property_assignments');
-  await pool.query('DELETE FROM property_listings');
+  await pool.query('DELETE FROM property_listings WHERE property_id = ANY($1::uuid[])', [propertyIds]);
   await pool.query('ALTER TABLE listing_moderation_reviews ENABLE TRIGGER trg_listing_moderation_immutable');
-  await pool.query('DELETE FROM units');
-  await pool.query('DELETE FROM property_ownerships');
-  await pool.query('DELETE FROM properties');
-  await pool.query(`DELETE FROM user_roles WHERE role_id IN ('landlord', 'house_seeker', 'caretaker')`);
-  await pool.query(`DELETE FROM users WHERE email LIKE 'test%@example.com'`);
-  await pool.query(`DELETE FROM refresh_tokens WHERE user_id IN (SELECT id FROM users WHERE email LIKE 'mfa-fixture-%@example.invalid')`);
-  await pool.query(`DELETE FROM sessions WHERE user_id IN (SELECT id FROM users WHERE email LIKE 'mfa-fixture-%@example.invalid')`);
-  await pool.query(`DELETE FROM mfa_methods WHERE user_id IN (SELECT id FROM users WHERE email LIKE 'mfa-fixture-%@example.invalid')`);
-  await pool.query(`DELETE FROM user_roles WHERE user_id IN (SELECT id FROM users WHERE email LIKE 'mfa-fixture-%@example.invalid')`);
-  await pool.query(`DELETE FROM user_login_identities WHERE user_id IN (SELECT id FROM users WHERE email LIKE 'mfa-fixture-%@example.invalid')`);
-  await pool.query(`DELETE FROM users WHERE email LIKE 'mfa-fixture-%@example.invalid'`);
+  await pool.query('DELETE FROM units WHERE property_id = ANY($1::uuid[])', [propertyIds]);
+  await pool.query('DELETE FROM property_ownerships WHERE property_id = ANY($1::uuid[])', [propertyIds]);
+  await pool.query('DELETE FROM properties WHERE id = ANY($1::uuid[])', [propertyIds]);
+  await pool.query('DELETE FROM refresh_tokens WHERE user_id = ANY($1::uuid[])', [userIds]);
+  await pool.query('DELETE FROM sessions WHERE user_id = ANY($1::uuid[])', [userIds]);
+  await pool.query('DELETE FROM mfa_methods WHERE user_id = ANY($1::uuid[])', [userIds]);
+  await pool.query('DELETE FROM user_roles WHERE user_id = ANY($1::uuid[])', [userIds]);
+  await pool.query('DELETE FROM user_login_identities WHERE user_id = ANY($1::uuid[])', [userIds]);
+  await pool.query('DELETE FROM users WHERE id = ANY($1::uuid[])', [userIds]);
+  fixtureUserIds.length = 0;
 }
 
 beforeEach(async () => {
@@ -476,9 +493,9 @@ describe('Competing approvals and idempotent onboarding', () => {
 
   it('never creates a tenant merely from submitting an application', async () => {
     await request(app).post(`${ROUTE}/applications`).set(auth(seekerToken)).send(submitBody());
-    const tenants = await pool.query(`SELECT id FROM tenants`);
+    const tenants = await pool.query(`SELECT id FROM tenants WHERE property_id = $1`, [propertyId]);
     expect(tenants.rows.length).toBe(0);
-    const tenancies = await pool.query(`SELECT id FROM tenancies`);
+    const tenancies = await pool.query(`SELECT id FROM tenancies WHERE property_id = $1`, [propertyId]);
     expect(tenancies.rows.length).toBe(0);
   });
 });
@@ -831,9 +848,9 @@ describe('Onboarding preconditions — accepted proposal required', () => {
     expect(approve.body.message).toContain('no accepted or confirmed proposal');
 
     // No tenancy or tenant was created.
-    const tenancies = await pool.query(`SELECT id FROM tenancies`);
+    const tenancies = await pool.query(`SELECT id FROM tenancies WHERE property_id = $1`, [propertyId]);
     expect(tenancies.rows.length).toBe(0);
-    const tenants = await pool.query(`SELECT id FROM tenants`);
+    const tenants = await pool.query(`SELECT id FROM tenants WHERE property_id = $1`, [propertyId]);
     expect(tenants.rows.length).toBe(0);
   });
 
@@ -884,7 +901,10 @@ describe('Onboarding preconditions — accepted proposal required', () => {
     expect(approve.body.onboarding).toBeDefined();
     expect(approve.body.onboarding.tenancyId).toBeTruthy();
 
-    const tenancies = await pool.query(`SELECT id, terms_accepted_at FROM tenancies`);
+    const tenancies = await pool.query(
+      `SELECT id, terms_accepted_at FROM tenancies WHERE property_id = $1`,
+      [propertyId],
+    );
     expect(tenancies.rows.length).toBe(1);
     expect(tenancies.rows[0].terms_accepted_at).not.toBeNull();
   });

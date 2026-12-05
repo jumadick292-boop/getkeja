@@ -113,9 +113,12 @@ jobs:
         env:
           NODE_ENV: test
           PORT: "4000"
-          LOG_LEVEL: silent
+          LOG_LEVEL: warn
           COOKIE_SECRET: ci-only-cookie-secret-for-disposable-tests
           CSRF_SECRET: ci-only-csrf-secret-for-disposable-tests
+          REGISTRATION_RATE_LIMIT_MAX: "1000"
+          LOGIN_PHONE_RATE_LIMIT_MAX: "1000"
+          LOGIN_IP_RATE_LIMIT_MAX: "1000"
         run: |
           npm start > "$RUNNER_TEMP/getkeja-mobile-api.log" 2>&1 &
           echo "$!" > "$RUNNER_TEMP/getkeja-mobile-api.pid"
@@ -138,7 +141,8 @@ jobs:
       - name: Test with coverage
         env:
           NODE_ENV: test
-        run: flutter test --coverage --dart-define=API_BASE_URL=http://127.0.0.1:4000
+        # Live-auth tests share the disposable API and rate-limit state.
+        run: flutter test --concurrency=1 --coverage --dart-define=API_BASE_URL=http://127.0.0.1:4000
 
       - name: Build debug APK
         run: flutter build apk --debug --dart-define=API_BASE_URL=http://127.0.0.1:4000

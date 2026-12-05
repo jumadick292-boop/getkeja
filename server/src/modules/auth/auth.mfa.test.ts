@@ -1,4 +1,4 @@
-import { describe, expect, it, vi, beforeEach, afterEach } from 'vitest';
+import { describe, expect, it, vi, beforeEach } from 'vitest';
 import request from 'supertest';
 import { createHash, createHmac } from 'node:crypto';
 import { createApp } from '../../app.js';
@@ -41,6 +41,7 @@ const TEST_PASSWORD = 'password123';
 const TEST_FIRST_NAME = 'John';
 const TEST_LAST_NAME = 'Doe';
 const TEST_ROLE = 'house_seeker';
+const fixtureUserIds: string[] = [];
 
 async function createVerifiedEmailUser(email: string): Promise<{ id: string; identityId: string }> {
   const registration = await request(app)
@@ -56,6 +57,7 @@ async function createVerifiedEmailUser(email: string): Promise<{ id: string; ide
   expect(registration.status).toBe(201);
   const user = await authRepository.findUserByEmail(email);
   expect(user).toBeDefined();
+  fixtureUserIds.push(user!.id);
   const identities = await authRepository.findLoginIdentitiesByUserId(user!.id);
   const identity = identities.find((i) => i.provider === 'email');
   expect(identity).toBeDefined();
@@ -64,25 +66,33 @@ async function createVerifiedEmailUser(email: string): Promise<{ id: string; ide
   return { id: user!.id, identityId: identity!.id };
 }
 
+async function cleanupTestUsers(): Promise<void> {
+  if (fixtureUserIds.length === 0) return;
+  const userIds = [...fixtureUserIds];
+  await pool.query('DELETE FROM auth_sessions WHERE user_id = ANY($1::uuid[])', [userIds]);
+  await pool.query('DELETE FROM sessions WHERE user_id = ANY($1::uuid[])', [userIds]);
+  await pool.query('DELETE FROM refresh_tokens WHERE user_id = ANY($1::uuid[])', [userIds]);
+  await pool.query('DELETE FROM devices WHERE user_id = ANY($1::uuid[])', [userIds]);
+  await pool.query('DELETE FROM mfa_methods WHERE user_id = ANY($1::uuid[])', [userIds]);
+  await pool.query('DELETE FROM mfa_totp_secrets WHERE user_id = ANY($1::uuid[])', [userIds]);
+  await pool.query('DELETE FROM mfa_recovery_codes WHERE user_id = ANY($1::uuid[])', [userIds]);
+  await pool.query('DELETE FROM mfa_challenges WHERE user_id = ANY($1::uuid[])', [userIds]);
+  await pool.query('DELETE FROM security_events WHERE user_id = ANY($1::uuid[])', [userIds]);
+  await pool.query('DELETE FROM password_reset_tokens WHERE user_id = ANY($1::uuid[])', [userIds]);
+  await pool.query('DELETE FROM user_roles WHERE user_id = ANY($1::uuid[])', [userIds]);
+  await pool.query('DELETE FROM user_login_identities WHERE user_id = ANY($1::uuid[])', [userIds]);
+  await pool.query('DELETE FROM google_identities WHERE user_id = ANY($1::uuid[])', [userIds]);
+  await pool.query('DELETE FROM users WHERE id = ANY($1::uuid[])', [userIds]);
+  fixtureUserIds.length = 0;
+}
+
 function hashLoginOtp(otp: string): string {
   return createHmac('sha256', loadEnv().COOKIE_SECRET).update(otp).digest('hex');
 }
 
 describe('MFA Challenge and Verification', () => {
   beforeEach(async () => {
-    await pool.query('DELETE FROM auth_sessions');
-    await pool.query('DELETE FROM sessions');
-    await pool.query('DELETE FROM refresh_tokens');
-    await pool.query('DELETE FROM devices');
-    await pool.query('DELETE FROM mfa_methods');
-    await pool.query('DELETE FROM mfa_totp_secrets');
-    await pool.query('DELETE FROM mfa_recovery_codes');
-    await pool.query('DELETE FROM mfa_challenges');
-    await pool.query('DELETE FROM security_events');
-    await pool.query('DELETE FROM user_roles');
-    await pool.query('DELETE FROM user_login_identities');
-    await pool.query('DELETE FROM google_identities');
-    await pool.query('DELETE FROM users');
+    await cleanupTestUsers();
   });
 
   const setupUserWithTotp = async (email: string, secret = 'JBSWY3DPEHPK3PXPJBSWY3DPEHPK3PXP') => {
@@ -562,19 +572,7 @@ describe('MFA Management', () => {
   let managementUserId: string;
 
   beforeEach(async () => {
-    await pool.query('DELETE FROM auth_sessions');
-    await pool.query('DELETE FROM sessions');
-    await pool.query('DELETE FROM refresh_tokens');
-    await pool.query('DELETE FROM devices');
-    await pool.query('DELETE FROM mfa_methods');
-    await pool.query('DELETE FROM mfa_totp_secrets');
-    await pool.query('DELETE FROM mfa_recovery_codes');
-    await pool.query('DELETE FROM mfa_challenges');
-    await pool.query('DELETE FROM security_events');
-    await pool.query('DELETE FROM user_roles');
-    await pool.query('DELETE FROM user_login_identities');
-    await pool.query('DELETE FROM google_identities');
-    await pool.query('DELETE FROM users');
+    await cleanupTestUsers();
 
     const email = `mfa-mgmt-${Date.now()}@example.com`;
     const user = await createVerifiedEmailUser(email);
@@ -845,13 +843,7 @@ describe('MFA Management', () => {
 
 describe('Account Recovery', () => {
   beforeEach(async () => {
-    await pool.query('DELETE FROM auth_sessions');
-    await pool.query('DELETE FROM password_reset_tokens');
-    await pool.query('DELETE FROM security_events');
-    await pool.query('DELETE FROM user_roles');
-    await pool.query('DELETE FROM user_login_identities');
-    await pool.query('DELETE FROM google_identities');
-    await pool.query('DELETE FROM users');
+    await cleanupTestUsers();
   });
 
   it('initiates account recovery via email', async () => {
@@ -941,16 +933,7 @@ describe('MFA Enforcement Middleware', () => {
   let enrolledAccessToken: string;
 
   beforeEach(async () => {
-    await pool.query('DELETE FROM auth_sessions');
-    await pool.query('DELETE FROM mfa_methods');
-    await pool.query('DELETE FROM mfa_totp_secrets');
-    await pool.query('DELETE FROM mfa_recovery_codes');
-    await pool.query('DELETE FROM mfa_challenges');
-    await pool.query('DELETE FROM security_events');
-    await pool.query('DELETE FROM user_roles');
-    await pool.query('DELETE FROM user_login_identities');
-    await pool.query('DELETE FROM google_identities');
-    await pool.query('DELETE FROM users');
+    await cleanupTestUsers();
 
     // Create enrolled user and get session
     const email = `enrolled-${Date.now()}@example.com`;

@@ -37,7 +37,7 @@ vi.mock('google-auth-library', () => ({
 const app = createApp({ nodeEnv: 'test' });
 
 const TEST_EMAIL = `test${Date.now()}@example.com`;
-const TEST_PHONE = '+254712345678';
+const TEST_PHONE = `+2547${String(Date.now()).slice(-8)}`;
 const TEST_PASSWORD = 'password123';
 const TEST_FIRST_NAME = 'John';
 const TEST_LAST_NAME = 'Doe';
@@ -47,10 +47,47 @@ let createdUserId: string | null = null;
 let emailVerificationToken: string | null = null;
 let phoneOtp: string | null = null;
 
-async function deleteTestUsers(): Promise<void> {
-  await pool.query('DELETE FROM tenancy_participants');
-  await pool.query('DELETE FROM users');
+async function deleteTestUsers(userIds: string[]): Promise<void> {
+  if (userIds.length === 0) return;
+  await pool.query(
+    'DELETE FROM tenancy_participants WHERE user_id = ANY($1::uuid[]) OR added_by = ANY($1::uuid[])',
+    [userIds],
+  );
+  await pool.query('DELETE FROM auth_sessions WHERE user_id = ANY($1::uuid[])', [userIds]);
+  await pool.query('DELETE FROM sessions WHERE user_id = ANY($1::uuid[])', [userIds]);
+  await pool.query('DELETE FROM refresh_tokens WHERE user_id = ANY($1::uuid[])', [userIds]);
+  await pool.query('DELETE FROM devices WHERE user_id = ANY($1::uuid[])', [userIds]);
+  await pool.query('DELETE FROM mfa_totp_secrets WHERE user_id = ANY($1::uuid[])', [userIds]);
+  await pool.query('DELETE FROM mfa_recovery_codes WHERE user_id = ANY($1::uuid[])', [userIds]);
+  await pool.query('DELETE FROM mfa_methods WHERE user_id = ANY($1::uuid[])', [userIds]);
+  await pool.query('DELETE FROM mfa_challenges WHERE user_id = ANY($1::uuid[])', [userIds]);
+  await pool.query('DELETE FROM email_verification_tokens WHERE user_id = ANY($1::uuid[])', [userIds]);
+  await pool.query('DELETE FROM phone_verification_tokens WHERE user_id = ANY($1::uuid[])', [userIds]);
+  await pool.query('DELETE FROM email_login_otp WHERE user_id = ANY($1::uuid[])', [userIds]);
+  await pool.query('DELETE FROM phone_login_otp WHERE user_id = ANY($1::uuid[])', [userIds]);
+  await pool.query('DELETE FROM password_reset_tokens WHERE user_id = ANY($1::uuid[])', [userIds]);
+  await pool.query('DELETE FROM security_events WHERE user_id = ANY($1::uuid[])', [userIds]);
+  await pool.query('DELETE FROM role_assignments WHERE user_id = ANY($1::uuid[])', [userIds]);
+  await pool.query('DELETE FROM user_roles WHERE user_id = ANY($1::uuid[])', [userIds]);
+  await pool.query('DELETE FROM user_login_identities WHERE user_id = ANY($1::uuid[])', [userIds]);
+  await pool.query('DELETE FROM google_identities WHERE user_id = ANY($1::uuid[])', [userIds]);
+  await pool.query('DELETE FROM users WHERE id = ANY($1::uuid[])', [userIds]);
 }
+
+let existingUserIds = new Set<string>();
+
+beforeEach(async () => {
+  const users = await pool.query<{ id: string }>('SELECT id FROM users');
+  existingUserIds = new Set(users.rows.map(({ id }) => id));
+});
+
+afterEach(async () => {
+  const users = await pool.query<{ id: string }>('SELECT id FROM users');
+  const createdByThisTest = users.rows
+    .map(({ id }) => id)
+    .filter((id) => !existingUserIds.has(id));
+  await deleteTestUsers(createdByThisTest);
+});
 
 async function createVerifiedEmailUser(email: string): Promise<{ id: string; identityId: string }> {
   const registration = await request(app)
@@ -125,15 +162,6 @@ function hashLoginOtp(otp: string): string {
 }
 
 describe('Auth Registration', () => {
-  beforeEach(async () => {
-    await pool.query('DELETE FROM email_verification_tokens');
-    await pool.query('DELETE FROM phone_verification_tokens');
-    await pool.query('DELETE FROM user_roles');
-    await pool.query('DELETE FROM user_login_identities');
-    await pool.query('DELETE FROM google_identities');
-    await deleteTestUsers();
-  });
-
   describe('POST /api/auth/register/email', () => {
     it('should register a new user with email and password', async () => {
       const response = await request(app)
@@ -397,14 +425,6 @@ describe('Auth Registration', () => {
 });
 
 describe('Email Verification', () => {
-  beforeEach(async () => {
-    await pool.query('DELETE FROM email_verification_tokens');
-    await pool.query('DELETE FROM phone_verification_tokens');
-    await pool.query('DELETE FROM user_roles');
-    await pool.query('DELETE FROM user_login_identities');
-    await deleteTestUsers();
-  });
-
   describe('POST /api/auth/verify-email/request', () => {
     it('should send verification email for registered user', async () => {
       const registerResponse = await request(app)
@@ -457,14 +477,6 @@ describe('Email Verification', () => {
 });
 
 describe('Phone Verification', () => {
-  beforeEach(async () => {
-    await pool.query('DELETE FROM email_verification_tokens');
-    await pool.query('DELETE FROM phone_verification_tokens');
-    await pool.query('DELETE FROM user_roles');
-    await pool.query('DELETE FROM user_login_identities');
-    await deleteTestUsers();
-  });
-
   describe('POST /api/auth/verify-phone/request', () => {
     it('should send verification SMS for registered user', async () => {
       await request(app)
@@ -558,15 +570,6 @@ describe('Phone Verification', () => {
 });
 
 describe('Login', () => {
-  beforeEach(async () => {
-    await pool.query('DELETE FROM email_verification_tokens');
-    await pool.query('DELETE FROM phone_verification_tokens');
-    await pool.query('DELETE FROM user_roles');
-    await pool.query('DELETE FROM user_login_identities');
-    await deleteTestUsers();
-    await pool.query('DELETE FROM auth_sessions');
-  });
-
   describe('POST /api/auth/login', () => {
     it('should login with valid email and password', async () => {
       await request(app)
@@ -670,7 +673,10 @@ describe('Login', () => {
 
       const response = await request(app)
         .post('/api/auth/login/phone')
-        .send({ phone: '+254 (712) 345-678', password: TEST_PASSWORD });
+        .send({
+          phone: `+254 (${TEST_PHONE.slice(4, 7)}) ${TEST_PHONE.slice(7, 10)}-${TEST_PHONE.slice(10)}`,
+          password: TEST_PASSWORD,
+        });
 
       expect(response.status).toBe(200);
       expect(response.body.success).toBe(true);
@@ -681,15 +687,6 @@ describe('Login', () => {
 });
 
 describe('Google OAuth', () => {
-  beforeEach(async () => {
-    await pool.query('DELETE FROM email_verification_tokens');
-    await pool.query('DELETE FROM phone_verification_tokens');
-    await pool.query('DELETE FROM user_roles');
-    await pool.query('DELETE FROM user_login_identities');
-    await pool.query('DELETE FROM google_identities');
-    await deleteTestUsers();
-  });
-
   describe('GET /api/auth/google', () => {
     it('should return Google OAuth URL', async () => {
       const response = await request(app)
@@ -935,13 +932,6 @@ describe('authentication recovery rate limits', () => {
 });
 
 describe('Password Reset', () => {
-  beforeEach(async () => {
-    await pool.query('DELETE FROM password_reset_tokens');
-    await pool.query('DELETE FROM user_roles');
-    await pool.query('DELETE FROM user_login_identities');
-    await deleteTestUsers();
-  });
-
   describe('POST /api/auth/forgot-password', () => {
     it('should not expose whether email exists', async () => {
       const response = await request(app)
@@ -1021,15 +1011,6 @@ describe('Password Reset', () => {
 });
 
 describe('Session Management', () => {
-  beforeEach(async () => {
-    await pool.query('DELETE FROM auth_sessions');
-    await pool.query('DELETE FROM email_verification_tokens');
-    await pool.query('DELETE FROM phone_verification_tokens');
-    await pool.query('DELETE FROM user_roles');
-    await pool.query('DELETE FROM user_login_identities');
-    await deleteTestUsers();
-  });
-
   describe('GET /api/auth/me', () => {
     it('should not grant a session before MFA completion', async () => {
       await request(app)
@@ -1106,12 +1087,6 @@ describe('Session Management', () => {
 });
 
 describe('Role Assignment', () => {
-  beforeEach(async () => {
-    await pool.query('DELETE FROM user_roles');
-    await pool.query('DELETE FROM user_login_identities');
-    await deleteTestUsers();
-  });
-
   it('maps legacy provider role input to account type without granting its role', async () => {
     const response = await request(app)
       .post('/api/auth/register/email')
@@ -1153,18 +1128,6 @@ describe('Role Assignment', () => {
 });
 
 describe('Authentication hardening', () => {
-  beforeEach(async () => {
-    await pool.query('DELETE FROM auth_sessions');
-    await pool.query('DELETE FROM email_login_otp');
-    await pool.query('DELETE FROM phone_login_otp');
-    await pool.query('DELETE FROM mfa_challenges');
-    await pool.query('DELETE FROM security_events');
-    await pool.query('DELETE FROM user_roles');
-    await pool.query('DELETE FROM user_login_identities');
-    await pool.query('DELETE FROM google_identities');
-    await deleteTestUsers();
-  });
-
   afterEach(() => {
     vi.unstubAllEnvs();
     vi.unstubAllGlobals();
@@ -1616,12 +1579,6 @@ describe('Authentication hardening', () => {
 });
 
 describe('Concurrent Registration', () => {
-  beforeEach(async () => {
-    await pool.query('DELETE FROM user_roles');
-    await pool.query('DELETE FROM user_login_identities');
-    await deleteTestUsers();
-  });
-
   it('should handle concurrent email registration attempts', async () => {
     const promises = Array(5).fill(null).map(() =>
       request(app)
@@ -1664,13 +1621,6 @@ describe('Concurrent Registration', () => {
 });
 
 describe('OTP Rate Limiting', () => {
-  beforeEach(async () => {
-    await pool.query('DELETE FROM phone_verification_tokens');
-    await pool.query('DELETE FROM user_roles');
-    await pool.query('DELETE FROM user_login_identities');
-    await deleteTestUsers();
-  });
-
   it('should limit OTP requests per phone number', async () => {
     await request(app)
       .post('/api/auth/register/phone')

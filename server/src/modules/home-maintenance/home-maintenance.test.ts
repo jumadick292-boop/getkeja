@@ -8,6 +8,7 @@ import request from 'supertest';
 import { createApp } from '../../app.js';
 import { pool } from '../../db/pool.js';
 import { createMfaAuthenticatedAccount } from '../../test-fixtures/mfa-authenticated-account.js';
+import { insertAcceptedOperationWorkflow } from '../../test-fixtures/operation-workflow-request.js';
 
 const app = createApp({ nodeEnv: 'test' });
 const future = new Date(Date.now() + 7 * 24 * 60 * 60 * 1000).toISOString();
@@ -64,24 +65,17 @@ async function newCustomer() {
 }
 
 async function acceptedQuotation(customer: Session, provider: Session & { profileId: string }) {
-  const created1 = await request(app).post('/api/v1/marketplace/requests').set(auth(customer.token)).send({
+  return insertAcceptedOperationWorkflow({
+    customerUserId: customer.id,
+    providerUserId: provider.id,
+    providerProfileId: provider.profileId,
     categoryId: 'plumbing_general',
     description: 'Kitchen sink is leaking under the cabinet',
     details: { problemType: 'leak', fixture: 'kitchen sink', urgency: 'standard', notes: 'leak under sink' },
     serviceCounty: 'Nairobi',
+    amount: 1500,
+    validUntil: future,
   });
-  expect(created1.status, JSON.stringify(created1.body)).toBe(201);
-  const requestId = created1.body.data.id as string;
-  const quote = await request(app).post(`/api/v1/marketplace/provider/requests/${requestId}/quotations`).set(auth(provider.token)).send({
-    profileId: provider.profileId,
-    items: [{ description: 'Fix leak', quantity: 1, unitPrice: 1500, amount: 1500 }],
-    subtotalAmount: 1500, totalAmount: 1500, validUntil: future, terms: 'On completion',
-  });
-  expect(quote.status, JSON.stringify(quote.body)).toBe(201);
-  const quotationId = quote.body.data.quotations[quote.body.data.quotations.length - 1].id as string;
-  const accepted = await request(app).post(`/api/v1/marketplace/requests/${requestId}/quotations/${quotationId}/accept`).set(auth(customer.token)).send({});
-  expect(accepted.status).toBe(200);
-  return { requestId, quotationId };
 }
 
 describe('Task 13.12 home maintenance operations', () => {

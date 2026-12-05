@@ -16,6 +16,8 @@ vi.mock('../profile/private-document-storage.service.js', () => ({
 import * as tenantRepo from './tenant.repository.js';
 
 const app = createApp({ nodeEnv: 'test' });
+const fixtureUserIds: string[] = [];
+const fixturePropertyIds: string[] = [];
 
 let tenantUserId: string;
 let accessToken: string;
@@ -42,6 +44,7 @@ async function registerAndLogin(role: string): Promise<{ id: string; token: stri
   );
   const user = await pool.query('SELECT id FROM users WHERE email = $1', [email]);
   const userId = user.rows[0].id;
+  fixtureUserIds.push(userId);
   await pool.query(`INSERT INTO user_roles (user_id, role_id) VALUES ($1, 'tenant') ON CONFLICT DO NOTHING`, [userId]);
   const session = await authenticateExistingAccountWithMfa(app, {
     userId,
@@ -61,6 +64,7 @@ async function createTenancyFor(landlordId: string, tenantId: string): Promise<{
     [landlordId],
   );
   const pid = prop.rows[0].id;
+  fixturePropertyIds.push(pid);
   await pool.query(
     `INSERT INTO property_ownerships (property_id, owner_type, user_id, ownership_share, status, created_by)
      VALUES ($1, 'individual', $2, 100, 'active', $2)`, [pid, landlordId],
@@ -88,30 +92,50 @@ async function createTenancyFor(landlordId: string, tenantId: string): Promise<{
 }
 
 async function cleanup(): Promise<void> {
+  if (fixtureUserIds.length === 0) return;
+  const userIds = [...fixtureUserIds];
+  const propertyIds = [...fixturePropertyIds];
   await pool.query('DELETE FROM notification_outbox');
   await pool.query('DELETE FROM tenant_lifecycle_request_history');
   await pool.query('DELETE FROM tenant_lifecycle_requests');
   await pool.query('DELETE FROM property_issue_comments');
   await pool.query('DELETE FROM property_issue_status_history');
   await pool.query('DELETE FROM property_documents');
-  await pool.query('DELETE FROM payment_allocations');
+  await pool.query(
+    `DELETE FROM payment_allocations
+     WHERE invoice_id IN (SELECT id FROM invoices WHERE property_id = ANY($1::uuid[]))`,
+    [propertyIds],
+  );
   await pool.query('DELETE FROM invoice_items');
-  await pool.query('DELETE FROM payment_transactions');
-  await pool.query('DELETE FROM invoices');
+  await pool.query('DELETE FROM payment_transactions WHERE property_id = ANY($1::uuid[])', [propertyIds]);
+  await pool.query('DELETE FROM invoices WHERE property_id = ANY($1::uuid[])', [propertyIds]);
   await pool.query('DELETE FROM message_read_states');
   await pool.query('DELETE FROM message_attachments');
   await pool.query('DELETE FROM messages');
   await pool.query('DELETE FROM conversation_participants');
   await pool.query('DELETE FROM conversations');
   await pool.query('DELETE FROM property_issues');
-  await pool.query('DELETE FROM tenancy_participants');
-  await pool.query('DELETE FROM tenancies');
-  await pool.query('DELETE FROM tenants');
-  await pool.query('DELETE FROM units');
-  await pool.query('DELETE FROM property_ownerships');
-  await pool.query('DELETE FROM properties');
-  await pool.query('DELETE FROM user_roles WHERE role_id = \'tenant\'');
-  await pool.query('DELETE FROM users WHERE email LIKE \'tl%@example.com\'');
+  await pool.query(
+    `DELETE FROM utility_billing_allocations
+     WHERE tenant_id IN (SELECT id FROM tenants WHERE property_id = ANY($1::uuid[]))`,
+    [propertyIds],
+  );
+  await pool.query(
+    `DELETE FROM tenancy_participants
+     WHERE tenancy_id IN (SELECT id FROM tenancies WHERE property_id = ANY($1::uuid[]))`,
+    [propertyIds],
+  );
+  await pool.query('DELETE FROM tenants WHERE property_id = ANY($1::uuid[])', [propertyIds]);
+  await pool.query('DELETE FROM tenancies WHERE property_id = ANY($1::uuid[])', [propertyIds]);
+  await pool.query('DELETE FROM units WHERE property_id = ANY($1::uuid[])', [propertyIds]);
+  await pool.query('DELETE FROM property_ownerships WHERE property_id = ANY($1::uuid[])', [propertyIds]);
+  await pool.query('DELETE FROM properties WHERE id = ANY($1::uuid[])', [propertyIds]);
+  await pool.query('DELETE FROM user_roles WHERE user_id = ANY($1::uuid[])', [userIds]);
+  await pool.query('DELETE FROM user_login_identities WHERE user_id = ANY($1::uuid[])', [userIds]);
+  await pool.query('DELETE FROM users WHERE id = ANY($1::uuid[])', [userIds]);
+  fixtureUserIds.length = 0;
+  fixturePropertyIds.length = 0;
+  propertyId = '';
 }
 
 beforeEach(async () => {

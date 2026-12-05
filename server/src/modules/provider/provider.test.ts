@@ -5,6 +5,10 @@ import { pool } from '../../db/pool.js';
 import { createMfaAuthenticatedAccount } from '../../test-fixtures/mfa-authenticated-account.js';
 
 const app = createApp({ nodeEnv: 'test' });
+const fixturePropertyIds: string[] = [];
+const fixtureUserIds: string[] = [];
+const fixtureProfileIds: string[] = [];
+const fixtureOrganisationIds: string[] = [];
 
 // ---------------------------------------------------------------------------
 // Helpers
@@ -15,6 +19,7 @@ async function registerUser(role = 'tenant'): Promise<{ id: string; token: strin
     legacyRole: role,
     provisionedRoles: role === 'house_seeker' ? [] : [role],
   });
+  fixtureUserIds.push(account.id);
   return { id: account.id, token: account.accessToken };
 }
 
@@ -30,6 +35,7 @@ async function createPropertyWithUnit(userId: string): Promise<{ propertyId: str
     [userId],
   );
   const propertyId = p.rows[0].id;
+  fixturePropertyIds.push(propertyId);
   const u = await pool.query(
     `INSERT INTO units (property_id, unit_number, unit_type, bedrooms, bathrooms, rent_amount, deposit_amount, status, created_by)
      VALUES ($1, 'P-1', 'one_bedroom', 1, 1, 50000, 100000, 'occupied', $2) RETURNING id`,
@@ -72,6 +78,7 @@ async function createProviderProfile(
      VALUES ($1, $2, $3, $4, $5) RETURNING id`,
     [userId, category, opts.orgId ?? null, `Biz ${category}`, opts.status ?? 'approved'],
   );
+  fixtureProfileIds.push(p.rows[0].id);
   return p.rows[0].id;
 }
 
@@ -89,6 +96,7 @@ async function createOrg(userId: string): Promise<string> {
      VALUES ('Prov Org', $1, 'moving_company', 'verified') RETURNING id`,
     [`prov-org-${Date.now()}-${Math.floor(Math.random() * 1e6)}`],
   );
+  fixtureOrganisationIds.push(o.rows[0].id);
   return o.rows[0].id;
 }
 
@@ -182,26 +190,81 @@ describe('Provider domain foundation', () => {
     garbageProviderUser = await registerUser('garbage_provider');
     garbageProviderId = await createGarbageProvider(garbageProviderUser.id);
     await assignGarbage(propertyA.propertyId, propertyA.unitId, garbageProviderId, landlordId);
-  });
+  }, 30_000);
 
   afterAll(async () => {
-    await pool.query('DELETE FROM provider_service_areas');
-    await pool.query('DELETE FROM moving_status_history');
-    await pool.query('DELETE FROM laundry_status_history');
-    await pool.query('DELETE FROM notification_outbox');
-    await pool.query('DELETE FROM moving_requests');
-    await pool.query('DELETE FROM laundry_requests');
-    await pool.query('DELETE FROM garbage_collection_requests');
-    await pool.query('DELETE FROM garbage_provider_assignments');
-    await pool.query('DELETE FROM garbage_providers');
-    await pool.query('DELETE FROM organisation_members');
-    await pool.query('DELETE FROM organisations');
-    await pool.query('DELETE FROM specialized_profiles');
-    await pool.query('DELETE FROM tenancy_participants');
-    await pool.query('DELETE FROM tenants');
-    await pool.query('DELETE FROM tenancies');
-    await pool.query('DELETE FROM units');
-    await pool.query('DELETE FROM properties');
+    await pool.query(
+      'DELETE FROM marketplace_operations_handoffs WHERE provider_profile_id = ANY($1::uuid[])',
+      [fixtureProfileIds],
+    );
+    await pool.query(
+      'DELETE FROM provider_service_areas WHERE specialized_profile_id = ANY($1::uuid[])',
+      [fixtureProfileIds],
+    );
+    await pool.query(
+      'DELETE FROM moving_requests WHERE property_id = ANY($1::uuid[])',
+      [fixturePropertyIds],
+    );
+    await pool.query(
+      'DELETE FROM laundry_requests WHERE property_id = ANY($1::uuid[])',
+      [fixturePropertyIds],
+    );
+    await pool.query(
+      'DELETE FROM garbage_collection_requests WHERE property_id = ANY($1::uuid[])',
+      [fixturePropertyIds],
+    );
+    await pool.query(
+      'DELETE FROM garbage_provider_assignments WHERE property_id = ANY($1::uuid[])',
+      [fixturePropertyIds],
+    );
+    await pool.query(
+      `DELETE FROM garbage_providers
+       WHERE created_by = ANY($1::uuid[])`,
+      [fixtureUserIds],
+    );
+    await pool.query(
+      'DELETE FROM organisation_members WHERE organisation_id = ANY($1::uuid[])',
+      [fixtureOrganisationIds],
+    );
+    await pool.query(
+      'DELETE FROM organisations WHERE id = ANY($1::uuid[])',
+      [fixtureOrganisationIds],
+    );
+    await pool.query(
+      `DELETE FROM specialized_profiles
+       WHERE user_id = ANY($1::uuid[]) OR organisation_id = ANY($2::uuid[])`,
+      [fixtureUserIds, fixtureOrganisationIds],
+    );
+    await pool.query(
+      `DELETE FROM utility_billing_allocations
+       WHERE tenant_id IN (
+         SELECT id FROM tenants WHERE property_id = ANY($1::uuid[])
+       )`,
+      [fixturePropertyIds],
+    );
+    await pool.query(
+      `DELETE FROM tenancy_participants
+       WHERE tenancy_id IN (
+         SELECT id FROM tenancies WHERE property_id = ANY($1::uuid[])
+       )`,
+      [fixturePropertyIds],
+    );
+    await pool.query(
+      'DELETE FROM tenants WHERE property_id = ANY($1::uuid[])',
+      [fixturePropertyIds],
+    );
+    await pool.query(
+      'DELETE FROM tenancies WHERE property_id = ANY($1::uuid[])',
+      [fixturePropertyIds],
+    );
+    await pool.query(
+      'DELETE FROM units WHERE property_id = ANY($1::uuid[])',
+      [fixturePropertyIds],
+    );
+    await pool.query(
+      'DELETE FROM properties WHERE id = ANY($1::uuid[])',
+      [fixturePropertyIds],
+    );
   });
 
   // ---- Tenant request lists ------------------------------------------------

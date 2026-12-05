@@ -83,7 +83,7 @@ async function createPublishedPropertyAndListing(
   );
   const unit = await pool.query(
     `INSERT INTO units (property_id, unit_number, unit_type, bedrooms, bathrooms, rent_amount, deposit_amount, status, amenities, created_by)
-     VALUES ($1, 'C-1', 'one_bedroom', 1, 1, 40000, 80000, 'occupied', '[]'::jsonb, $2)
+     VALUES ($1, 'C-1', 'one_bedroom', 1, 1, 40000, 80000, 'vacant', '[]'::jsonb, $2)
      RETURNING id`,
     [propertyId, ownerId],
   );
@@ -94,6 +94,13 @@ async function createPublishedPropertyAndListing(
      RETURNING id`,
     [propertyId, unitId, ownerId],
   );
+  for (let index = 0; index < 2; index += 1) {
+    await pool.query(
+      `INSERT INTO property_media (property_id, type, url, public_id, mime_type, sort_order, uploaded_by)
+       VALUES ($1, 'image', $2, $3, 'image/jpeg', $4, $5)`,
+      [propertyId, `https://example.test/continuity-${index}.jpg`, `continuity-${propertyId}-${index}`, index, ownerId],
+    );
+  }
   return { propertyId, unitId, listingId: listing.rows[0].id as string };
 }
 

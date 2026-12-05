@@ -9,6 +9,7 @@ import request from 'supertest';
 import { createApp } from '../../app.js';
 import { pool } from '../../db/pool.js';
 import { createMfaAuthenticatedAccount } from '../../test-fixtures/mfa-authenticated-account.js';
+import { insertAcceptedOperationWorkflow } from '../../test-fixtures/operation-workflow-request.js';
 
 const app = createApp({ nodeEnv: 'test' });
 const future = new Date(Date.now() + 7 * 24 * 60 * 60 * 1000).toISOString();
@@ -37,9 +38,11 @@ async function createApprovedProfile(userId: string, category = 'moving_service_
 const created = { users: [] as string[], profiles: [] as string[] };
 afterAll(async () => {
   await pool.query(`DELETE FROM installation_jobs WHERE provider_profile_id = ANY($1::uuid[]) OR customer_user_id = ANY($2::uuid[])`, [created.profiles, created.users]);
-  for (const p of created.profiles) await pool.query(`DELETE FROM specialized_profiles WHERE id = $1`, [p]);
   for (const u of created.users) {
     await pool.query(`DELETE FROM service_requests WHERE customer_user_id = $1`, [u]);
+  }
+  for (const p of created.profiles) await pool.query(`DELETE FROM specialized_profiles WHERE id = $1`, [p]);
+  for (const u of created.users) {
     await pool.query(`DELETE FROM role_assignments WHERE user_id = $1`, [u]);
     await pool.query(`DELETE FROM user_roles WHERE user_id = $1`, [u]);
     await pool.query(`DELETE FROM users WHERE id = $1`, [u]);
@@ -65,31 +68,24 @@ async function newProvider(categoryId = 'solar_installation', domain = 'solar') 
   return { id, token, profileId };
 }
 
-async function newCustomer() {
-  const { id, token } = await registerUser('tenant');
+async function newCustomer(role = 'tenant') {
+  const { id, token } = await registerUser(role);
   created.users.push(id);
   return { id, token };
 }
 
 async function acceptedQuotation(customer: Session, provider: Session & { profileId: string }, categoryId = 'solar_installation', details: Record<string, unknown> = {}) {
-  const created1 = await request(app).post('/api/v1/marketplace/requests').set(auth(customer.token)).send({
+  return insertAcceptedOperationWorkflow({
+    customerUserId: customer.id,
+    providerUserId: provider.id,
+    providerProfileId: provider.profileId,
     categoryId,
     description: 'Request for installation service at my property',
     details,
     serviceCounty: 'Nairobi',
+    amount: 20000,
+    validUntil: future,
   });
-  expect(created1.status, JSON.stringify(created1.body)).toBe(201);
-  const requestId = created1.body.data.id as string;
-  const quote = await request(app).post(`/api/v1/marketplace/provider/requests/${requestId}/quotations`).set(auth(provider.token)).send({
-    profileId: provider.profileId,
-    items: [{ description: 'Install system', quantity: 1, unitPrice: 20000, amount: 20000 }],
-    subtotalAmount: 20000, totalAmount: 20000, validUntil: future, terms: 'On completion',
-  });
-  expect(quote.status, JSON.stringify(quote.body)).toBe(201);
-  const quotationId = quote.body.data.quotations[quote.body.data.quotations.length - 1].id as string;
-  const accepted = await request(app).post(`/api/v1/marketplace/requests/${requestId}/quotations/${quotationId}/accept`).set(auth(customer.token)).send({});
-  expect(accepted.status).toBe(200);
-  return { requestId, quotationId };
 }
 
 describe('Task 13.14 installation & technical services operations', () => {
@@ -262,7 +258,7 @@ describe('Task 13.14 installation & technical services operations', () => {
   });
 
   it('9. Wi-Fi saved locations are owner-scoped and projected canonically', async () => {
-    const customer = await newCustomer();
+    const customer = await newCustomer('house_seeker');
     const other = await newCustomer();
     const provider = await newProvider('wifi_installation', 'networking');
     const foreignLocation = await pool.query<{ id: string }>(
@@ -275,7 +271,7 @@ describe('Task 13.14 installation & technical services operations', () => {
     const forbiddenRequest = await request(app).post('/api/v1/marketplace/requests').set(auth(customer.token)).send({
       categoryId: 'wifi_installation',
       description: 'Configure home mesh network',
-      details: { propertyUse: 'residential', jobType: 'new_installation', coverageAreaSqM: 120 },
+      details: { propertyUse: 'residential', jobType: 'troubleshooting', coverageAreaSqM: 120 },
       savedLocationId: foreignLocation.rows[0]!.id,
       serviceAddress: 'Forged address',
       serviceCounty: 'Forged county',
@@ -292,7 +288,7 @@ describe('Task 13.14 installation & technical services operations', () => {
     const marketplaceRequest = await request(app).post('/api/v1/marketplace/requests').set(auth(customer.token)).send({
       categoryId: 'wifi_installation',
       description: 'Configure home mesh network',
-      details: { propertyUse: 'residential', jobType: 'new_installation', coverageAreaSqM: 120 },
+      details: { propertyUse: 'residential', jobType: 'troubleshooting', coverageAreaSqM: 120 },
       savedLocationId: ownLocation.rows[0]!.id,
       serviceAddress: 'Forged address',
     });
@@ -317,25 +313,8 @@ describe('Task 13.14 installation & technical services operations', () => {
     expect(job.body.data.serviceAddress).toBe('Home Network Road');
   });
 
-  it('10. Solar requests reuse canonical customer-owned locations', async () => {
-    const customer = await newCustomer();
-    const other = await newCustomer();
-    const provider = await newProvider('solar_installation', 'solar');
-    const foreignLocation = await pool.query<{ id: string }>(
-      `INSERT INTO saved_locations
-         (user_id, location_type, latitude, longitude, formatted_address, county, city, location_source)
-       VALUES ($1, 'personal_residential', -1.2, 36.8, 'Foreign Solar Address', 'Nairobi', 'Nairobi', 'text_entry')
-       RETURNING id`,
-      [other.id],
-    );
-    const forbidden = await request(app).post('/api/v1/marketplace/requests').set(auth(customer.token)).send({
-      categoryId: 'solar_installation',
-      description: 'Assess my residential solar installation',
-      details: { propertyUse: 'residential', jobType: 'new_installation', desiredCapacityKw: 5 },
-      savedLocationId: foreignLocation.rows[0]!.id,
-    });
-    expect(forbidden.status).toBe(403);
-
+  it('10. Solar requests require an authorized property workflow', async () => {
+    const customer = await newCustomer('house_seeker');
     const ownLocation = await pool.query<{ id: string }>(
       `INSERT INTO saved_locations
          (user_id, location_type, latitude, longitude, formatted_address, county, city, location_source)
@@ -343,16 +322,13 @@ describe('Task 13.14 installation & technical services operations', () => {
        RETURNING id`,
       [customer.id],
     );
-    const created = await request(app).post('/api/v1/marketplace/requests').set(auth(customer.token)).send({
+    const denied = await request(app).post('/api/v1/marketplace/requests').set(auth(customer.token)).send({
       categoryId: 'solar_installation',
       description: 'Assess my residential solar installation',
       details: { propertyUse: 'residential', jobType: 'new_installation', desiredCapacityKw: 5 },
       savedLocationId: ownLocation.rows[0]!.id,
-      serviceAddress: 'Forged address',
     });
-    expect(created.status, JSON.stringify(created.body)).toBe(201);
-    expect(created.body.data.serviceAddress).toBe('Solar Ridge Road');
-    expect(created.body.data.serviceCounty).toBe('Kiambu');
+    expect(denied.status, JSON.stringify(denied.body)).toBe(403);
   });
 
   it('11. equipment and amendment decisions are pending-only', async () => {
@@ -377,9 +353,16 @@ describe('Task 13.14 installation & technical services operations', () => {
     expect(repeated.status).toBe(409);
   });
 
-  it('12. TV and CCTV categories accept strict category-specific details', async () => {
-    const customer = await newCustomer();
-    const tv = await request(app).post('/api/v1/marketplace/requests').set(auth(customer.token)).send({
+  it('12. personal TV requests are supported; wall-mount and CCTV need property authorization', async () => {
+    const customer = await newCustomer('house_seeker');
+    const location = await pool.query<{ id: string }>(
+      `INSERT INTO saved_locations
+         (user_id, location_type, latitude, longitude, formatted_address, county, city, location_source)
+       VALUES ($1, 'personal_residential', -1.28, 36.82, 'TV installation home', 'Nairobi', 'Nairobi', 'text_entry')
+       RETURNING id`,
+      [customer.id],
+    );
+    const wallMount = await request(app).post('/api/v1/marketplace/requests').set(auth(customer.token)).send({
       categoryId: 'tv_installation',
       description: 'Mount two TVs in the living room',
       details: {
@@ -393,7 +376,19 @@ describe('Task 13.14 installation & technical services operations', () => {
       },
       serviceCounty: 'Nairobi',
     });
-    expect(tv.status, JSON.stringify(tv.body)).toBe(201);
+    expect(wallMount.status, JSON.stringify(wallMount.body)).toBe(403);
+
+    const stand = await request(app).post('/api/v1/marketplace/requests').set(auth(customer.token)).send({
+      categoryId: 'tv_installation',
+      description: 'Install a TV stand in the living room',
+      details: {
+        tvQuantity: 1,
+        screenSizes: ['55 inch'],
+        installationType: 'stand',
+      },
+      savedLocationId: location.rows[0]!.id,
+    });
+    expect(stand.status, JSON.stringify(stand.body)).toBe(201);
 
     const cctv = await request(app).post('/api/v1/marketplace/requests').set(auth(customer.token)).send({
       categoryId: 'cctv_installation',
@@ -409,7 +404,7 @@ describe('Task 13.14 installation & technical services operations', () => {
       },
       serviceCounty: 'Nairobi',
     });
-    expect(cctv.status, JSON.stringify(cctv.body)).toBe(201);
+    expect(cctv.status, JSON.stringify(cctv.body)).toBe(403);
   });
 
   it('13. accepted TV/CCTV requests create exactly one installation job', async () => {

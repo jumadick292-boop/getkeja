@@ -1,4 +1,4 @@
-import { afterAll, describe, expect, it } from 'vitest';
+import { describe, expect, it } from 'vitest';
 import { pool } from '../../db/pool.js';
 import { transaction } from '../../db/tx.js';
 import * as wallet from './wallet.service.js';
@@ -7,37 +7,12 @@ import { PROVIDERS, processProviderCallback } from '../payments/payment.service.
 import { recordPaymentReversal } from '../payments/payment.service.js';
 import type { PaymentProviderAdapter } from '../payments/payment.provider.js';
 
-const created = { users: [] as string[], properties: [] as string[] };
-
-afterAll(async () => {
-  await pool.query(`TRUNCATE wallet_ledger_entries RESTART IDENTITY CASCADE`);
-  await pool.query(`TRUNCATE wallet_funding_attempts RESTART IDENTITY CASCADE`);
-  await pool.query(`TRUNCATE wallet_accounts RESTART IDENTITY CASCADE`);
-  await pool.query(`DELETE FROM receipts`);
-  await pool.query(`DELETE FROM payment_allocations`);
-  await pool.query(`DELETE FROM payment_transactions`);
-  await pool.query(`DELETE FROM payment_callback_audit`);
-  await pool.query(`DELETE FROM invoices`);
-  await pool.query(`DELETE FROM invoice_items`);
-  await pool.query(`DELETE FROM tenancy_participants`);
-  await pool.query(`DELETE FROM tenants`);
-  await pool.query(`DELETE FROM tenancies`);
-  await pool.query(`DELETE FROM units`);
-  await pool.query(`DELETE FROM property_ownerships`);
-  await pool.query(`DELETE FROM properties`);
-  for (const userId of created.users) {
-    await pool.query(`DELETE FROM user_roles WHERE user_id=$1`, [userId]);
-    await pool.query(`DELETE FROM users WHERE id=$1`, [userId]);
-  }
-});
-
 async function createUser(label: string) {
   const r = await pool.query<{ id: string }>(
     `INSERT INTO users (email, first_name, last_name, account_status)
      VALUES ($1,'Wallet','Funding','active') RETURNING id`,
     [`${label}-${Date.now()}-${Math.random().toString(36).slice(2)}@example.invalid`],
   );
-  created.users.push(r.rows[0]!.id);
   return r.rows[0]!.id;
 }
 
@@ -47,7 +22,6 @@ async function makeInvoice(ownerId: string, customerId: string, total: number) {
      VALUES ('Wallet Invoice','apartment','1 Wallet Rd','Nairobi','Nairobi',$1) RETURNING id`,
     [ownerId],
   );
-  created.properties.push(property.rows[0]!.id);
   const unit = await pool.query<{ id: string }>(
     `INSERT INTO units (property_id,unit_number,unit_type,rent_amount,created_by)
      VALUES ($1,'W1','1_bedroom',10000,$2) RETURNING id`,
@@ -117,6 +91,7 @@ const mockPesapal = {
 };
 
 describe('customer wallet funding and invoice spending', () => {
+  // The append-only wallet ledger remains confined to the disposable test database.
   it('keeps pending funding uncredited and credits exactly once after verified callback', async () => {
     PROVIDERS.set('pesapal', mockPesapal as unknown as PaymentProviderAdapter);
     const customerId = await createUser('funding');
