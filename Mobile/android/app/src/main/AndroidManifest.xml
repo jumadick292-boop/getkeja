@@ -38,7 +38,7 @@
         <!-- Google Sign-In configuration -->
         <meta-data
             android:name="com.google.android.gms.auth.api.signin.client_id"
-            android:value="@string/google_client_id" />
+            android:value="@string/default_web_client_id" />
 
         <activity
             android:name=".MainActivity"

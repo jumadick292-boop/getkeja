@@ -11,6 +11,7 @@ import {
   loginPhoneSchema,
   loginSchema,
   registerEmailSchema,
+  selectRoleContextSchema,
   registerPhoneOtpSchema,
   registerPhoneSchema,
   requestEmailVerificationSchema,
@@ -39,6 +40,8 @@ import {
   confirmPhoneVerification,
   forgotPassword,
   getCurrentUser,
+  getRoleContexts,
+  selectRoleContext,
   googleAuth,
   googleCallback,
   googleAuthLogin,
@@ -152,6 +155,9 @@ export function createAuthRouter(nodeEnv: 'development' | 'test' | 'production')
 
   router.post('/logout', logout);
   router.get('/me', getCurrentUser);
+  // Task 14.9 — role-based dashboard contexts.
+  router.get('/contexts', requireAuth, getRoleContexts);
+  router.post('/context', requireAuth, validate(selectRoleContextSchema), selectRoleContext);
 
   router.post('/forgot-password', loginOtpRequestRateLimiter('email'), validate(forgotPasswordSchema), forgotPassword(nodeEnv));
   router.post('/reset-password', loginIpRateLimiter(), validate(resetPasswordSchema), resetPassword);

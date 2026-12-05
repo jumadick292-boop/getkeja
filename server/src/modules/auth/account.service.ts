@@ -1146,9 +1146,8 @@ export async function getUserForAdmin(targetUserId: string) {
     phoneVerified: user.phoneVerified,
     mfaEnabled: user.mfaEnabled,
     roles: user.roles,
-    loginMethods: identities.map(({ provider, identifier, verifiedAt }) => ({
+    loginMethods: identities.map(({ provider, verifiedAt }) => ({
       provider,
-      identifier,
       verified: verifiedAt !== null,
     })),
     createdAt: user.createdAt,
@@ -1178,21 +1177,50 @@ export async function updateUserStatus(
     throw new ForbiddenError('Only a super administrator can modify this account');
   }
 
-  const nextStatus = statusAfterAction(target, action);
   const client = await pool.connect();
+  let nextStatus: AuthUser['accountStatus'];
   try {
     await client.query('BEGIN');
+    const lockedTarget = await client.query<{
+      account_status: AuthUser['accountStatus'];
+      email_verified: boolean;
+      phone_verified: boolean;
+    }>(
+      `SELECT account_status, email_verified, phone_verified
+       FROM users
+       WHERE id = $1
+       FOR UPDATE`,
+      [targetUserId],
+    );
+    const current = lockedTarget.rows[0];
+    if (!current) throw new NotFoundError('User not found');
+
+    nextStatus = statusAfterAction({
+      accountStatus: current.account_status,
+      emailVerified: current.email_verified,
+      phoneVerified: current.phone_verified,
+    }, action);
+    if (
+      nextStatus !== 'active' &&
+      await authRepository.hasActiveGlobalPlatformAdminAssignment(targetUserId, client)
+    ) {
+      await authRepository.lockPlatformAdminAssignments(client);
+      if (await authRepository.countActivePlatformAdministrators({ userId: targetUserId }, client) === 0) {
+        throw new ConflictError('Cannot deactivate the final active Platform Administrator');
+      }
+    }
+
     const updated = await client.query(
       `UPDATE users
-       SET account_status = $2,
+       SET account_status = $2::varchar,
            is_active = $3,
            is_suspended = $4,
            is_locked = $5,
            is_deactivated = $6,
-           account_status_source = CASE WHEN $2 IN ('deactivated', 'deleted') THEN 'admin' ELSE NULL END,
-           deleted_at = CASE WHEN $2 = 'deleted' THEN COALESCE(deleted_at, NOW()) ELSE NULL END,
+           account_status_source = CASE WHEN $2::varchar IN ('deactivated', 'deleted') THEN 'admin' ELSE NULL END,
+           deleted_at = CASE WHEN $2::varchar = 'deleted' THEN COALESCE(deleted_at, NOW()) ELSE NULL END,
            updated_at = NOW()
-       WHERE id = $1
+       WHERE id = $1 AND account_status = $7
        RETURNING account_status`,
       [
         targetUserId,
@@ -1201,6 +1229,7 @@ export async function updateUserStatus(
         nextStatus === 'suspended',
         nextStatus === 'locked',
         nextStatus === 'deactivated',
+        current.account_status,
       ],
     );
     if (updated.rowCount !== 1) throw new NotFoundError('User not found');
@@ -1227,7 +1256,10 @@ export async function updateUserStatus(
   return { accountStatus: nextStatus };
 }
 
-function statusAfterAction(user: AuthUser, action: AdminUserAction): AuthUser['accountStatus'] {
+function statusAfterAction(
+  user: Pick<AuthUser, 'accountStatus' | 'emailVerified' | 'phoneVerified'>,
+  action: AdminUserAction,
+): AuthUser['accountStatus'] {
   const verified = user.emailVerified || user.phoneVerified;
   switch (action) {
     case 'suspend':

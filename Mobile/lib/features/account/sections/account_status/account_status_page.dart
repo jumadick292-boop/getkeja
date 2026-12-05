@@ -337,7 +337,7 @@ class _AccountStatusPageState extends ConsumerState<AccountStatusPage> {
                           status: _mfaEnabled ? 'Enabled' : 'Disabled',
                           isEnabled: _mfaEnabled,
                           icon: Icons.shield_outlined,
-                          onTap: () => context.push('/mfa/manage'),
+                          onTap: () => context.push('/account/security/mfa'),
                         ),
                         const Divider(height: 24),
                         _buildSecurityRow(
@@ -348,7 +348,8 @@ class _AccountStatusPageState extends ConsumerState<AccountStatusPage> {
                           status: '$_activeSessions active',
                           isEnabled: _activeSessions > 0,
                           icon: Icons.devices_outlined,
-                          onTap: () => context.push('/sessions'),
+                          onTap: () =>
+                              context.push('/account/security/sessions'),
                         ),
                         const Divider(height: 24),
                         _buildSecurityRow(
@@ -358,7 +359,8 @@ class _AccountStatusPageState extends ConsumerState<AccountStatusPage> {
                           status: '$_activeDevices device(s)',
                           isEnabled: _activeDevices > 0,
                           icon: Icons.phone_android_outlined,
-                          onTap: () => context.push('/devices'),
+                          onTap: () =>
+                              context.push('/account/security/devices'),
                         ),
                       ],
                     ),

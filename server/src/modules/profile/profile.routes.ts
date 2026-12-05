@@ -1,15 +1,17 @@
 import { Router } from 'express';
 import { validate } from '../../middleware/validate.js';
 import { requireAuth } from '../auth/auth.middleware.js';
-import { requireSystemRole } from '../auth/authorization.middleware.js';
+import { requireAnyPlatformRole } from '../auth/authorization.middleware.js';
 import { createRateLimiter } from '../../middleware/rate-limit.js';
 import * as controller from './profile.controller.js';
 import { receiveProfileImage } from './profile-image-upload.middleware.js';
 import {
   createPersonalProfileSchema,
+  profileReviewQueueQuerySchema,
   createSpecializedProfileSchema,
   laundryServicesSchema,
   organizationReviewSchema,
+  organizationReviewQueueQuerySchema,
   organizationIdParamsSchema,
   organizationProfileSchema,
   profileIdParamsSchema,
@@ -29,11 +31,17 @@ import {
   updateSpecializedProfileSchema,
   verificationDocumentIdParamsSchema,
   verificationDocumentSchema,
+  updateProviderMediaSchema,
+  providerMediaIdParamsSchema,
+  providerOrganizationMediaIdParamsSchema,
+  reorderProviderMediaSchema,
 } from './profile.schema.js';
 import { receiveVerificationDocument } from './verification-document-upload.middleware.js';
+import { receiveProviderCover, receiveProviderImages, receiveProviderVideo } from './provider-media.middleware.js';
 
 const router = Router();
 router.use(requireAuth);
+const requireVerificationRole = requireAnyPlatformRole(['super_admin']);
 const placesRateLimiter = createRateLimiter({
   windowMs: 60 * 1000,
   max: 30,
@@ -64,6 +72,42 @@ router.patch(
   validate(profileIdParamsSchema, 'params'),
   validate(updateSpecializedProfileSchema),
   controller.updateSpecialized,
+);
+router.get('/profiles/:id/media', validate(profileIdParamsSchema, 'params'), controller.listProfileMedia);
+router.post(
+  '/profiles/:id/media/cover',
+  validate(profileIdParamsSchema, 'params'),
+  receiveProviderCover,
+  controller.uploadProfileCover,
+);
+router.post(
+  '/profiles/:id/media/photos',
+  validate(profileIdParamsSchema, 'params'),
+  receiveProviderImages,
+  controller.uploadProfilePhotos,
+);
+router.post(
+  '/profiles/:id/media/video',
+  validate(profileIdParamsSchema, 'params'),
+  receiveProviderVideo,
+  controller.uploadProfileVideo,
+);
+router.patch(
+  '/profiles/:id/media/:mediaId',
+  validate(providerMediaIdParamsSchema, 'params'),
+  validate(updateProviderMediaSchema),
+  controller.updateProfileMedia,
+);
+router.delete(
+  '/profiles/:id/media/:mediaId',
+  validate(providerMediaIdParamsSchema, 'params'),
+  controller.deleteProfileMedia,
+);
+router.put(
+  '/profiles/:id/media/reorder',
+  validate(profileIdParamsSchema, 'params'),
+  validate(reorderProviderMediaSchema),
+  controller.reorderProfileMedia,
 );
 router.post('/profiles/:id/submit', validate(profileIdParamsSchema, 'params'), controller.submitSpecialized);
 router.get('/profiles/:id/completion', validate(profileIdParamsSchema, 'params'), controller.getCompletion);
@@ -145,6 +189,46 @@ router.get(
   validate(organizationIdParamsSchema, 'params'),
   controller.getOrganizationProfile,
 );
+router.get(
+  '/organizations/:organizationId/media',
+  validate(organizationIdParamsSchema, 'params'),
+  controller.listOrganizationMedia,
+);
+router.post(
+  '/organizations/:organizationId/media/cover',
+  validate(organizationIdParamsSchema, 'params'),
+  receiveProviderCover,
+  controller.uploadOrganizationCover,
+);
+router.post(
+  '/organizations/:organizationId/media/photos',
+  validate(organizationIdParamsSchema, 'params'),
+  receiveProviderImages,
+  controller.uploadOrganizationPhotos,
+);
+router.post(
+  '/organizations/:organizationId/media/video',
+  validate(organizationIdParamsSchema, 'params'),
+  receiveProviderVideo,
+  controller.uploadOrganizationVideo,
+);
+router.patch(
+  '/organizations/:organizationId/media/:mediaId',
+  validate(providerOrganizationMediaIdParamsSchema, 'params'),
+  validate(updateProviderMediaSchema),
+  controller.updateOrganizationMedia,
+);
+router.delete(
+  '/organizations/:organizationId/media/:mediaId',
+  validate(providerOrganizationMediaIdParamsSchema, 'params'),
+  controller.deleteOrganizationMedia,
+);
+router.put(
+  '/organizations/:organizationId/media/reorder',
+  validate(organizationIdParamsSchema, 'params'),
+  validate(reorderProviderMediaSchema),
+  controller.reorderOrganizationMedia,
+);
 router.patch(
   '/organizations/:organizationId/profile',
   validate(organizationIdParamsSchema, 'params'),
@@ -162,34 +246,35 @@ router.get(
   controller.organizationVerificationRecords,
 );
 
-router.get('/admin/verification-queue', requireSystemRole, controller.profileReviewQueue);
+router.get('/admin/verification-queue', requireVerificationRole, validate(profileReviewQueueQuerySchema, 'query'), controller.profileReviewQueue);
 router.get(
-  '/admin/profiles/:id/verification-documents', requireSystemRole,
+  '/admin/profiles/:id/verification-documents', requireVerificationRole,
   validate(profileIdParamsSchema, 'params'), controller.adminListProfileVerificationDocuments,
 );
 router.get(
-  '/admin/verification-documents/:documentId/download-url', requireSystemRole,
+  '/admin/verification-documents/:documentId/download-url', requireVerificationRole,
   validate(verificationDocumentIdParamsSchema, 'params'), controller.adminVerificationDocumentDownloadUrl,
 );
 router.post(
   '/admin/profiles/:id/review',
-  requireSystemRole,
+  requireVerificationRole,
   validate(profileIdParamsSchema, 'params'),
   validate(profileReviewSchema),
   controller.reviewProfile,
 );
 router.get(
   '/admin/organization-verification-queue',
-  requireSystemRole,
+  requireVerificationRole,
+  validate(organizationReviewQueueQuerySchema, 'query'),
   controller.organizationReviewQueue,
 );
 router.get(
-  '/admin/organizations/:organizationId/verification-documents', requireSystemRole,
+  '/admin/organizations/:organizationId/verification-documents', requireVerificationRole,
   validate(organizationIdParamsSchema, 'params'), controller.adminListOrganizationVerificationDocuments,
 );
 router.post(
   '/admin/organizations/:organizationId/review',
-  requireSystemRole,
+  requireVerificationRole,
   validate(organizationIdParamsSchema, 'params'),
   validate(organizationReviewSchema),
   controller.reviewOrganization,

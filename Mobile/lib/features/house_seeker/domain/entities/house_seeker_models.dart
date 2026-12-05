@@ -1,5 +1,43 @@
 // House Seeker discovery models.
 
+class ListingVideo {
+  ListingVideo({
+    required this.url,
+    this.mimeType,
+    this.durationSeconds,
+    this.width,
+    this.height,
+  });
+
+  factory ListingVideo.fromJson(Map<String, dynamic> json) {
+    return ListingVideo(
+      url: json['url'] as String? ?? '',
+      mimeType: json['mime_type'] as String?,
+      durationSeconds: json['duration_seconds'] as int?,
+      width: json['width'] as int?,
+      height: json['height'] as int?,
+    );
+  }
+
+  static List<ListingVideo> listFromJson(dynamic value) {
+    final list = <ListingVideo>[];
+    if (value is List) {
+      for (final item in value.whereType<Map<String, dynamic>>()) {
+        list.add(ListingVideo.fromJson(item));
+      }
+    }
+    return list;
+  }
+
+  final String url;
+  final String? mimeType;
+  final int? durationSeconds;
+  final int? width;
+  final int? height;
+
+  bool get isMp4 => mimeType?.contains('mp4') ?? false;
+}
+
 class ListingCardModel {
   ListingCardModel({
     required this.listingId,
@@ -11,6 +49,7 @@ class ListingCardModel {
     required this.rentAmount,
     required this.images,
     required this.amenities,
+    required this.videos,
     this.description,
     this.propertyTitle,
     this.latitude,
@@ -25,6 +64,34 @@ class ListingCardModel {
     this.availableTo,
     this.publishedAt,
     this.listingStatus,
+    this.availableBeds,
+    this.totalBeds,
+    this.studentPriceUnit,
+    this.shortStayPriceUnit,
+    this.shortStayMaxGuests,
+    this.shortStayFurnished,
+    this.pricing,
+    this.listingScope,
+    this.effectiveCategory,
+    this.intendedAudience,
+    this.landDetails,
+    this.inventoryUnitId,
+    this.inventoryLabel,
+    this.inventoryCategory,
+    this.inventoryUnitType,
+    this.inventoryAvailability,
+    this.studentRoomId,
+    this.studentBedId,
+    this.roomLabel,
+    this.roomOccupancyType,
+    this.roomAvailableBeds,
+    this.roomPrice,
+    this.roomPriceUnit,
+    this.roomPriceFrequency,
+    this.bedLabel,
+    this.bedStatus,
+    this.bedPrice,
+    this.bedPriceUnit,
   });
 
   final String listingId;
@@ -49,9 +116,42 @@ class ListingCardModel {
   final String? publishedAt;
   final List<String> images;
   final List<String> amenities;
+  final List<ListingVideo> videos;
   final String? listingStatus;
+  final int? availableBeds;
+  final int? totalBeds;
+  final String? studentPriceUnit;
+  final String? shortStayPriceUnit;
+  final int? shortStayMaxGuests;
+  final String? shortStayFurnished;
+  final StructuredPricing? pricing;
+  final String? listingScope;
+  final String? effectiveCategory;
+  final String? intendedAudience;
+  final Map<String, dynamic>? landDetails;
+  final String? inventoryUnitId;
+  final String? inventoryLabel;
+  final String? inventoryCategory;
+  final String? inventoryUnitType;
+  final String? inventoryAvailability;
+  final String? studentRoomId;
+  final String? studentBedId;
+  final String? roomLabel;
+  final String? roomOccupancyType;
+  final int? roomAvailableBeds;
+  final num? roomPrice;
+  final String? roomPriceUnit;
+  final String? roomPriceFrequency;
+  final String? bedLabel;
+  final String? bedStatus;
+  final num? bedPrice;
+  final String? bedPriceUnit;
 
   String? get primaryImage => images.isNotEmpty ? images.first : null;
+
+  String? get primaryVideo => videos.isNotEmpty ? videos.first.url : null;
+
+  bool get hasVideo => videos.isNotEmpty;
 
   String? get locationLabel {
     final parts = <String>[
@@ -86,7 +186,42 @@ class ListingCardModel {
       publishedAt: json['publishedAt'] as String?,
       images: _stringList(json['images']),
       amenities: _stringList(json['amenities']),
+      videos: ListingVideo.listFromJson(json['videos']),
       listingStatus: json['listingStatus'] as String?,
+      availableBeds: (json['availableBeds'] as num?)?.toInt(),
+      totalBeds: (json['totalBeds'] as num?)?.toInt(),
+      studentPriceUnit: json['studentPriceUnit'] as String?,
+      shortStayPriceUnit: json['shortStayPriceUnit'] as String?,
+      shortStayMaxGuests: (json['shortStayMaxGuests'] as num?)?.toInt(),
+      shortStayFurnished: json['shortStayFurnished'] as String?,
+      pricing: StructuredPricing.fromJson(
+        json['pricing'] as Map<String, dynamic>?,
+      ),
+      listingScope: json['listingScope'] as String?,
+      effectiveCategory: json['effectiveCategory'] as String?,
+      intendedAudience: json['intendedAudience'] as String?,
+      landDetails: json['landDetails'] is Map
+          ? (json['landDetails'] as Map).map(
+              (k, v) => MapEntry(k.toString(), v),
+            )
+          : null,
+      inventoryUnitId: json['inventoryUnitId'] as String?,
+      inventoryLabel: json['inventoryLabel'] as String?,
+      inventoryCategory: json['inventoryCategory'] as String?,
+      inventoryUnitType: json['inventoryUnitType'] as String?,
+      inventoryAvailability: json['inventoryAvailability'] as String?,
+      studentRoomId: json['studentRoomId'] as String?,
+      studentBedId: json['studentBedId'] as String?,
+      roomLabel: json['roomLabel'] as String?,
+      roomOccupancyType: json['roomOccupancyType'] as String?,
+      roomAvailableBeds: (json['roomAvailableBeds'] as num?)?.toInt(),
+      roomPrice: (json['roomPrice'] as num?),
+      roomPriceUnit: json['roomPriceUnit'] as String?,
+      roomPriceFrequency: json['roomPriceFrequency'] as String?,
+      bedLabel: json['bedLabel'] as String?,
+      bedStatus: json['bedStatus'] as String?,
+      bedPrice: (json['bedPrice'] as num?),
+      bedPriceUnit: json['bedPriceUnit'] as String?,
     );
   }
 
@@ -101,6 +236,43 @@ class ListingCardModel {
   }
 }
 
+/// Structured advertised pricing (Task 15.7) attached to a public listing.
+/// Advertised only — never a contractual rent, invoice, deposit paid or payment.
+class StructuredPricing {
+  StructuredPricing({
+    required this.amount,
+    required this.currency,
+    required this.priceBasis,
+    required this.priceFrequency,
+    required this.negotiable,
+    this.charges,
+    this.utilities,
+  });
+
+  final num amount;
+  final String currency;
+  final String? priceBasis;
+  final String? priceFrequency;
+  final bool negotiable;
+  final Map<String, dynamic>? charges;
+  final Map<String, dynamic>? utilities;
+
+  static StructuredPricing? fromJson(Map<String, dynamic>? json) {
+    if (json == null) return null;
+    final amount = json['amount'];
+    if (amount is! num) return null;
+    return StructuredPricing(
+      amount: amount,
+      currency: (json['currency'] as String?) ?? 'KES',
+      priceBasis: json['priceBasis'] as String?,
+      priceFrequency: json['priceFrequency'] as String?,
+      negotiable: json['negotiable'] as bool? ?? false,
+      charges: json['charges'] as Map<String, dynamic>?,
+      utilities: json['utilities'] as Map<String, dynamic>?,
+    );
+  }
+}
+
 class ListingDetailModel extends ListingCardModel {
   ListingDetailModel({
     required super.listingId,
@@ -112,6 +284,7 @@ class ListingDetailModel extends ListingCardModel {
     required super.rentAmount,
     required super.images,
     required super.amenities,
+    required super.videos,
     super.description,
     super.propertyTitle,
     super.latitude,
@@ -126,6 +299,30 @@ class ListingDetailModel extends ListingCardModel {
     super.availableTo,
     super.publishedAt,
     super.listingStatus,
+    super.availableBeds,
+    super.totalBeds,
+    super.studentPriceUnit,
+    super.shortStayPriceUnit,
+    super.shortStayMaxGuests,
+    super.shortStayFurnished,
+    super.listingScope,
+    super.inventoryUnitId,
+    super.inventoryLabel,
+    super.inventoryCategory,
+    super.inventoryUnitType,
+    super.inventoryAvailability,
+    super.studentRoomId,
+    super.studentBedId,
+    super.roomLabel,
+    super.roomOccupancyType,
+    super.roomAvailableBeds,
+    super.roomPrice,
+    super.roomPriceUnit,
+    super.roomPriceFrequency,
+    super.bedLabel,
+    super.bedStatus,
+    super.bedPrice,
+    super.bedPriceUnit,
     this.address,
     this.propertyDescription,
     this.unitDescription,
@@ -135,6 +332,16 @@ class ListingDetailModel extends ListingCardModel {
     this.smokingAllowed,
     this.features = const <String>[],
     this.pricingFrequency,
+    this.residentialDetails,
+    this.marketCategory,
+    this.propertyTypeKey,
+    this.listingIntent,
+    super.intendedAudience,
+    super.landDetails,
+    this.availabilityStatus,
+    this.commercialDetails,
+    this.studentDetails,
+    this.shortStayDetails,
   });
 
   final String? address;
@@ -146,6 +353,14 @@ class ListingDetailModel extends ListingCardModel {
   final bool? smokingAllowed;
   final List<String> features;
   final String? pricingFrequency;
+  final Map<String, dynamic>? residentialDetails;
+  final String? marketCategory;
+  final String? propertyTypeKey;
+  final String? listingIntent;
+  final String? availabilityStatus;
+  final Map<String, dynamic>? commercialDetails;
+  final Map<String, dynamic>? studentDetails;
+  final Map<String, dynamic>? shortStayDetails;
 
   String get pricingLabel {
     switch (pricingFrequency) {
@@ -185,6 +400,7 @@ class ListingDetailModel extends ListingCardModel {
       publishedAt: json['publishedAt'] as String?,
       images: ListingCardModel._stringList(json['images']),
       amenities: ListingCardModel._stringList(json['amenities']),
+      videos: ListingVideo.listFromJson(json['videos']),
       address: json['address'] as String?,
       propertyDescription: json['propertyDescription'] as String?,
       unitDescription: json['unitDescription'] as String?,
@@ -194,6 +410,44 @@ class ListingDetailModel extends ListingCardModel {
       smokingAllowed: json['smokingAllowed'] as bool?,
       features: ListingCardModel._stringList(json['listingFeatures']),
       pricingFrequency: json['pricingFrequency'] as String?,
+      residentialDetails: (json['residentialDetails'] as Map?)
+          ?.cast<String, dynamic>(),
+      marketCategory: json['marketCategory'] as String?,
+      propertyTypeKey: json['propertyTypeKey'] as String?,
+      listingIntent: json['listingIntent'] as String?,
+      intendedAudience: json['intendedAudience'] as String?,
+      landDetails: json['landDetails'] is Map
+          ? (json['landDetails'] as Map).map(
+              (k, v) => MapEntry(k.toString(), v),
+            )
+          : null,
+      availabilityStatus: json['availabilityStatus'] as String?,
+      commercialDetails: (json['commercialDetails'] as Map?)
+          ?.cast<String, dynamic>(),
+      studentDetails: (json['studentDetails'] as Map?)?.cast<String, dynamic>(),
+      shortStayDetails: (json['shortStayDetails'] as Map?)
+          ?.cast<String, dynamic>(),
+      availableBeds: (json['availableBeds'] as num?)?.toInt(),
+      totalBeds: (json['totalBeds'] as num?)?.toInt(),
+      studentPriceUnit: json['studentPriceUnit'] as String?,
+      listingScope: json['listingScope'] as String?,
+      inventoryUnitId: json['inventoryUnitId'] as String?,
+      inventoryLabel: json['inventoryLabel'] as String?,
+      inventoryCategory: json['inventoryCategory'] as String?,
+      inventoryUnitType: json['inventoryUnitType'] as String?,
+      inventoryAvailability: json['inventoryAvailability'] as String?,
+      studentRoomId: json['studentRoomId'] as String?,
+      studentBedId: json['studentBedId'] as String?,
+      roomLabel: json['roomLabel'] as String?,
+      roomOccupancyType: json['roomOccupancyType'] as String?,
+      roomAvailableBeds: (json['roomAvailableBeds'] as num?)?.toInt(),
+      roomPrice: json['roomPrice'] as num?,
+      roomPriceUnit: json['roomPriceUnit'] as String?,
+      roomPriceFrequency: json['roomPriceFrequency'] as String?,
+      bedLabel: json['bedLabel'] as String?,
+      bedStatus: json['bedStatus'] as String?,
+      bedPrice: json['bedPrice'] as num?,
+      bedPriceUnit: json['bedPriceUnit'] as String?,
     );
   }
 }
@@ -925,6 +1179,7 @@ class ComparisonListingModel extends ListingCardModel {
     required super.rentAmount,
     required super.images,
     required super.amenities,
+    required super.videos,
     super.description,
     super.propertyTitle,
     super.latitude,
@@ -1008,6 +1263,7 @@ class ComparisonListingModel extends ListingCardModel {
       rentAmount: (json['rentAmount'] as num?),
       images: ListingCardModel._stringList(json['images']),
       amenities: ListingCardModel._stringList(json['amenities']),
+      videos: ListingVideo.listFromJson(json['videos']),
       comparisonItemId: json['comparisonItemId'] as String,
       position: (json['position'] as num?)?.toInt() ?? 0,
       addedAt: json['addedAt'] as String? ?? '',

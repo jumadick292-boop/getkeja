@@ -3,7 +3,6 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:get_keja_mobile/core/errors/app_exceptions.dart';
-import 'package:get_keja_mobile/features/tenancies/domain/entities/tenancy_model.dart';
 import 'package:get_keja_mobile/features/tenancies/presentation/state/tenancy_state.dart';
 import 'package:get_keja_mobile/features/tenancies/presentation/widgets/tenancy_card.dart';
 

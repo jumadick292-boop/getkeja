@@ -18,6 +18,20 @@ class AccountOverviewPage extends ConsumerWidget {
 
   List<_AccountSection> _sections(AppLocalizations l10n) => [
     _AccountSection(
+      key: 'profile',
+      title: l10n.profile,
+      subtitle: l10n.editProfileDescription,
+      icon: Icons.person_outline_rounded,
+      route: '/account/profile',
+    ),
+    _AccountSection(
+      key: 'profile_management',
+      title: l10n.editProfile,
+      subtitle: l10n.specializedProfilesDescription,
+      icon: Icons.manage_accounts_outlined,
+      route: '/account/profile/manage',
+    ),
+    _AccountSection(
       key: 'personal_information',
       title: l10n.personalInformation,
       subtitle: l10n.emailPhone,
@@ -36,7 +50,7 @@ class AccountOverviewPage extends ConsumerWidget {
       title: l10n.twoFactorAuthentication,
       subtitle: l10n.authenticatorSmsBackup,
       icon: Icons.shield_outlined,
-      route: '/mfa/manage',
+      route: '/account/security/mfa',
     ),
     _AccountSection(
       key: 'connected_accounts',
@@ -50,14 +64,14 @@ class AccountOverviewPage extends ConsumerWidget {
       title: l10n.activeSessions,
       subtitle: l10n.whereSignedIn,
       icon: Icons.devices_outlined,
-      route: '/sessions',
+      route: '/account/security/sessions',
     ),
     _AccountSection(
       key: 'devices',
       title: l10n.trustedDevices,
       subtitle: l10n.manageRegisteredDevices,
       icon: Icons.phone_android_outlined,
-      route: '/devices',
+      route: '/account/security/devices',
     ),
     _AccountSection(
       key: 'security_activity',
@@ -81,6 +95,13 @@ class AccountOverviewPage extends ConsumerWidget {
       route: '/account/preferences',
     ),
     _AccountSection(
+      key: 'notification_preferences',
+      title: l10n.notificationPreferences,
+      subtitle: l10n.emailNotificationsDescription,
+      icon: Icons.notifications_outlined,
+      route: '/account/preferences/notifications',
+    ),
+    _AccountSection(
       key: 'account_status',
       title: l10n.accountStatus,
       subtitle: l10n.verificationRestrictions,
@@ -93,6 +114,27 @@ class AccountOverviewPage extends ConsumerWidget {
       subtitle: l10n.organizationMemberships,
       icon: Icons.groups_outlined,
       route: '/account/organization-access',
+    ),
+    _AccountSection(
+      key: 'roles',
+      title: 'Roles & profiles',
+      subtitle: 'View authorized contexts and profile entry points',
+      icon: Icons.switch_account_outlined,
+      route: '/account/roles',
+    ),
+    _AccountSection(
+      key: 'wallet',
+      title: 'My Wallet',
+      subtitle: 'Available balance, funding and transactions',
+      icon: Icons.account_balance_wallet_outlined,
+      route: '/wallet',
+    ),
+    _AccountSection(
+      key: 'support',
+      title: 'Help & support',
+      subtitle: 'FAQs, support, terms and privacy',
+      icon: Icons.support_agent_outlined,
+      route: '/account/support',
     ),
   ];
 
@@ -123,6 +165,8 @@ class AccountOverviewPage extends ConsumerWidget {
                   _buildAccountHeader(context, user),
                   const SizedBox(height: 16),
                   _buildAccountStatusCard(context, user),
+                  const SizedBox(height: 16),
+                  _buildQuickAccess(context),
                   const SizedBox(height: 16),
                   _buildSectionList(context),
                   const SizedBox(height: 24),
@@ -432,25 +476,128 @@ class AccountOverviewPage extends ConsumerWidget {
     );
   }
 
-  Widget _buildSectionList(BuildContext context) {
+  Widget _buildQuickAccess(BuildContext context) {
     final theme = Theme.of(context);
-    final l10n = AppLocalizations.of(context)!;
+    final items = <(String, IconData, String)>[
+      ('My Wallet', Icons.account_balance_wallet_outlined, '/wallet'),
+      ('My Roles', Icons.switch_account_outlined, '/account/roles'),
+      ('Security', Icons.shield_outlined, '/account/security/mfa'),
+      ('Notifications', Icons.notifications_outlined, '/account/preferences/notifications'),
+    ];
 
     return Column(
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
         Text(
-          l10n.accountSettings,
+          'Quick access',
           style: AppTypography.titleMedium.copyWith(
             color: theme.colorScheme.onSurface,
             fontWeight: FontWeight.w700,
           ),
         ),
-        const SizedBox(height: 16),
-        ..._sections(
-          l10n,
-        ).map((section) => _buildSectionTile(context, section)),
+        const SizedBox(height: 12),
+        GridView.builder(
+          shrinkWrap: true,
+          physics: const NeverScrollableScrollPhysics(),
+          itemCount: items.length,
+          gridDelegate: const SliverGridDelegateWithFixedCrossAxisCount(
+            crossAxisCount: 2,
+            crossAxisSpacing: 12,
+            mainAxisSpacing: 12,
+            mainAxisExtent: 88,
+          ),
+          itemBuilder: (context, index) {
+            final item = items[index];
+            return AppCard(
+              onTap: () => context.push(item.$3),
+              padding: const EdgeInsets.all(12),
+              child: Row(
+                children: [
+                  Container(
+                    width: 40,
+                    height: 40,
+                    decoration: BoxDecoration(
+                      color: theme.colorScheme.primaryContainer,
+                      borderRadius: AppBorderRadius.mediumRadius,
+                    ),
+                    child: Icon(
+                      item.$2,
+                      color: theme.colorScheme.onPrimaryContainer,
+                    ),
+                  ),
+                  const SizedBox(width: 10),
+                  Expanded(
+                    child: Text(
+                      item.$1,
+                      style: AppTypography.labelLarge.copyWith(
+                        color: theme.colorScheme.onSurface,
+                        fontWeight: FontWeight.w700,
+                      ),
+                    ),
+                  ),
+                ],
+              ),
+            );
+          },
+        ),
       ],
+    );
+  }
+
+  Widget _buildSectionList(BuildContext context) {
+    final theme = Theme.of(context);
+    final l10n = AppLocalizations.of(context)!;
+    final sections = _sections(l10n);
+    final groups = <String, List<_AccountSection>>{
+      'Personal': sections.where((section) =>
+          const {'profile', 'personal_information', 'profile_management'}
+              .contains(section.key)).toList(),
+      'Workspaces': sections.where((section) =>
+          const {'roles', 'organization_access'}
+              .contains(section.key)).toList(),
+      'Finance': sections.where((section) =>
+          const {'wallet'}.contains(section.key)).toList(),
+      'Security': sections.where((section) =>
+          const {
+            'login_methods',
+            'two_factor',
+            'connected_accounts',
+            'sessions',
+            'devices',
+            'security_activity',
+          }.contains(section.key)).toList(),
+      'Preferences': sections.where((section) =>
+          const {'preferences', 'notification_preferences'}
+              .contains(section.key)).toList(),
+      'Support': sections.where((section) =>
+          const {'support'}.contains(section.key)).toList(),
+      'Account management': sections.where((section) =>
+          const {'account_status', 'privacy'}
+              .contains(section.key)).toList(),
+    };
+
+    final children = <Widget>[];
+    for (final entry in groups.entries) {
+      if (entry.value.isEmpty) continue;
+      children
+        ..add(Text(
+          entry.key,
+          style: AppTypography.titleMedium.copyWith(
+            color: theme.colorScheme.onSurface,
+            fontWeight: FontWeight.w700,
+          ),
+        ))
+        ..add(const SizedBox(height: 10));
+      for (final section in entry.value) {
+        children
+          ..add(_buildSectionTile(context, section))
+          ..add(const SizedBox(height: 2));
+      }
+      children.add(const SizedBox(height: 10));
+    }
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: children,
     );
   }
 

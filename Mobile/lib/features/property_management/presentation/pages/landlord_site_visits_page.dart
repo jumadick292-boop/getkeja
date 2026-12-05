@@ -60,7 +60,7 @@ class _LandlordSiteVisitsPageState
         actions: [
           IconButton(
             icon: const Icon(Icons.refresh_rounded),
-            tooltip: 'Refresh',
+            tooltip: l10n.refresh,
             onPressed: _reload,
           ),
         ],
@@ -127,6 +127,7 @@ class _StatusFilter extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    final l10n = AppLocalizations.of(context)!;
     return SizedBox(
       height: 38,
       child: ListView.separated(
@@ -137,7 +138,7 @@ class _StatusFilter extends StatelessWidget {
           final option = options[index];
           final selected = option == value;
           return ChoiceChip(
-            label: Text(option == null ? 'All' : option.toUpperCase()),
+            label: Text(option == null ? l10n.allLabel : option.toUpperCase()),
             selected: selected,
             onSelected: (_) => onChanged(option),
           );
@@ -151,6 +152,7 @@ class _EmptyState extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
+    final l10n = AppLocalizations.of(context)!;
     return AppCard(
       padding: AppSpacing.cardPadding,
       child: Column(
@@ -162,7 +164,7 @@ class _EmptyState extends StatelessWidget {
           ),
           const SizedBox(height: 16),
           Text(
-            'No site visits yet',
+            l10n.noSiteVisits,
             style: AppTypography.titleMedium.copyWith(
               color: theme.colorScheme.onSurface,
               fontWeight: FontWeight.w600,
@@ -171,7 +173,7 @@ class _EmptyState extends StatelessWidget {
           ),
           const SizedBox(height: 8),
           Text(
-            'Site visit requests from renters will appear here.',
+            l10n.noSiteVisitsBody,
             style: AppTypography.bodyMedium.copyWith(
               color: theme.colorScheme.onSurfaceVariant,
             ),
@@ -191,6 +193,7 @@ class SiteVisitCard extends ConsumerWidget {
   @override
   Widget build(BuildContext context, WidgetRef ref) {
     final notifier = ref.read(propertyNotifierProvider.notifier);
+    final l10n = AppLocalizations.of(context)!;
     return AppCard(
       padding: AppSpacing.cardPadding,
       child: Column(
@@ -203,7 +206,7 @@ class SiteVisitCard extends ConsumerWidget {
                   crossAxisAlignment: CrossAxisAlignment.start,
                   children: [
                     Text(
-                      visit.visitorName ?? 'Visitor',
+                      visit.visitorName ?? l10n.visitor,
                       style: AppTypography.titleMedium.copyWith(
                         fontWeight: FontWeight.w600,
                       ),
@@ -211,7 +214,7 @@ class SiteVisitCard extends ConsumerWidget {
                     const SizedBox(height: 4),
                     if (visit.scheduledAt != null) ...[
                       Text(
-                        'Visit on ${_formatDate(visit.scheduledAt!)}',
+                        l10n.visitOn(_formatDate(visit.scheduledAt!)),
                         style: AppTypography.bodyMedium.copyWith(
                           color: Theme.of(context).colorScheme.onSurfaceVariant,
                         ),
@@ -227,13 +230,13 @@ class SiteVisitCard extends ConsumerWidget {
           Row(
             children: [
               Expanded(
-                child: _InfoChip(label: 'Status', value: visit.status),
+                child: _InfoChip(label: l10n.statusLabel, value: visit.status),
               ),
               if (visit.durationMinutes != null)
                 Expanded(
                   child: _InfoChip(
-                    label: 'Duration',
-                    value: '${visit.durationMinutes} min',
+                    label: l10n.duration,
+                    value: l10n.durationMinutes(visit.durationMinutes!),
                   ),
                 ),
             ],
@@ -255,19 +258,19 @@ class SiteVisitCard extends ConsumerWidget {
             children: [
               if (visit.canConfirm)
                 _ActionButton(
-                  label: 'Confirm',
+                  label: l10n.confirm,
                   icon: Icons.check_circle_rounded,
                   onPressed: () => _confirmDialog(context, notifier, visit),
                 ),
               if (visit.canDecline)
                 _ActionButton(
-                  label: 'Decline',
+                  label: l10n.decline,
                   icon: Icons.cancel_rounded,
                   onPressed: () => _declineDialog(context, notifier, visit),
                 ),
               if (visit.canReschedule)
                 _ActionButton(
-                  label: 'Reschedule',
+                  label: l10n.reschedule,
                   icon: Icons.schedule_rounded,
                   onPressed: () => context.push(
                     '/landlord/site-visits/${visit.id}/reschedule',
@@ -275,13 +278,13 @@ class SiteVisitCard extends ConsumerWidget {
                 ),
               if (visit.canCancel)
                 _ActionButton(
-                  label: 'Cancel',
+                  label: l10n.cancel,
                   icon: Icons.delete_outline_rounded,
                   onPressed: () => _cancelDialog(context, notifier, visit),
                 ),
               TextButton.icon(
                 icon: const Icon(Icons.visibility_rounded, size: 18),
-                label: const Text('Details'),
+                label: Text(l10n.details),
                 onPressed: () =>
                     context.push('/landlord/site-visits/${visit.id}'),
               ),
@@ -297,19 +300,20 @@ class SiteVisitCard extends ConsumerWidget {
     PropertyNotifier notifier,
     SiteVisit visit,
   ) async {
+    final l10n = AppLocalizations.of(context)!;
     final confirmed = await showDialog<bool>(
       context: context,
       builder: (dialogContext) => AlertDialog(
-        title: const Text('Confirm visit?'),
-        content: const Text('Mark this site visit as confirmed.'),
+        title: Text(l10n.confirmVisitTitle),
+        content: Text(l10n.confirmVisitBody),
         actions: [
           TextButton(
             onPressed: () => Navigator.pop(dialogContext, false),
-            child: const Text('Cancel'),
+            child: Text(l10n.cancel),
           ),
           FilledButton(
             onPressed: () => Navigator.pop(dialogContext, true),
-            child: const Text('Confirm'),
+            child: Text(l10n.confirm),
           ),
         ],
       ),
@@ -324,19 +328,20 @@ class SiteVisitCard extends ConsumerWidget {
     PropertyNotifier notifier,
     SiteVisit visit,
   ) async {
+    final l10n = AppLocalizations.of(context)!;
     final confirmed = await showDialog<bool>(
       context: context,
       builder: (dialogContext) => AlertDialog(
-        title: const Text('Decline visit?'),
-        content: const Text('Decline this site visit request.'),
+        title: Text(l10n.declineVisitTitle),
+        content: Text(l10n.declineVisitBody),
         actions: [
           TextButton(
             onPressed: () => Navigator.pop(dialogContext, false),
-            child: const Text('Cancel'),
+            child: Text(l10n.cancel),
           ),
           FilledButton(
             onPressed: () => Navigator.pop(dialogContext, true),
-            child: const Text('Decline'),
+            child: Text(l10n.decline),
           ),
         ],
       ),
@@ -351,19 +356,20 @@ class SiteVisitCard extends ConsumerWidget {
     PropertyNotifier notifier,
     SiteVisit visit,
   ) async {
+    final l10n = AppLocalizations.of(context)!;
     final confirmed = await showDialog<bool>(
       context: context,
       builder: (dialogContext) => AlertDialog(
-        title: const Text('Cancel visit?'),
-        content: const Text('Cancel this site visit.'),
+        title: Text(l10n.cancelVisitTitle),
+        content: Text(l10n.cancelVisitBody),
         actions: [
           TextButton(
             onPressed: () => Navigator.pop(dialogContext, false),
-            child: const Text('Cancel'),
+            child: Text(l10n.cancel),
           ),
           FilledButton(
             onPressed: () => Navigator.pop(dialogContext, true),
-            child: const Text('Cancel visit'),
+            child: Text(l10n.cancelVisit),
           ),
         ],
       ),

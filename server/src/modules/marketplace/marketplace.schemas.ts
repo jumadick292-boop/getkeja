@@ -20,6 +20,45 @@ export const serviceRequestDetailsSchema = z
 
 const photosSchema = z.array(z.string().trim().max(200)).max(10).optional();
 
+export const tvInstallationDetailsSchema = z
+  .object({
+    propertyUse: z.enum(['residential', 'commercial']).optional(),
+    tvQuantity: z.coerce.number().int().min(1).max(100).optional(),
+    screenSizes: z.array(z.string().trim().max(40)).max(20).optional(),
+    installationType: z.enum(['wall_mount', 'stand', 'repositioning', 'replacement']).optional(),
+    wallSurface: z.string().trim().max(120).optional(),
+    bracketAvailable: z.boolean().optional(),
+    cableConcealment: z.boolean().optional(),
+    cableManagement: z.string().trim().max(1000).optional(),
+    powerAvailable: z.boolean().optional(),
+    signalSourceRequirements: z.string().trim().max(1000).optional(),
+    installationLocation: z.string().trim().max(500).optional(),
+    preferredDate: z.string().trim().max(40).optional(),
+    accessInstructions: z.string().trim().max(1000).optional(),
+    notes: z.string().trim().max(1000).optional(),
+    photos: photosSchema,
+  })
+  .strict();
+
+export const cctvInstallationDetailsSchema = z
+  .object({
+    propertyUse: z.enum(['residential', 'commercial']).optional(),
+    cameraQuantity: z.coerce.number().int().min(1).max(500).optional(),
+    indoorOutdoors: z.enum(['indoor', 'outdoor', 'both']).optional(),
+    connectionType: z.enum(['wired', 'wireless', 'mixed']).optional(),
+    existingEquipment: z.string().trim().max(1000).optional(),
+    coverageAreas: z.array(z.string().trim().max(200)).max(50).optional(),
+    recorderStorage: z.string().trim().max(500).optional(),
+    powerAvailable: z.boolean().optional(),
+    networkAvailable: z.boolean().optional(),
+    preferredDate: z.string().trim().max(40).optional(),
+    installationLocation: z.string().trim().max(500).optional(),
+    accessInstructions: z.string().trim().max(1000).optional(),
+    notes: z.string().trim().max(1000).optional(),
+    photos: photosSchema,
+  })
+  .strict();
+
 // Wi-Fi Installation & Configuration — strict category details.
 export const wifiDetailsSchema = z
   .object({
@@ -56,7 +95,15 @@ export const solarDetailsSchema = z
   .object({
     propertyUse: z.enum(['residential', 'commercial']).optional(),
     propertyType: z.string().trim().max(120).optional(),
-    jobType: z.enum(['new_installation', 'maintenance']).optional(),
+    jobType: z.enum(['new_installation', 'maintenance', 'upgrade', 'water_heating', 'battery_replacement']).optional(),
+    primaryReason: z.enum(['backup_power', 'reduce_bills', 'off_grid', 'water_heating', 'expansion', 'maintenance']).optional(),
+    existingElectricitySupply: z.string().trim().max(500).optional(),
+    estimatedMonthlyConsumptionKwh: z.coerce.number().positive().max(1000000).optional(),
+    desiredBackupHours: z.coerce.number().positive().max(24 * 365).optional(),
+    roofType: z.string().trim().max(120).optional(),
+    roofAreaSqM: z.coerce.number().positive().max(1000000).optional(),
+    preferredSystemType: z.enum(['grid_tied', 'hybrid', 'off_grid']).optional(),
+    desiredCapacityKw: z.coerce.number().positive().max(100000).optional(),
     existingSystem: z.string().trim().max(500).optional(),
     powerRequirementsKw: z.coerce.number().positive().max(100000).optional(),
     existingInverterBatteryPanel: z.string().trim().max(500).optional(),
@@ -217,6 +264,10 @@ export const pestControlDetailsSchema = z
     pestType: z.string().trim().max(120).optional(),
     affectedAreas: z.string().trim().max(500).optional(),
     infestationDescription: z.string().trim().max(2000).optional(),
+    recurring: z.boolean().optional(),
+    previousTreatment: z.string().trim().max(1000).optional(),
+    propertyUse: z.enum(['residential', 'commercial', 'other']).optional(),
+    propertySize: z.string().trim().max(120).optional(),
     severity: z.enum(['low', 'medium', 'high']).optional(),
     propertyOccupied: z.boolean().optional(),
     treatmentType: z.enum(['spraying', 'baiting', 'fumigation', 'inspection', 'other']).optional(),
@@ -233,8 +284,10 @@ export const landscapingDetailsSchema = z
     workType: z.enum(['maintenance', 'mowing', 'trimming', 'planting', 'landscaping', 'cleanup', 'other']).optional(),
     areaSize: z.string().trim().max(120).optional(),
     vegetation: z.string().trim().max(500).optional(),
+    requestedTasks: z.array(z.string().trim().max(120)).max(40).optional(),
     frequency: z.enum(['one_time', 'weekly', 'fortnightly', 'monthly']).optional(),
     siteConditions: z.string().trim().max(1000).optional(),
+    hazardsOrSpecialRequirements: z.string().trim().max(1000).optional(),
     preferredDate: z.string().trim().max(40).optional(),
     accessInstructions: z.string().trim().max(1000).optional(),
     notes: z.string().trim().max(1000).optional(),
@@ -296,15 +349,86 @@ export const tilingDetailsSchema = z
   })
   .strict();
 
+// Moving & relocation — strict category details (Task 14.18, extended 14.19-R2).
+// Pickup coordinates live on the request (serviceLatitude/serviceLongitude);
+// destination + logistics live here. The wizard persists every collected field
+// through this schema; all additions are optional so existing callers are
+// unaffected.
+export const movingDetailsSchema = z
+  .object({
+    destinationAddress: z.string().trim().max(500).optional(),
+    destinationCounty: z.string().trim().max(120).optional(),
+    destinationCity: z.string().trim().max(120).optional(),
+    destinationLatitude: z.coerce.number().min(-90).max(90).optional(),
+    destinationLongitude: z.coerce.number().min(-180).max(180).optional(),
+    propertyType: z.enum(['house', 'apartment', 'office', 'commercial', 'storage', 'other']).optional(),
+    moveType: z.enum(['residential', 'commercial']).optional(),
+    rooms: z.coerce.number().int().min(0).max(100).optional(),
+    bedrooms: z.coerce.number().int().min(0).max(50).optional(),
+    householdSize: z.coerce.number().int().min(0).max(100).optional(),
+    loadSize: z.enum(['small', 'medium', 'large', 'extra_large']).optional(),
+    floors: z.coerce.number().int().min(0).max(100).optional(),
+    hasLift: z.boolean().optional(),
+    parkingAvailable: z.boolean().optional(),
+    packingRequired: z.boolean().optional(),
+    additionalStops: z.coerce.number().int().min(0).max(10).optional(),
+    specialHandling: z.string().trim().max(1000).optional(),
+    inventory: z.string().trim().max(2000).optional(),
+    preferredDate: z.string().trim().max(40).optional(),
+    accessInstructions: z.string().trim().max(1000).optional(),
+    notes: z.string().trim().max(1000).optional(),
+    photos: photosSchema,
+    // ---- 14.19-R2 wizard fields ----
+    // Pickup logistics.
+    pickupAddress: z.string().trim().max(500).optional(),
+    pickupTown: z.string().trim().max(120).optional(),
+    pickupEstate: z.string().trim().max(200).optional(),
+    pickupFloor: z.coerce.number().int().min(0).max(200).optional(),
+    pickupHasLift: z.boolean().optional(),
+    pickupVehicleAccess: z.enum(['easy', 'restricted', 'none']).optional(),
+    pickupParkingRestrictions: z.string().trim().max(1000).optional(),
+    // Destination logistics.
+    destinationTown: z.string().trim().max(120).optional(),
+    destinationEstate: z.string().trim().max(200).optional(),
+    destinationFloor: z.coerce.number().int().min(0).max(200).optional(),
+    destinationHasLift: z.boolean().optional(),
+    destinationVehicleAccess: z.enum(['easy', 'restricted', 'none']).optional(),
+    destinationParkingRestrictions: z.string().trim().max(1000).optional(),
+    // Household load.
+    appliances: z.string().trim().max(1000).optional(),
+    fragileItems: z.string().trim().max(1000).optional(),
+    heavyItems: z.string().trim().max(1000).optional(),
+    furniture: z.string().trim().max(1000).optional(),
+    estimatedLoad: z.string().trim().max(500).optional(),
+    // Schedule.
+    timeWindow: z.enum(['morning', 'afternoon', 'evening', 'any']).optional(),
+    flexibleDate: z.boolean().optional(),
+    schedulingInstructions: z.string().trim().max(1000).optional(),
+    // Additional services selected by the customer (add-on IDs from the
+    // chosen company catalogue; priced by quotation, never hardcoded here).
+    selectedAddOnIds: z.array(z.string().trim().max(80)).max(50).optional(),
+    selectedServiceIds: z.array(z.string().trim().max(80)).max(50).optional(),
+  })
+  .strict();
+
 // Map a category to its strict detail schema (falls back to the generic schema).
 export function detailsSchemaForCategory(categoryId: string) {
   switch (categoryId) {
+    case 'moving':
+    case 'moving_local':
+    case 'moving_inter_county':
+    case 'moving_long_distance':
+      return movingDetailsSchema;
     case 'wifi_installation':
       return wifiDetailsSchema;
     case 'internet_installation':
       return internetDetailsSchema;
     case 'solar_installation':
       return solarDetailsSchema;
+    case 'tv_installation':
+      return tvInstallationDetailsSchema;
+    case 'cctv_installation':
+      return cctvInstallationDetailsSchema;
     case 'painting_decoration':
       return paintingDetailsSchema;
     case 'painting':
@@ -339,6 +463,7 @@ export function detailsSchemaForCategory(categoryId: string) {
     case 'landscaping_general':
       return landscapingDetailsSchema;
     default:
+      if (categoryId.startsWith('moving')) return movingDetailsSchema;
       if (categoryId.startsWith('garbage_')) return garbageDetailsSchema;
       if (categoryId.startsWith('laundry_')) return laundryDetailsSchema;
       return serviceRequestDetailsSchema;
@@ -346,9 +471,12 @@ export function detailsSchemaForCategory(categoryId: string) {
 }
 
 const anyDetailsSchema = z.union([
+  movingDetailsSchema,
   wifiDetailsSchema,
   internetDetailsSchema,
   solarDetailsSchema,
+  tvInstallationDetailsSchema,
+  cctvInstallationDetailsSchema,
   paintingDetailsSchema,
   garbageDetailsSchema,
   laundryDetailsSchema,
@@ -369,7 +497,9 @@ const anyDetailsSchema = z.union([
 
 export const createServiceRequestSchema = z
   .object({
+    idempotencyKey: z.string().trim().min(16).max(128).optional(),
     categoryId: z.string().trim().min(1).max(80),
+    targetProviderProfileId: uuid.optional(),
     title: z.string().trim().min(1).max(200).optional(),
     description: z.string().trim().min(10).max(5000),
     details: anyDetailsSchema.default({}),
@@ -448,9 +578,58 @@ export const submitQuotationSchema = z
     expectedVersion: z.coerce.number().int().min(1).optional(),
   })
   .strict()
-  .refine((v) => v.totalAmount >= v.subtotalAmount, {
-    message: 'totalAmount must be greater than or equal to subtotalAmount',
-    path: ['totalAmount'],
+  .superRefine((value, ctx) => {
+    const cents = (amount: number) => Math.round(amount * 100);
+    for (const [field, amount] of [
+      ['subtotalAmount', value.subtotalAmount],
+      ['totalAmount', value.totalAmount],
+    ] as const) {
+      if (Math.abs(amount * 100 - Math.round(amount * 100)) > 1e-8) {
+        ctx.addIssue({
+          code: z.ZodIssueCode.custom,
+          path: [field],
+          message: 'Amounts may have at most two decimal places',
+        });
+      }
+    }
+    const itemTotal = value.items.reduce((sum, item, index) => {
+      for (const [field, amount] of [
+        ['quantity', item.quantity],
+        ['unitPrice', item.unitPrice],
+        ['amount', item.amount],
+      ] as const) {
+        if (Math.abs(amount * 100 - Math.round(amount * 100)) > 1e-8) {
+          ctx.addIssue({
+            code: z.ZodIssueCode.custom,
+            path: ['items', index, field],
+            message: 'Amounts and quantities may have at most two decimal places',
+          });
+        }
+      }
+      if (cents(item.quantity * item.unitPrice) !== cents(item.amount)) {
+        ctx.addIssue({
+          code: z.ZodIssueCode.custom,
+          path: ['items', index, 'amount'],
+          message: 'Line amount must equal quantity multiplied by unit price',
+        });
+      }
+      return sum + cents(item.amount);
+    }, 0);
+
+    if (itemTotal !== cents(value.subtotalAmount)) {
+      ctx.addIssue({
+        code: z.ZodIssueCode.custom,
+        path: ['subtotalAmount'],
+        message: 'Subtotal must equal the sum of line amounts',
+      });
+    }
+    if (cents(value.totalAmount) < cents(value.subtotalAmount)) {
+      ctx.addIssue({
+        code: z.ZodIssueCode.custom,
+        path: ['totalAmount'],
+        message: 'Total must be greater than or equal to subtotal',
+      });
+    }
   });
 
 export const quotationIdParamsSchema = z.object({ quotationId: uuid });

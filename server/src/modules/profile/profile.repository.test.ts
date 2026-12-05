@@ -20,6 +20,7 @@ import {
   createSpecializedProfile,
   getVerificationDocumentForAccess,
   saveLocation,
+  updateOrganizationProfile,
   updateSpecializedProfile,
 } from './profile.repository.js';
 
@@ -83,6 +84,83 @@ describe('profile repository authorization', () => {
     );
   });
 
+  it('lets active organization owners enable public calling without reopening verification', async () => {
+    mocks.clientQuery.mockImplementation(async (sql: string) => {
+      if (sql.includes('SELECT role FROM organisation_members')) {
+        return { rows: [{ role: 'owner' }], rowCount: 1 };
+      }
+      if (sql.includes('SELECT verification_status, contact_phone, public_call_enabled')) {
+        return {
+          rows: [{
+            verification_status: 'verified',
+            contact_phone: '+254 700 000 000',
+            public_call_enabled: false,
+          }],
+          rowCount: 1,
+        };
+      }
+      if (sql.includes('UPDATE organisations')) return { rows: [], rowCount: 1 };
+      if (sql.includes('SELECT o.id, o.name')) {
+        return {
+          rows: [{
+            id: organizationId,
+            name: 'Provider organization',
+            description: 'Provider company',
+            contactEmail: null,
+            contactPhone: '+254 700 000 000',
+            publicCallEnabled: true,
+            address: 'Nairobi',
+            latitude: -1.2,
+            longitude: 36.8,
+            canEdit: true,
+          }],
+          rowCount: 1,
+        };
+      }
+      return { rows: [], rowCount: 1 };
+    });
+
+    await updateOrganizationProfile(organizationId, userId, {
+      publicCallEnabled: true,
+    });
+
+    expect(mocks.clientQuery).toHaveBeenCalledWith(
+      expect.stringContaining('public_call_enabled = $1'),
+      [true, organizationId],
+    );
+    expect(mocks.clientQuery).not.toHaveBeenCalledWith(
+      expect.stringContaining('INSERT INTO organization_verification_records'),
+      expect.anything(),
+    );
+  });
+
+  it('rejects organization public-call consent when the existing business phone is invalid', async () => {
+    mocks.clientQuery.mockImplementation(async (sql: string) => {
+      if (sql.includes('SELECT role FROM organisation_members')) {
+        return { rows: [{ role: 'admin' }], rowCount: 1 };
+      }
+      if (sql.includes('SELECT verification_status, contact_phone, public_call_enabled')) {
+        return {
+          rows: [{
+            verification_status: 'pending',
+            contact_phone: 'private extension',
+            public_call_enabled: false,
+          }],
+          rowCount: 1,
+        };
+      }
+      return { rows: [], rowCount: 1 };
+    });
+
+    await expect(updateOrganizationProfile(organizationId, userId, {
+      publicCallEnabled: true,
+    })).rejects.toThrow('A valid organization business phone is required');
+    expect(mocks.clientQuery).not.toHaveBeenCalledWith(
+      expect.stringContaining('UPDATE organisations'),
+      expect.anything(),
+    );
+  });
+
   it('allows specialized image uploads only for profile owners or organization admins', async () => {
     mocks.poolQuery.mockResolvedValueOnce({ rows: [], rowCount: 0 });
     await expect(canUploadProfileImage(userId, {
@@ -138,15 +216,18 @@ describe('profile repository authorization', () => {
     );
   });
 
-  it('rejects profile creation when the matching role is not assigned', async () => {
-    await expect(createSpecializedProfile(userId, {
+  it('allows an authenticated user to start an unprivileged provider category draft', async () => {
+    mocks.clientQuery.mockImplementation(async (sql: string) => {
+      if (sql.includes('INSERT INTO specialized_profiles')) {
+        return { rows: [{ id: profileId, user_id: userId, profile_category: 'landlord' }], rowCount: 1 };
+      }
+      return { rows: [], rowCount: 0 };
+    });
+    const created = await createSpecializedProfile(userId, {
       profileCategory: 'landlord',
-    })).rejects.toThrow('assigned role');
+    });
+    expect(created).toMatchObject({ id: profileId, profile_category: 'landlord' });
     expect(mocks.clientQuery).toHaveBeenCalledWith(
-      expect.stringContaining('FROM user_roles'),
-      [userId, ['landlord'], null],
-    );
-    expect(mocks.clientQuery).not.toHaveBeenCalledWith(
       expect.stringContaining('INSERT INTO specialized_profiles'),
       expect.anything(),
     );

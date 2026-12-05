@@ -5,7 +5,10 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
 import 'package:get_keja_mobile/app/theme/design_system.dart';
 import 'package:get_keja_mobile/core/widgets/design_widgets.dart';
+import 'package:get_keja_mobile/core/widgets/dashboard_shell.dart';
+import 'package:get_keja_mobile/l10n/generated/app_localizations.dart';
 import 'package:get_keja_mobile/features/property_management/presentation/state/property_state.dart';
+import 'package:get_keja_mobile/features/authentication/presentation/state/auth_state.dart';
 import 'package:get_keja_mobile/features/property_management/presentation/widgets/stat_card.dart';
 
 class LandlordDashboardPage extends ConsumerStatefulWidget {
@@ -31,18 +34,19 @@ class _LandlordDashboardPageState extends ConsumerState<LandlordDashboardPage> {
     final isLoading = ref.watch(propertyLoadingProvider);
     final error = ref.watch(propertyErrorProvider);
     final notifier = ref.read(propertyNotifierProvider.notifier);
+    final l10n = AppLocalizations.of(context)!;
 
-    return Scaffold(
-      appBar: AppBar(
-        title: const Text('Landlord'),
-        actions: [
-          IconButton(
-            icon: const Icon(Icons.refresh_rounded),
-            tooltip: 'Refresh',
-            onPressed: () => notifier.loadDashboardStats(),
-          ),
-        ],
-      ),
+    return DashboardShell(
+      title: l10n.landlordContext,
+      currentPath: '/landlord',
+      destinations: DashboardMenus.landlord(l10n),
+      actions: [
+        IconButton(
+          icon: const Icon(Icons.refresh_rounded),
+          tooltip: l10n.refresh,
+          onPressed: () => notifier.loadDashboardStats(),
+        ),
+      ],
       body: SafeArea(
         child: RefreshIndicator(
           onRefresh: () => notifier.loadDashboardStats(),
@@ -101,7 +105,7 @@ class _LandlordDashboardPageState extends ConsumerState<LandlordDashboardPage> {
                         onTap: () => context.push('/landlord/properties'),
                       ),
                       StatCard(
-                        label: 'Enquiries',
+                        label: 'Tenants',
                         value: '${stats?.totalTenants ?? 0}',
                         icon: Icons.contacts_outlined,
                         color: AppColors.terracotta,
@@ -159,6 +163,21 @@ class _LandlordDashboardPageState extends ConsumerState<LandlordDashboardPage> {
                     subtitle: 'Recurring rent & invoices',
                     onTap: () => context.push('/landlord/billing'),
                   ),
+                  _ManageTile(
+                    icon: Icons.build_outlined,
+                    title: 'Maintenance',
+                    subtitle: 'Review requests across properties',
+                    onTap: () => context.push('/landlord/maintenance'),
+                  ),
+                  if (ref
+                      .watch(authNotifierProvider)
+                      .hasPermission('property.moderate'))
+                    _ManageTile(
+                      icon: Icons.fact_check_outlined,
+                      title: 'Moderation',
+                      subtitle: 'Review listings awaiting approval',
+                      onTap: () => context.push('/management/moderation'),
+                    ),
                   const SizedBox(height: 24),
                 ],
               ],

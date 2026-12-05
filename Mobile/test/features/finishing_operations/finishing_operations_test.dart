@@ -20,16 +20,31 @@ class _FakeFinishingDataSource extends FinishingOperationsRemoteDataSource {
     'agreedPrice': '20000.00',
     'serviceAddress': '12 Nairobi',
     'assessments': <dynamic>[
-      <String, dynamic>{'customerVisibleReport': 'Site ready', 'safetyConcerns': 'none'},
+      <String, dynamic>{
+        'customerVisibleReport': 'Site ready',
+        'safetyConcerns': 'none',
+      },
     ],
     'plans': <dynamic>[
-      <String, dynamic>{'summary': 'Mount panels', 'deliverables': 'Working system'},
+      <String, dynamic>{
+        'summary': 'Mount panels',
+        'deliverables': 'Working system',
+      },
     ],
     'materials': <dynamic>[
-      <String, dynamic>{'description': 'Ceramic tile', 'quantity': '6', 'customerVisible': true, 'approvalStatus': 'pending'},
+      <String, dynamic>{
+        'description': 'Ceramic tile',
+        'quantity': '6',
+        'customerVisible': true,
+        'approvalStatus': 'pending',
+      },
     ],
     'inspections': <dynamic>[
-      <String, dynamic>{'name': 'Water ingress', 'outcome': 'passed', 'customerVisible': true},
+      <String, dynamic>{
+        'name': 'Water ingress',
+        'outcome': 'passed',
+        'customerVisible': true,
+      },
     ],
     'staff': <dynamic>[
       <String, dynamic>{'userId': 'u1', 'label': 'Tech', 'isActive': true},
@@ -38,41 +53,75 @@ class _FakeFinishingDataSource extends FinishingOperationsRemoteDataSource {
   };
 
   @override
-  Future<List<Map<String, dynamic>>> listCustomerJobs({String? status}) async => [job];
+  Future<List<Map<String, dynamic>>> listCustomerJobs({String? status}) async =>
+      [job];
 
   @override
   Future<Map<String, dynamic>> getCustomerJob(String jobId) async => job;
 
   @override
-  Future<List<Map<String, dynamic>>> listProviderJobs({String? status, String? organizationId}) async => [job];
+  Future<List<Map<String, dynamic>>> listProviderJobs({
+    String? status,
+    String? organizationId,
+  }) async => [job];
 
   @override
-  Future<Map<String, dynamic>> getProviderJob(String jobId, {String? organizationId}) async => job;
+  Future<Map<String, dynamic>> getProviderJob(
+    String jobId, {
+    String? organizationId,
+  }) async => job;
 
   @override
-  Future<Map<String, dynamic>> updateProgress(String jobId, String to, {String? reason, String? organizationId}) async => job;
+  Future<Map<String, dynamic>> updateProgress(
+    String jobId,
+    String to, {
+    String? reason,
+    String? organizationId,
+  }) async => job;
 
   @override
-  Future<Map<String, dynamic>> submitCompletion(String jobId, {String? notes, String? organizationId}) async => job;
+  Future<Map<String, dynamic>> submitCompletion(
+    String jobId, {
+    String? notes,
+    String? organizationId,
+  }) async => job;
 
   @override
-  Future<Map<String, dynamic>> recordAssessment(String jobId, Map<String, dynamic> body, {String? organizationId}) async => job;
+  Future<Map<String, dynamic>> recordAssessment(
+    String jobId,
+    Map<String, dynamic> body, {
+    String? organizationId,
+  }) async => job;
 
   @override
-  Future<Map<String, dynamic>> addMaterial(String jobId, Map<String, dynamic> body, {String? organizationId}) async => job;
+  Future<Map<String, dynamic>> addMaterial(
+    String jobId,
+    Map<String, dynamic> body, {
+    String? organizationId,
+  }) async => job;
 
   @override
-  Future<Map<String, dynamic>> assignStaff(String jobId, String userId, {String? label, String? organizationId}) async => job;
+  Future<Map<String, dynamic>> assignStaff(
+    String jobId,
+    String userId, {
+    String? label,
+    String? organizationId,
+  }) async => job;
 
   @override
-  Future<Map<String, dynamic>> revokeStaff(String jobId, String staffUserId, {String? organizationId}) async => job;
+  Future<Map<String, dynamic>> revokeStaff(
+    String jobId,
+    String staffUserId, {
+    String? organizationId,
+  }) async => job;
 }
 
 Widget _app(Widget child) {
   return ProviderScope(
     overrides: [
-      finishingOperationsRemoteDataSourceProvider
-          .overrideWithValue(_FakeFinishingDataSource()),
+      finishingOperationsRemoteDataSourceProvider.overrideWithValue(
+        _FakeFinishingDataSource(),
+      ),
     ],
     child: MaterialApp(
       locale: const Locale('en'),
@@ -90,20 +139,28 @@ void main() {
     expect(find.textContaining('roofing'), findsOneWidget);
   });
 
-  testWidgets('customer detail shows assessment, materials + confirm', (tester) async {
+  testWidgets('customer detail shows assessment, materials + confirm', (
+    tester,
+  ) async {
     tester.view.physicalSize = const Size(2000, 4000);
     tester.view.devicePixelRatio = 1.0;
     addTearDown(tester.view.resetPhysicalSize);
     addTearDown(tester.view.resetDevicePixelRatio);
-    await tester.pumpWidget(_app(CustomerFinishingJobDetailPage(jobId: 'job-1')));
+    await tester.pumpWidget(
+      _app(CustomerFinishingJobDetailPage(jobId: 'job-1')),
+    );
     await tester.pumpAndSettle();
     expect(find.textContaining('Site ready'), findsOneWidget);
     expect(find.textContaining('Ceramic tile'), findsWidgets);
     expect(find.textContaining('Confirm completion'), findsOneWidget);
   });
 
-  testWidgets('provider detail shows materials/staff/inspection + actions', (tester) async {
-    await tester.pumpWidget(_app(ProviderFinishingJobDetailPage(jobId: 'job-1')));
+  testWidgets('provider detail shows materials/staff/inspection + actions', (
+    tester,
+  ) async {
+    await tester.pumpWidget(
+      _app(ProviderFinishingJobDetailPage(jobId: 'job-1')),
+    );
     await tester.pumpAndSettle();
     expect(find.textContaining('Ceramic tile'), findsOneWidget);
     expect(find.textContaining('Tech'), findsOneWidget);

@@ -33,6 +33,8 @@ function mapJob(row: Record<string, unknown>): InstallationJob {
     unitId: (row.unitId as string) ?? null,
     tenancyId: (row.tenancyId as string) ?? null,
     serviceAddress: (row.serviceAddress as string) ?? null,
+    serviceLatitude: (row.serviceLatitude as string) ?? null,
+    serviceLongitude: (row.serviceLongitude as string) ?? null,
     agreedPrice: row.agreedPrice as string,
     currency: row.currency as string,
     scope: (row.scope as Record<string, unknown>) ?? {},
@@ -59,6 +61,7 @@ const JOB_SELECT = `
          assigned_staff_user_id AS "assignedStaffUserId", status::text AS status,
          category_id AS "categoryId", domain, property_id AS "propertyId", unit_id AS "unitId",
          tenancy_id AS "tenancyId", service_address AS "serviceAddress",
+         service_latitude::text AS "serviceLatitude", service_longitude::text AS "serviceLongitude",
          agreed_price::text AS "agreedPrice", currency, scope,
          assessment_required AS "assessmentRequired", customer_approval_required AS "customerApprovalRequired",
          completion_notes AS "completionNotes", completion_submitted_at AS "completionSubmittedAt",
@@ -158,6 +161,8 @@ export interface InsertJobRow {
   unitId: string | null;
   tenancyId: string | null;
   serviceAddress: string | null;
+  serviceLatitude: string | null;
+  serviceLongitude: string | null;
   agreedPrice: string;
   currency: string;
   scope: Record<string, unknown>;
@@ -170,12 +175,14 @@ export async function insertJob(client: PoolClient, row: InsertJobRow): Promise<
     `INSERT INTO installation_jobs
        (service_request_id, quotation_id, quotation_version, customer_user_id, provider_profile_id,
         provider_organisation_id, category_id, domain, property_id, unit_id, tenancy_id,
-        service_address, agreed_price, currency, scope, assessment_required, created_by)
-     VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17)
+        service_address, service_latitude, service_longitude,
+        agreed_price, currency, scope, assessment_required, created_by)
+     VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18,$19)
      RETURNING id`,
     [row.serviceRequestId, row.quotationId, row.quotationVersion, row.customerUserId,
       row.providerProfileId, row.providerOrganisationId, row.categoryId, row.domain,
-      row.propertyId, row.unitId, row.tenancyId, row.serviceAddress, row.agreedPrice,
+      row.propertyId, row.unitId, row.tenancyId, row.serviceAddress,
+      row.serviceLatitude, row.serviceLongitude, row.agreedPrice,
       row.currency, row.scope, row.assessmentRequired, row.createdBy],
   );
   return r.rows[0]!;
@@ -296,8 +303,13 @@ export async function listEquipment(jobId: string): Promise<InstallationEquipmen
   return r.rows as unknown as InstallationEquipment[];
 }
 
-export async function setEquipmentApproval(jobId: string, equipmentId: string, status: string): Promise<void> {
-  await pool.query(`UPDATE installation_equipment SET approval_status = $3 WHERE id = $1 AND job_id = $2`, [equipmentId, jobId, status]);
+export async function setEquipmentApproval(jobId: string, equipmentId: string, status: string): Promise<boolean> {
+  const r = await pool.query(
+    `UPDATE installation_equipment SET approval_status = $3
+      WHERE id = $1 AND job_id = $2 AND approval_status = 'pending'`,
+    [equipmentId, jobId, status],
+  );
+  return (r.rowCount ?? 0) > 0;
 }
 
 // ---- Tests ----
@@ -377,12 +389,13 @@ export async function listAmendments(jobId: string): Promise<InstallationAmendme
   return r.rows as unknown as InstallationAmendment[];
 }
 
-export async function decideAmendment(jobId: string, amendmentId: string, status: string, decidedBy: string): Promise<void> {
-  await pool.query(
+export async function decideAmendment(jobId: string, amendmentId: string, status: string, decidedBy: string): Promise<boolean> {
+  const r = await pool.query(
     `UPDATE installation_amendments SET status = $3, decided_by = $4, decided_at = NOW()
-      WHERE id = $1 AND job_id = $2`,
+      WHERE id = $1 AND job_id = $2 AND status = 'pending'`,
     [amendmentId, jobId, status, decidedBy],
   );
+  return (r.rowCount ?? 0) > 0;
 }
 
 // ---- Exceptions ----

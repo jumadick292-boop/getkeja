@@ -13,6 +13,7 @@ const conversationTypeSchema = z.enum([
   'garbage_job',
   'laundry_order',
   'scheduling_activity',
+  'provider_profile',
   'general',
 ]);
 
@@ -32,6 +33,7 @@ export const startConversationSchema = z
     garbageJobId: z.string().uuid().optional(),
     laundryOrderId: z.string().uuid().optional(),
     schedulingActivityId: z.string().uuid().optional(),
+    providerProfileId: z.string().uuid().optional(),
     participantUserIds: z.array(z.string().uuid()).max(50).optional(),
     message: z.string().trim().max(5000).optional(),
   })
@@ -48,11 +50,12 @@ export const startConversationSchema = z
           data.garbageJobId ||
           data.laundryOrderId ||
           data.schedulingActivityId ||
+          data.providerProfileId ||
           data.propertyId,
       ),
     {
       message:
-        'A context (enquiryId, rentalApplicationId, rentalProposalId, siteVisitId, tenancyId, movingJobId, marketplaceRequestId, garbageJobId, laundryOrderId, schedulingActivityId or propertyId) is required',
+        'A context (enquiryId, rentalApplicationId, rentalProposalId, siteVisitId, tenancyId, movingJobId, marketplaceRequestId, garbageJobId, laundryOrderId, schedulingActivityId, providerProfileId or propertyId) is required',
     },
   );
 
@@ -84,6 +87,7 @@ export const listMessagesQuerySchema = z.object({
 
 export const sendMessageSchema = z.object({
   content: z.string().trim().min(1).max(5000),
+  clientMessageId: z.string().uuid().optional(),
   type: z.enum(['text', 'system']).optional(),
   replyToId: z.string().uuid().optional(),
 });

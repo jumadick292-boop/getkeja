@@ -44,7 +44,7 @@ class _ProfilePhotoAvatarState extends ConsumerState<ProfilePhotoAvatar> {
   bool _hovered = false;
 
   Future<void> _editPhoto() async {
-    await context.push<bool>('/profile/personal/edit');
+    await context.push<bool>('/account/profile/personal/edit');
     if (mounted) ref.invalidate(profilePhotoUrlProvider);
   }
 

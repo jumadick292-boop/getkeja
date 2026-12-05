@@ -8,6 +8,7 @@ import '../../../../app/theme/design_system.dart';
 import '../../../../core/widgets/design_widgets.dart';
 import '../../../../core/errors/app_exceptions.dart';
 import '../../../../core/validators/validators.dart';
+import '../../../../l10n/generated/app_localizations.dart';
 import '../../../authentication/presentation/state/auth_state.dart';
 import '../../../authentication/presentation/state/auth_navigation.dart';
 
@@ -283,19 +284,20 @@ class _MfaChallengePageState extends ConsumerState<MfaChallengePage>
   }
 
   Widget _buildCodeView(ThemeData theme, String methodType) {
+    final l10n = AppLocalizations.of(context)!;
     final isRecovery = methodType == 'recovery_codes';
     final title = switch (methodType) {
       'totp' => 'Authenticator app',
       'sms' => 'Text message code',
       'email' => 'Email code',
-      _ => 'Recovery code',
+      _ => l10n.mfaRecoveryCodeTitle,
     };
     final instructions = switch (methodType) {
       'totp' =>
         'Open your authenticator app and enter the current 6-digit code.',
       'sms' => 'We will send a sign-in code to your enrolled phone number.',
       'email' => 'We will send a sign-in code to your verified account email.',
-      _ => 'Enter one unused backup code. Each recovery code works once.',
+      _ => l10n.mfaRecoveryInstructions,
     };
     return SingleChildScrollView(
       child: Form(
@@ -320,7 +322,9 @@ class _MfaChallengePageState extends ConsumerState<MfaChallengePage>
             const SizedBox(height: 24),
             AppTextField(
               controller: _codeControllers[methodType]!,
-              label: isRecovery ? 'Recovery code' : 'Verification code',
+              label: isRecovery
+                  ? l10n.mfaRecoveryCodeTitle
+                  : 'Verification code',
               keyboardType: isRecovery
                   ? TextInputType.text
                   : TextInputType.number,

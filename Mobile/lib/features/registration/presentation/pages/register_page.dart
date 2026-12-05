@@ -11,27 +11,14 @@ import '../../../../core/errors/app_exceptions.dart';
 import '../../../../core/validators/validators.dart';
 import '../../../authentication/presentation/state/auth_state.dart';
 import '../../../authentication/presentation/state/auth_navigation.dart';
+import '../../../authentication/presentation/state/google_sign_in_policy.dart';
+import '../../../../l10n/generated/app_localizations.dart';
 
 enum RegistrationMethod { choose, email, phone, phoneOtp, google }
 
-const Map<String, Map<String, String>> _accountTypeGroups = {
-  'Homes and rentals': {
-    'house_seeker': 'House seeker',
-    'tenant': 'Tenant',
-    'landlord': 'Landlord',
-  },
-  'Property teams': {
-    'caretaker': 'Caretaker',
-    'property_manager': 'Property manager',
-    'letting_agent': 'Letting agent',
-  },
-  'Service providers': {
-    'moving_company': 'Moving company',
-    'individual_mover': 'Individual mover',
-    'garbage_provider': 'Garbage collection provider',
-    'laundry_provider': 'Laundry provider',
-    'service_provider': 'Other service provider',
-  },
+const Map<String, String> _accountTypes = {
+  'house_seeker': 'House Seeker',
+  'service_provider': 'Service Provider',
 };
 
 class RegisterPage extends ConsumerStatefulWidget {
@@ -98,9 +85,10 @@ class _RegisterPageState extends ConsumerState<RegisterPage> {
       _navigate(ref.read(authNotifierProvider));
     } on AppException catch (error) {
       if (!mounted) return;
-      ScaffoldMessenger.of(
-        context,
-      ).showSnackBar(SnackBar(content: Text(error.message)));
+      final l10n = AppLocalizations.of(context)!;
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(content: Text(localizeGoogleSignInError(l10n, error))),
+      );
     } finally {
       if (mounted) setState(() => _isSubmitting = false);
     }
@@ -232,6 +220,7 @@ class _RegisterPageState extends ConsumerState<RegisterPage> {
     if (_registrationMethod == RegistrationMethod.choose) {
       return _buildMethodChooser(context, theme, authState.isLoading);
     }
+    final l10n = AppLocalizations.of(context)!;
 
     return Scaffold(
       body: SafeArea(
@@ -363,30 +352,18 @@ class _RegisterPageState extends ConsumerState<RegisterPage> {
 
                 DropdownButtonFormField<String>(
                   initialValue: _selectedAccountType,
-                  decoration: const InputDecoration(
-                    labelText: 'How will you use GetKeja?',
-                    helperText:
-                        'Your choice sets your starting tools and access. You can complete your profile after signup.',
+                  decoration: InputDecoration(
+                    labelText: l10n.registrationAccountTypeLabel,
+                    helperText: l10n.registrationAccountTypeHelper,
                   ),
                   items: [
-                    for (final group in _accountTypeGroups.entries) ...[
+                    for (final entry in _accountTypes.entries)
                       DropdownMenuItem<String>(
-                        value: '__group_${group.key}',
-                        enabled: false,
-                        child: Text(
-                          group.key,
-                          style: theme.textTheme.labelMedium?.copyWith(
-                            fontWeight: FontWeight.w700,
-                            color: theme.colorScheme.primary,
-                          ),
-                        ),
+                        value: entry.key,
+                        child: Text(entry.key == 'house_seeker'
+                            ? l10n.houseSeekerContext
+                            : l10n.providerContext),
                       ),
-                      for (final entry in group.value.entries)
-                        DropdownMenuItem<String>(
-                          value: entry.key,
-                          child: Text(entry.value),
-                        ),
-                    ],
                   ],
                   validator: (value) =>
                       value == null ? 'Choose how you will use GetKeja' : null,

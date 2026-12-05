@@ -10,6 +10,7 @@ COPY package.json package-lock.json ./
 RUN npm ci
 
 FROM deps AS build
+ENV NODE_OPTIONS=--max-old-space-size=4096
 COPY tsconfig.json tsconfig.build.json ./
 COPY src ./src
 RUN npm run build

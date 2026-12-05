@@ -15,8 +15,11 @@ import { createMessagingRouter } from './modules/messaging/messaging.routes.js';
 import { createRentalApplicationRouter } from './modules/rental-applications/rental-application.routes.js';
 import { createTenantRouter } from './modules/tenant/tenant.routes.js';
 import { createProviderRouter } from './modules/provider/provider.routes.js';
+import { createAgentRouter } from './modules/agent/agent.routes.js';
+import { createCaretakerRouter } from './modules/caretaker/caretaker.routes.js';
 import { createMarketplaceRouter } from './modules/marketplace/marketplace.routes.js';
 import { createMovingRouter } from './modules/moving/moving.routes.js';
+import { createMovingMarketplaceRouter } from './modules/moving/marketplace/moving-marketplace.routes.js';
 import { createGarbageRouter } from './modules/garbage/garbage.routes.js';
 import { createLaundryRouter } from './modules/laundry/laundry.routes.js';
 import { createHomeMaintenanceRouter } from './modules/home-maintenance/home-maintenance.routes.js';
@@ -30,6 +33,16 @@ import { createComplaintsRouter } from './modules/complaints/complaints.routes.j
 import { createSchedulingRouter } from './modules/scheduling/scheduling.routes.js';
 import { createPaymentsRouter } from './modules/payments/payments.routes.js';
 import { createBillingRouter } from './modules/rms/billing/billing.routes.js';
+import { createFinanceRouter } from './modules/rms/finance/finance.routes.js';
+import { createReconciliationRouter, createReceiptsRouter } from './modules/rms/reconciliation/reconciliation.routes.js';
+import { createArrearsRouter } from './modules/rms/arrears/arrears.routes.js';
+import { createExpensesRouter } from './modules/rms/expenses/expenses.routes.js';
+import { createStatementsRouter } from './modules/rms/statements/statements.routes.js';
+import { createUtilitiesRouter } from './modules/rms/utilities/utilities.routes.js';
+import { createRentalAdminRouter } from './modules/rental-admin/rental-admin.routes.js';
+import { createAdminFinanceRouter } from './modules/admin-finance/admin-finance.routes.js';
+import { createMarketplaceInvoiceRouter } from './modules/marketplace/marketplace-invoices.routes.js';
+import { createWalletRouter } from './modules/wallets/wallet.routes.js';
 
 export interface CreateAppOptions {
   logger?: Logger;
@@ -100,8 +113,12 @@ export function createApp({
   app.use('/api/v1/provider/dashboard', createProviderDashboardRouter());
   app.use('/api/v1/provider/reports', createProviderReportingRouter());
   app.use('/api/v1/provider', createProviderRouter());
+  app.use('/api/v1/agent', createAgentRouter());
+  app.use('/api/v1/caretaker', createCaretakerRouter());
   app.use('/api/v1/marketplace', createMarketplaceRouter());
+  app.use('/api/v1/marketplace', createMarketplaceInvoiceRouter());
   app.use('/api/v1/moving', createMovingRouter());
+  app.use('/api/v1/moving/marketplace', createMovingMarketplaceRouter());
   app.use('/api/v1/garbage', createGarbageRouter());
   app.use('/api/v1/laundry', createLaundryRouter());
   app.use('/api/v1/home-maintenance', createHomeMaintenanceRouter());
@@ -113,6 +130,16 @@ export function createApp({
   app.use('/api/v1/scheduling', createSchedulingRouter());
   app.use('/api/v1/payments', createPaymentsRouter());
   app.use('/api/v1/rms/billing', createBillingRouter());
+  app.use('/api/v1/rms/finance', createFinanceRouter());
+  app.use('/api/v1/rms/finance/reconciliation', createReconciliationRouter());
+  app.use('/api/v1/rms/finance/receipts', createReceiptsRouter());
+  app.use('/api/v1/rms/arrears', createArrearsRouter());
+  app.use('/api/v1/rms/expenses', createExpensesRouter());
+  app.use('/api/v1/rms/statements', createStatementsRouter());
+  app.use('/api/v1/rms/utilities', createUtilitiesRouter());
+  app.use('/api/v1/rental-admin', createRentalAdminRouter());
+  app.use('/api/v1/admin/finance', createAdminFinanceRouter());
+  app.use('/api/v1/wallets', createWalletRouter());
 
   app.get('/health', (_req, res) => {
     res.status(200).json({ status: 'ok' });

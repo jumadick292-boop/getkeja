@@ -10,8 +10,6 @@ import '../../../../app/theme/design_system.dart';
 import '../../../../app/preferences/app_preferences.dart';
 import '../../../../core/widgets/design_widgets.dart';
 import '../../../../l10n/generated/app_localizations.dart';
-import '../../../house_seeker/presentation/pages/house_seeker_listing_detail_page.dart';
-import '../../../house_seeker/presentation/pages/house_seeker_saved_searches_page.dart';
 import '../../domain/entities/notification_model.dart';
 import '../state/notification_state.dart';
 
@@ -21,7 +19,6 @@ class NotificationsPage extends ConsumerWidget {
   @override
   Widget build(BuildContext context, WidgetRef ref) {
     final notificationsAsync = ref.watch(notificationProvider);
-    final unreadAsync = ref.watch(unreadCountProvider);
 
     return Scaffold(
       appBar: AppBar(
@@ -30,7 +27,7 @@ class NotificationsPage extends ConsumerWidget {
           IconButton(
             tooltip: AppLocalizations.of(context)!.notificationPreferences,
             icon: const Icon(Icons.tune_rounded),
-            onPressed: () => context.push('/notifications/preferences'),
+            onPressed: () => context.push('/account/preferences/notifications'),
           ),
           Consumer(
             builder: (context, ref, child) {
@@ -39,8 +36,10 @@ class NotificationsPage extends ConsumerWidget {
                 data: (count) => count > 0
                     ? TextButton(
                         onPressed: () async {
-                          await ref.read(notificationProvider.notifier).markAllAsRead();
-                          ref.refresh(unreadCountProvider);
+                          await ref
+                              .read(notificationProvider.notifier)
+                              .markAllAsRead();
+                          ref.invalidate(unreadCountProvider);
                         },
                         child: Text(AppLocalizations.of(context)!.markAllRead),
                       )
@@ -86,7 +85,7 @@ class NotificationsPage extends ConsumerWidget {
           return RefreshIndicator(
             onRefresh: () async {
               await ref.read(notificationProvider.notifier).refresh();
-              ref.refresh(unreadCountProvider);
+              ref.invalidate(unreadCountProvider);
             },
             child: ListView.builder(
               padding: AppSpacing.screenPadding,
@@ -100,7 +99,7 @@ class NotificationsPage extends ConsumerWidget {
                     await ref
                         .read(notificationProvider.notifier)
                         .markSingleAsRead(notification.id);
-                    ref.refresh(unreadCountProvider);
+                    ref.invalidate(unreadCountProvider);
                   },
                 );
               },
@@ -112,9 +111,9 @@ class NotificationsPage extends ConsumerWidget {
           message: AppLocalizations.of(context)!.couldNotLoadNotifications,
           type: NoticeType.error,
           actionLabel: AppLocalizations.of(context)!.retry,
-          onAction: () {
-            ref.read(notificationProvider.notifier).refresh();
-            ref.refresh(unreadCountProvider);
+          onAction: () async {
+            await ref.read(notificationProvider.notifier).refresh();
+            ref.invalidate(unreadCountProvider);
           },
         ),
       ),
@@ -128,7 +127,7 @@ class NotificationsPage extends ConsumerWidget {
   ) {
     // Mark as read when opened.
     ref.read(notificationProvider.notifier).markSingleAsRead(notification.id);
-    ref.refresh(unreadCountProvider);
+    ref.invalidate(unreadCountProvider);
 
     final listingId = notification.listingId;
     final savedSearchId = notification.savedSearchId;
@@ -182,6 +181,14 @@ String? notificationDeepLinkToPath(String? link) {
       return tail.length >= 2 ? '/marketplace/requests/${tail[1]}' : null;
     case 'scheduling':
       return '/scheduling/calendar';
+    case 'invoice':
+      return tail.length >= 1 ? '/moving/invoices/${tail[0]}' : null;
+    case 'payment':
+    case 'receipt':
+      return '/tenant/payments/receipts';
+    case 'tenant':
+      if (tail.length >= 3 && tail[1] == 'invoices') return '/moving/invoices/${tail[2]}';
+      return '/tenant/payments/receipts';
     default:
       return null;
   }
@@ -202,7 +209,10 @@ class _NotificationCard extends ConsumerWidget {
   Widget build(BuildContext context, WidgetRef ref) {
     final theme = Theme.of(context);
     final localizations = AppLocalizations.of(context)!;
-    final (icon, color) = _getCategoryIconAndColor(notification.category, theme);
+    final (icon, color) = _getCategoryIconAndColor(
+      notification.category,
+      theme,
+    );
     final isUnread = !notification.isRead;
 
     return AppCard(
@@ -235,7 +245,9 @@ class _NotificationCard extends ConsumerWidget {
                             notification.title,
                             style: AppTypography.bodyLarge.copyWith(
                               color: theme.colorScheme.onSurface,
-                              fontWeight: isUnread ? FontWeight.w700 : FontWeight.w500,
+                              fontWeight: isUnread
+                                  ? FontWeight.w700
+                                  : FontWeight.w500,
                             ),
                             maxLines: 1,
                             overflow: TextOverflow.ellipsis,
@@ -277,11 +289,7 @@ class _NotificationCard extends ConsumerWidget {
                         child: Row(
                           mainAxisSize: MainAxisSize.min,
                           children: [
-                            Icon(
-                              Icons.home_outlined,
-                              size: 12,
-                              color: color,
-                            ),
+                            Icon(Icons.home_outlined, size: 12, color: color),
                             const SizedBox(width: 4),
                             Flexible(
                               child: Text(
@@ -351,10 +359,7 @@ class _NotificationCard extends ConsumerWidget {
     );
   }
 
-  (IconData, Color) _getCategoryIconAndColor(
-    String category,
-    ThemeData theme,
-  ) {
+  (IconData, Color) _getCategoryIconAndColor(String category, ThemeData theme) {
     switch (category) {
       case 'security':
         return (Icons.security_rounded, theme.colorScheme.error);

@@ -3,15 +3,18 @@ import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
 import 'package:get_keja_mobile/features/marketplace/presentation/state/marketplace_state.dart';
+import 'package:get_keja_mobile/core/widgets/dashboard_card_family.dart';
 
 class MarketplaceRequestsPage extends ConsumerStatefulWidget {
   const MarketplaceRequestsPage({super.key});
 
   @override
-  ConsumerState<MarketplaceRequestsPage> createState() => _MarketplaceRequestsPageState();
+  ConsumerState<MarketplaceRequestsPage> createState() =>
+      _MarketplaceRequestsPageState();
 }
 
-class _MarketplaceRequestsPageState extends ConsumerState<MarketplaceRequestsPage> {
+class _MarketplaceRequestsPageState
+    extends ConsumerState<MarketplaceRequestsPage> {
   @override
   void initState() {
     super.initState();
@@ -27,10 +30,36 @@ class _MarketplaceRequestsPageState extends ConsumerState<MarketplaceRequestsPag
       appBar: AppBar(title: const Text('My service requests')),
       body: requests.when(
         loading: () => const Center(child: CircularProgressIndicator()),
-        error: (error, _) => Center(child: Text('Could not load requests: $error')),
+        error: (_, _) => Center(
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              const Text('Could not load your service requests.'),
+              const SizedBox(height: 8),
+              OutlinedButton(
+                onPressed: () =>
+                    ref.read(marketplaceRequestsProvider.notifier).load(),
+                child: const Text('Retry'),
+              ),
+            ],
+          ),
+        ),
         data: (items) {
           if (items.isEmpty) {
-            return const Center(child: Text('You have not posted any requests yet.'));
+            return Center(
+              child: Column(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  const Text('You have not posted any requests yet.'),
+                  const SizedBox(height: 8),
+                  OutlinedButton.icon(
+                    onPressed: () => context.push('/marketplace'),
+                    icon: const Icon(Icons.add),
+                    label: const Text('Browse services'),
+                  ),
+                ],
+              ),
+            );
           }
           return ListView.separated(
             padding: const EdgeInsets.all(16),
@@ -43,10 +72,17 @@ class _MarketplaceRequestsPageState extends ConsumerState<MarketplaceRequestsPag
                   ? item['title'] as String
                   : (item['categoryName'] as String? ?? 'Request');
               final status = item['status'] as String? ?? 'open';
-              return ListTile(
-                title: Text(title),
-                subtitle: Text(status.toUpperCase()),
-                trailing: const Icon(Icons.chevron_right),
+              final operationsJob = item['operationsJob'] is Map
+                  ? (item['operationsJob'] as Map).cast<String, dynamic>()
+                  : null;
+              final displayStatus =
+                  operationsJob?['status'] as String? ??
+                  (status == 'accepted' ? 'Preparing service' : status);
+              return WorkflowRecordCard(
+                title: title,
+                status: displayStatus,
+                subtitle: item['categoryName'] as String?,
+                icon: Icons.home_repair_service_outlined,
                 onTap: () => context.push('/marketplace/requests/$id'),
               );
             },

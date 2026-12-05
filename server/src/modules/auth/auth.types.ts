@@ -1,5 +1,6 @@
 export interface AuthUser {
   id: string;
+  registrationType?: 'house_seeker' | 'service_provider' | null;
   email: string;
   name: string | null;
   firstName: string | null;
@@ -299,6 +300,7 @@ export interface OrganisationInvitation {
 export interface AuthorizationAuditEvent {
   id: string;
   userId: string | null;
+  action?: string | null;
   sessionId: string | null;
   decision: 'allow' | 'deny';
   permissionId: string | null;
@@ -307,7 +309,7 @@ export interface AuthorizationAuditEvent {
   organizationId: string | null;
   ipAddress: string | null;
   userAgent: string | null;
-  metadata: Record<string, unknown>;
+  metadata: Record<string, unknown> | null;
   createdAt: Date;
 }
 
@@ -575,6 +577,7 @@ export interface MfaStatusResult {
   enrollmentRequired: boolean;
   methods: MfaMethod[];
   recoveryCodesRemaining: number;
+  legacyRecoveryCodesRemaining: number;
 }
 
 export interface MfaChallengeResult {
@@ -606,6 +609,7 @@ export interface Session {
   absoluteExpiresAt: Date;
   revokedAt: Date | null;
   revokedReason: string | null;
+  mfaVerifiedAt: Date | null;
   createdAt: Date;
   updatedAt: Date;
 }

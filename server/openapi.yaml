@@ -3147,6 +3147,309 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/DepositListResponse'
+  /api/v1/payments/deposits/{depositId}/payments:
+    post:
+      summary: Initiate a provider payment for the caller's deposit obligation
+      tags:
+      - Payments
+      security:
+      - bearerAuth: []
+      parameters:
+      - in: path
+        name: depositId
+        required: true
+        schema:
+          type: string
+          format: uuid
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/DepositPaymentInitiateRequest'
+      responses:
+        '201':
+          description: Payment initiated and awaiting provider confirmation
+          content:
+            application/json:
+              schema:
+              $ref: '#/components/schemas/PaymentInitiateResponse'
+        '403':
+          description: Not authorized for this tenancy
+        '404':
+          description: Deposit obligation not found
+  /api/v1/payments/deposits/managed:
+    get:
+      summary: List deposits for properties the caller manages
+      description: Requires deposit.view and property-scoped ownership or active management assignment. Supports property, tenancy, status, limit and offset filters.
+      tags:
+      - Payments
+      security:
+      - bearerAuth: []
+      parameters:
+      - in: query
+        name: propertyId
+        schema:
+          type: string
+          format: uuid
+      - in: query
+        name: tenancyId
+        schema:
+          type: string
+          format: uuid
+      - in: query
+        name: status
+        schema:
+          type: string
+      - in: query
+        name: limit
+        schema:
+          type: integer
+          minimum: 1
+          maximum: 100
+      - in: query
+        name: offset
+        schema:
+          type: integer
+          minimum: 0
+      responses:
+        '200':
+          description: Managed deposit records
+        '403':
+          description: Caller does not manage the requested properties
+  /api/v1/payments/deposits/{depositId}:
+    get:
+      summary: Get a deposit and its complete workflow history
+      description: Available to the deposit tenant or a caller with property-scoped deposit.view permission.
+      tags:
+      - Payments
+      security:
+      - bearerAuth: []
+      parameters:
+      - in: path
+        name: depositId
+        required: true
+        schema:
+          type: string
+          format: uuid
+      responses:
+        '200':
+          description: Deposit, receipts, payment history, deductions and settlements
+        '403':
+          description: Caller is not authorized for this deposit
+        '404':
+          description: Deposit not found
+  /api/v1/payments/deposits/{depositId}/eligibility:
+    get:
+      summary: Evaluate and record deposit settlement eligibility
+      description: Eligibility requires a terminated tenancy, a recorded move-out inspection, no payable rent balances, no proposed/disputed deductions, no active settlement, and a positive recorded balance.
+      tags:
+      - Payments
+      security:
+      - bearerAuth: []
+      parameters:
+      - in: path
+        name: depositId
+        required: true
+        schema:
+          type: string
+          format: uuid
+      responses:
+        '200':
+          description: Recorded eligibility decision and reason
+        '403':
+          description: Caller is not authorized for this deposit
+  /api/v1/payments/deposits/{depositId}/deductions:
+    post:
+      summary: Propose a deposit deduction
+      description: Requires property-scoped deposit.manage. The server reserves against the available recorded balance; the tenant must approve or dispute it.
+      tags:
+      - Payments
+      security:
+      - bearerAuth: []
+      parameters:
+      - in: path
+        name: depositId
+        required: true
+        schema:
+          type: string
+          format: uuid
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/DepositDeductionRequest'
+      responses:
+        '201':
+          description: Deduction proposal recorded
+        '400':
+          description: Invalid or excessive deduction
+        '403':
+          description: Caller lacks property-scoped deposit.manage permission
+  /api/v1/payments/deposits/deductions/{deductionId}/respond:
+    post:
+      summary: Approve or dispute a proposed deduction
+      description: Only the tenant associated with the deposit may respond. Approval applies an append-only deduction journal entry; a dispute requires finance review.
+      tags:
+      - Payments
+      security:
+      - bearerAuth: []
+      parameters:
+      - in: path
+        name: deductionId
+        required: true
+        schema:
+          type: string
+          format: uuid
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/DepositDeductionResponse'
+      responses:
+        '200':
+          description: Tenant response recorded
+        '403':
+          description: Caller is not the deposit tenant
+  /api/v1/payments/deposits/deductions/{deductionId}/review:
+    post:
+      summary: Resolve a disputed deposit deduction
+      description: Requires the platform-admin permission deposit.dispute.resolve. Decision and reason are retained in the audit history.
+      tags:
+      - Payments
+      security:
+      - bearerAuth: []
+      parameters:
+      - in: path
+        name: deductionId
+        required: true
+        schema:
+          type: string
+          format: uuid
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/DepositDeductionReview'
+      responses:
+        '200':
+          description: Finance review recorded
+        '403':
+          description: Platform deposit-dispute review permission required
+  /api/v1/payments/deposits/{depositId}/settlements:
+    post:
+      summary: Initiate a full or partial manual deposit settlement
+      description: Requires property-scoped deposit.manage and eligible tenancy. M-Pesa and Pesapal collection adapters do not provide a verified refund API; this creates a pending manual settlement and does not claim escrow or custody.
+      tags:
+      - Payments
+      security:
+      - bearerAuth: []
+      parameters:
+      - in: path
+        name: depositId
+        required: true
+        schema:
+          type: string
+          format: uuid
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/DepositSettlementRequest'
+      responses:
+        '201':
+          description: Pending manual settlement created
+        '409':
+          description: Settlement conditions are unresolved or one is already active
+  /api/v1/payments/deposits/settlements/{settlementId}/evidence:
+    post:
+      summary: Submit evidence for a manual deposit settlement
+      description: Requires property-scoped deposit.manage. Evidence submission moves the settlement to processing; it is not proof of provider execution.
+      tags:
+      - Payments
+      security:
+      - bearerAuth: []
+      parameters:
+      - in: path
+        name: settlementId
+        required: true
+        schema:
+          type: string
+          format: uuid
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/DepositSettlementEvidence'
+      responses:
+        '200':
+          description: Evidence recorded; settlement is processing
+  /api/v1/payments/deposits/settlements/{settlementId}/confirm:
+    post:
+      summary: Confirm a manually evidenced deposit settlement
+      description: Requires the platform-admin permission deposit.settlement.confirm. Confirmation records a manual settlement, posts the liability journal entry and does not assert provider-confirmed refund.
+      tags:
+      - Payments
+      security:
+      - bearerAuth: []
+      parameters:
+      - in: path
+        name: settlementId
+        required: true
+        schema:
+          type: string
+          format: uuid
+      responses:
+        '200':
+          description: Manual settlement confirmed and recorded
+        '403':
+          description: Platform deposit-settlement confirmation permission required
+  /api/v1/payments/deposits/settlements/{settlementId}/fail:
+    post:
+      summary: Mark a manual deposit settlement failed
+      description: Requires the platform-admin permission deposit.settlement.confirm. No deposit balance or liability is changed.
+      tags:
+      - Payments
+      security:
+      - bearerAuth: []
+      parameters:
+      - in: path
+        name: settlementId
+        required: true
+        schema:
+          type: string
+          format: uuid
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/DepositSettlementFailure'
+      responses:
+        '200':
+          description: Settlement marked failed
+  /api/v1/payments/deposits/managed/{depositId}/reconciliation:
+    get:
+      summary: Reconcile a managed deposit against transactions and liability journal
+      tags:
+      - Payments
+      security:
+      - bearerAuth: []
+      parameters:
+      - in: path
+        name: depositId
+        required: true
+        schema:
+          type: string
+          format: uuid
+      responses:
+        '200':
+          description: Deposit transaction, balance and ledger reconciliation
   /api/v1/payments/initiate:
     post:
       summary: Initiate a payment for an invoice (any provider)
@@ -7091,6 +7394,311 @@ paths:
       - { in: path, name: complaintId, required: true, schema: { type: string, format: uuid } }
       responses:
         '200': { description: Assigned }
+  /api/v1/rms/billing/schedules:
+    get:
+      summary: List rental billing schedules (Task 14.1)
+      tags: [Billing]
+      security: [{ bearerAuth: [] }]
+      parameters:
+      - { in: query, name: propertyId, schema: { type: string, format: uuid } }
+      - { in: query, name: status, schema: { type: string, enum: [pending, active, suspended, cancelled] } }
+      - { in: query, name: limit, schema: { type: integer, default: 20 } }
+      - { in: query, name: offset, schema: { type: integer, default: 0 } }
+      responses:
+        '200': { description: Billing schedules }
+    post:
+      summary: Create a billing schedule for an active tenancy
+      tags: [Billing]
+      security: [{ bearerAuth: [] }]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [propertyId, unitId, tenancyId, tenantId, rentAmount, firstBillingDate]
+              properties:
+                propertyId: { type: string, format: uuid }
+                unitId: { type: string, format: uuid }
+                tenancyId: { type: string, format: uuid }
+                tenantId: { type: string, format: uuid }
+                rentAmount: { type: number }
+                currency: { type: string, default: KES }
+                billingFrequency: { type: string, enum: [monthly, quarterly, annual] }
+                billingDay: { type: integer, minimum: 1, maximum: 28 }
+                firstBillingDate: { type: string, format: date }
+                dueDayOfMonth: { type: integer, nullable: true }
+                gracePeriodDays: { type: integer, default: 0 }
+                activate: { type: boolean, default: false }
+      responses:
+        '201': { description: Created }
+  /api/v1/rms/billing/schedules/{scheduleId}:
+    get:
+      summary: Get a billing schedule
+      tags: [Billing]
+      security: [{ bearerAuth: [] }]
+      parameters:
+      - { in: path, name: scheduleId, required: true, schema: { type: string, format: uuid } }
+      responses:
+        '200': { description: Schedule }
+    patch:
+      summary: Change rent (creates a new rent-term version)
+      tags: [Billing]
+      security: [{ bearerAuth: [] }]
+      parameters:
+      - { in: path, name: scheduleId, required: true, schema: { type: string, format: uuid } }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [rentAmount]
+              properties:
+                rentAmount: { type: number }
+                effectiveDate: { type: string, format: date }
+                currency: { type: string }
+                notes: { type: string, nullable: true }
+      responses:
+        '200': { description: Updated }
+  /api/v1/rms/billing/schedules/{scheduleId}/activate:
+    post: { summary: Activate a schedule, tags: [Billing], security: [{ bearerAuth: [] }], parameters: [{ in: path, name: scheduleId, required: true, schema: { type: string, format: uuid } }], responses: { '200': { description: Activated } } }
+  /api/v1/rms/billing/schedules/{scheduleId}/suspend:
+    post: { summary: Suspend a schedule, tags: [Billing], security: [{ bearerAuth: [] }], parameters: [{ in: path, name: scheduleId, required: true, schema: { type: string, format: uuid } }], responses: { '200': { description: Suspended } } }
+  /api/v1/rms/billing/schedules/{scheduleId}/resume:
+    post: { summary: Resume a suspended schedule, tags: [Billing], security: [{ bearerAuth: [] }], parameters: [{ in: path, name: scheduleId, required: true, schema: { type: string, format: uuid } }], responses: { '200': { description: Resumed } } }
+  /api/v1/rms/billing/schedules/{scheduleId}/cancel:
+    post: { summary: Cancel a schedule, tags: [Billing], security: [{ bearerAuth: [] }], parameters: [{ in: path, name: scheduleId, required: true, schema: { type: string, format: uuid } }], responses: { '200': { description: Cancelled } } }
+  /api/v1/rms/billing/schedules/{scheduleId}/preview:
+    get: { summary: Preview the next invoice, tags: [Billing], security: [{ bearerAuth: [] }], parameters: [{ in: path, name: scheduleId, required: true, schema: { type: string, format: uuid } }], responses: { '200': { description: Preview } } }
+  /api/v1/rms/billing/schedules/{scheduleId}/rent-terms:
+    get: { summary: List rent-term history, tags: [Billing], security: [{ bearerAuth: [] }], parameters: [{ in: path, name: scheduleId, required: true, schema: { type: string, format: uuid } }], responses: { '200': { description: Rent terms } } }
+  /api/v1/rms/billing/invoices:
+    get:
+      summary: List invoices (scoped to accessible properties)
+      tags: [Billing]
+      security: [{ bearerAuth: [] }]
+      parameters:
+      - { in: query, name: propertyId, schema: { type: string, format: uuid } }
+      - { in: query, name: billingScheduleId, schema: { type: string, format: uuid } }
+      - { in: query, name: status, schema: { type: string } }
+      responses:
+        '200': { description: Invoices }
+  /api/v1/rms/billing/invoices/{invoiceId}:
+    get: { summary: Get invoice detail with line items, tags: [Billing], security: [{ bearerAuth: [] }], parameters: [{ in: path, name: invoiceId, required: true, schema: { type: string, format: uuid } }], responses: { '200': { description: Invoice } } }
+  /api/v1/rms/billing/invoices/{invoiceId}/void:
+    post:
+      summary: Void an eligible invoice with a reason
+      tags: [Billing]
+      security: [{ bearerAuth: [] }]
+      parameters:
+      - { in: path, name: invoiceId, required: true, schema: { type: string, format: uuid } }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [reason]
+              properties:
+                reason: { type: string }
+      responses:
+        '200': { description: Voided }
+  /api/v1/rms/finance/invoices/{invoiceId}/summary:
+    get: { summary: Ledger-derived invoice balance summary (Task 14.2), tags: [Finance], security: [{ bearerAuth: [] }], parameters: [{ in: path, name: invoiceId, required: true, schema: { type: string, format: uuid } }], responses: { '200': { description: Summary } } }
+  /api/v1/rms/finance/invoices/{invoiceId}/allocations:
+    get: { summary: List payment allocations for an invoice (Task 14.2), tags: [Finance], security: [{ bearerAuth: [] }], parameters: [{ in: path, name: invoiceId, required: true, schema: { type: string, format: uuid } }], responses: { '200': { description: Allocations } } }
+  /api/v1/rms/finance/invoices/{invoiceId}/reconcile:
+    get: { summary: Reconcile stored vs ledger-derived invoice balance (Task 14.2), tags: [Finance], security: [{ bearerAuth: [] }], parameters: [{ in: path, name: invoiceId, required: true, schema: { type: string, format: uuid } }], responses: { '200': { description: Reconciliation } } }
+  /api/v1/rms/finance/unapplied:
+    get:
+      summary: List unapplied (overpaid) funds (Task 14.2)
+      tags: [Finance]
+      security: [{ bearerAuth: [] }]
+      parameters:
+      - { in: query, name: propertyId, schema: { type: string, format: uuid } }
+      - { in: query, name: tenantId, schema: { type: string, format: uuid } }
+      responses:
+        '200': { description: Unapplied funds }
+  /api/v1/rms/finance/allocate:
+    post:
+      summary: Manually allocate a verified payment to an invoice (idempotent)
+      tags: [Finance]
+      security: [{ bearerAuth: [] }]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [paymentId, invoiceId, amount]
+              properties:
+                paymentId: { type: string, format: uuid }
+                invoiceId: { type: string, format: uuid }
+                amount: { type: number }
+                idempotencyKey: { type: string, nullable: true }
+                notes: { type: string, nullable: true }
+      responses:
+        '201': { description: Allocated (or existing) }
+  /api/v1/rms/finance/allocate-auto:
+    post:
+      summary: Auto-allocate a verified payment to oldest eligible invoices (Task 14.2)
+      tags: [Finance]
+      security: [{ bearerAuth: [] }]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [paymentId]
+              properties:
+                paymentId: { type: string, format: uuid }
+                idempotencyKey: { type: string, nullable: true }
+      responses:
+        '200': { description: Allocations created }
+  /api/v1/rms/finance/allocations/{allocationId}/reverse:
+    post:
+      summary: Reverse an active allocation with a reason (Task 14.2)
+      tags: [Finance]
+      security: [{ bearerAuth: [] }]
+      parameters:
+      - { in: path, name: allocationId, required: true, schema: { type: string, format: uuid } }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [reason]
+              properties:
+                reason: { type: string }
+      responses:
+        '200': { description: Reversed }
+  /api/v1/rms/finance/transactions/{paymentId}:
+    get: { summary: Transaction detail with journal entries (Task 14.2), tags: [Finance], security: [{ bearerAuth: [] }], parameters: [{ in: path, name: paymentId, required: true, schema: { type: string, format: uuid } }], responses: { '200': { description: Transaction } } }
+  /api/v1/rms/finance/ledger:
+    get:
+      summary: List journal entries (Task 14.2)
+      tags: [Finance]
+      security: [{ bearerAuth: [] }]
+      parameters:
+      - { in: query, name: propertyId, schema: { type: string, format: uuid } }
+      - { in: query, name: limit, schema: { type: integer, default: 50 } }
+      - { in: query, name: offset, schema: { type: integer, default: 0 } }
+      responses:
+        '200': { description: Journal entries }
+  /api/v1/rms/finance/ledger/{entryId}/lines:
+    get: { summary: List lines of a journal entry (Task 14.2), tags: [Finance], security: [{ bearerAuth: [] }], parameters: [{ in: path, name: entryId, required: true, schema: { type: string, format: uuid } }], responses: { '200': { description: Entry lines } } }
+  /api/v1/rms/finance/properties/{propertyId}/activity:
+    get: { summary: Property financial activity (Task 14.2), tags: [Finance], security: [{ bearerAuth: [] }], parameters: [{ in: path, name: propertyId, required: true, schema: { type: string, format: uuid } }], responses: { '200': { description: Activity } } }
+  /api/v1/rms/finance/reconciliation/batches/import:
+    post: { summary: Import provider evidence (finance admin) (Task 14.3), tags: [Finance], security: [{ bearerAuth: [] }], responses: { '201': { description: Batch created } } }
+  /api/v1/rms/finance/reconciliation/batches:
+    get: { summary: List reconciliation batches (Task 14.3), tags: [Finance], security: [{ bearerAuth: [] }], responses: { '200': { description: Batches } } }
+  /api/v1/rms/finance/reconciliation/batches/{batchId}:
+    get: { summary: Get reconciliation batch (Task 14.3), tags: [Finance], security: [{ bearerAuth: [] }], parameters: [{ in: path, name: batchId, required: true, schema: { type: string, format: uuid } }], responses: { '200': { description: Batch } } }
+  /api/v1/rms/finance/reconciliation/batches/{batchId}/run:
+    post: { summary: Run reconciliation for a batch (Task 14.3), tags: [Finance], security: [{ bearerAuth: [] }], parameters: [{ in: path, name: batchId, required: true, schema: { type: string, format: uuid } }], responses: { '200': { description: Run result } } }
+  /api/v1/rms/finance/reconciliation/batches/{batchId}/matches:
+    get: { summary: List matches (Task 14.3), tags: [Finance], security: [{ bearerAuth: [] }], parameters: [{ in: path, name: batchId, required: true, schema: { type: string, format: uuid } }], responses: { '200': { description: Matches } } }
+  /api/v1/rms/finance/reconciliation/batches/{batchId}/unmatched:
+    get: { summary: List unmatched evidence (Task 14.3), tags: [Finance], security: [{ bearerAuth: [] }], parameters: [{ in: path, name: batchId, required: true, schema: { type: string, format: uuid } }], responses: { '200': { description: Unmatched } } }
+  /api/v1/rms/finance/reconciliation/exceptions:
+    get: { summary: List reconciliation exceptions (Task 14.3), tags: [Finance], security: [{ bearerAuth: [] }], responses: { '200': { description: Exceptions } } }
+  /api/v1/rms/finance/reconciliation/exceptions/{exceptionId}:
+    get: { summary: Get exception detail (Task 14.3), tags: [Finance], security: [{ bearerAuth: [] }], parameters: [{ in: path, name: exceptionId, required: true, schema: { type: string, format: uuid } }], responses: { '200': { description: Exception } } }
+  /api/v1/rms/finance/reconciliation/exceptions/{exceptionId}/assign:
+    post: { summary: Assign exception (Task 14.3), tags: [Finance], security: [{ bearerAuth: [] }], parameters: [{ in: path, name: exceptionId, required: true, schema: { type: string, format: uuid } }], responses: { '200': { description: Assigned } } }
+  /api/v1/rms/finance/reconciliation/exceptions/{exceptionId}/resolve:
+    post: { summary: Resolve exception (Task 14.3), tags: [Finance], security: [{ bearerAuth: [] }], parameters: [{ in: path, name: exceptionId, required: true, schema: { type: string, format: uuid } }], responses: { '200': { description: Resolved } } }
+  /api/v1/rms/finance/reconciliation/exceptions/{exceptionId}/reject:
+    post: { summary: Reject exception (Task 14.3), tags: [Finance], security: [{ bearerAuth: [] }], parameters: [{ in: path, name: exceptionId, required: true, schema: { type: string, format: uuid } }], responses: { '200': { description: Rejected } } }
+  /api/v1/rms/finance/receipts:
+    get: { summary: List receipts (tenant own or landlord property) (Task 14.3), tags: [Finance], security: [{ bearerAuth: [] }], responses: { '200': { description: Receipts } } }
+  /api/v1/rms/finance/receipts/{receiptId}:
+    get: { summary: Get receipt with allocation breakdown (Task 14.3), tags: [Finance], security: [{ bearerAuth: [] }], parameters: [{ in: path, name: receiptId, required: true, schema: { type: string, format: uuid } }], responses: { '200': { description: Receipt } } }
+  /api/v1/rms/finance/receipts/{receiptId}/correct:
+    post: { summary: Issue corrected (superseding) receipt (Task 14.3), tags: [Finance], security: [{ bearerAuth: [] }], parameters: [{ in: path, name: receiptId, required: true, schema: { type: string, format: uuid } }], responses: { '200': { description: Corrected } } }
+  /api/v1/rms/finance/receipts/{receiptId}/void:
+    post: { summary: Void a receipt after reversal (Task 14.3), tags: [Finance], security: [{ bearerAuth: [] }], parameters: [{ in: path, name: receiptId, required: true, schema: { type: string, format: uuid } }], responses: { '200': { description: Voided } } }
+  /api/v1/rms/arrears/summary:
+    get: { summary: Arrears summary (derived from invoices; manager/tenant scope) (Task 14.4), tags: [Finance], security: [{ bearerAuth: [] }], responses: { '200': { description: Summary } } }
+  /api/v1/rms/arrears/invoices:
+    get: { summary: List payable invoices with ageing (Task 14.4), tags: [Finance], security: [{ bearerAuth: [] }], responses: { '200': { description: Invoices } } }
+  /api/v1/rms/arrears/invoices/{invoiceId}:
+    get: { summary: Invoice arrears detail with promises and disputes (Task 14.4), tags: [Finance], security: [{ bearerAuth: [] }], parameters: [{ in: path, name: invoiceId, required: true, schema: { type: string, format: uuid } }], responses: { '200': { description: Detail } } }
+  /api/v1/rms/arrears/properties/{propertyId}/summary:
+    get: { summary: Property arrears summary (Task 14.4), tags: [Finance], security: [{ bearerAuth: [] }], parameters: [{ in: path, name: propertyId, required: true, schema: { type: string, format: uuid } }], responses: { '200': { description: Summary } } }
+  /api/v1/rms/arrears/tenancies/{tenancyId}/summary:
+    get: { summary: Tenancy arrears summary (Task 14.4), tags: [Finance], security: [{ bearerAuth: [] }], parameters: [{ in: path, name: tenancyId, required: true, schema: { type: string, format: uuid } }], responses: { '200': { description: Summary } } }
+  /api/v1/rms/arrears/mine:
+    get: { summary: Current tenant's own arrears (Task 14.4), tags: [Finance], security: [{ bearerAuth: [] }], responses: { '200': { description: Summary } } }
+  /api/v1/rms/arrears/ageing:
+    get: { summary: Ageing report (currency-separated) (Task 14.4), tags: [Finance], security: [{ bearerAuth: [] }], responses: { '200': { description: Ageing } } }
+  /api/v1/rms/arrears/promises:
+    get: { summary: List rent promises (Task 14.4), tags: [Finance], security: [{ bearerAuth: [] }], responses: { '200': { description: Promises } } }
+    post: { summary: Create a promise to pay (never changes balances) (Task 14.4), tags: [Finance], security: [{ bearerAuth: [] }], responses: { '201': { description: Created } } }
+  /api/v1/rms/arrears/promises/{promiseId}/respond:
+    post: { summary: Accept or cancel a promise (Task 14.4), tags: [Finance], security: [{ bearerAuth: [] }], parameters: [{ in: path, name: promiseId, required: true, schema: { type: string, format: uuid } }], responses: { '200': { description: Updated } } }
+  /api/v1/rms/arrears/disputes:
+    get: { summary: List invoice disputes (Task 14.4), tags: [Finance], security: [{ bearerAuth: [] }], responses: { '200': { description: Disputes } } }
+    post: { summary: Submit an invoice dispute (never changes totals) (Task 14.4), tags: [Finance], security: [{ bearerAuth: [] }], responses: { '201': { description: Created } } }
+  /api/v1/rms/arrears/disputes/{disputeId}:
+    get: { summary: Get a dispute with actions (Task 14.4), tags: [Finance], security: [{ bearerAuth: [] }], parameters: [{ in: path, name: disputeId, required: true, schema: { type: string, format: uuid } }], responses: { '200': { description: Dispute } } }
+  /api/v1/rms/arrears/disputes/{disputeId}/review:
+    post: { summary: Review/action a dispute (authorized reviewers) (Task 14.4), tags: [Finance], security: [{ bearerAuth: [] }], parameters: [{ in: path, name: disputeId, required: true, schema: { type: string, format: uuid } }], responses: { '200': { description: Reviewed } } }
+  /api/v1/rms/arrears/disputes/{disputeId}/withdraw:
+    post: { summary: Withdraw a dispute (tenant owner or manager) (Task 14.4.1), tags: [Finance], security: [{ bearerAuth: [] }], parameters: [{ in: path, name: disputeId, required: true, schema: { type: string, format: uuid } }], responses: { '200': { description: Withdrawn } } }
+  /api/v1/rms/arrears/reminders/generate:
+    post: { summary: Idempotently generate overdue reminders (Task 14.4), tags: [Finance], security: [{ bearerAuth: [] }], responses: { '200': { description: Generated } } }
+  /api/v1/rms/arrears/reminders:
+    get: { summary: List arrears reminders (Task 14.4), tags: [Finance], security: [{ bearerAuth: [] }], responses: { '200': { description: Reminders } } }
+  /api/v1/rms/arrears/activity:
+    get: { summary: Arrears activity log (Task 14.4), tags: [Finance], security: [{ bearerAuth: [] }], responses: { '200': { description: Activity } } }
+  /api/v1/rms/expenses:
+    get: { summary: List property expenses (Task 14.5), tags: [Finance], security: [{ bearerAuth: [] }], responses: { '200': { description: Expenses } } }
+    post: { summary: Create a property expense (draft) (Task 14.5), tags: [Finance], security: [{ bearerAuth: [] }], responses: { '201': { description: Created } } }
+  /api/v1/rms/expenses/reports:
+    get: { summary: Expense reports (by category/property, paid vs outstanding) (Task 14.5), tags: [Finance], security: [{ bearerAuth: [] }], responses: { '200': { description: Reports } } }
+  /api/v1/rms/expenses/suppliers:
+    get: { summary: List suppliers (Task 14.5), tags: [Finance], security: [{ bearerAuth: [] }], responses: { '200': { description: Suppliers } } }
+    post: { summary: Create a supplier (Task 14.5), tags: [Finance], security: [{ bearerAuth: [] }], responses: { '201': { description: Created } } }
+  /api/v1/rms/expenses/schedules:
+    get: { summary: List recurring expense schedules (Task 14.5), tags: [Finance], security: [{ bearerAuth: [] }], responses: { '200': { description: Schedules } } }
+    post: { summary: Create a recurring expense schedule (Task 14.5), tags: [Finance], security: [{ bearerAuth: [] }], responses: { '201': { description: Created } } }
+  /api/v1/rms/expenses/schedules/{id}/status:
+    post: { summary: Pause/resume/cancel a recurring schedule (Task 14.5), tags: [Finance], security: [{ bearerAuth: [] }], parameters: [{ in: path, name: id, required: true, schema: { type: string, format: uuid } }], responses: { '200': { description: Updated } } }
+  /api/v1/rms/expenses/{id}:
+    get: { summary: Expense detail with payments and history (Task 14.5), tags: [Finance], security: [{ bearerAuth: [] }], parameters: [{ in: path, name: id, required: true, schema: { type: string, format: uuid } }], responses: { '200': { description: Detail } } }
+    patch: { summary: Edit an eligible draft/submitted expense (Task 14.5), tags: [Finance], security: [{ bearerAuth: [] }], parameters: [{ in: path, name: id, required: true, schema: { type: string, format: uuid } }], responses: { '200': { description: Updated } } }
+  /api/v1/rms/expenses/{id}/submit:
+    post: { summary: Submit an expense for approval (Task 14.5), tags: [Finance], security: [{ bearerAuth: [] }], parameters: [{ in: path, name: id, required: true, schema: { type: string, format: uuid } }], responses: { '200': { description: Submitted } } }
+  /api/v1/rms/expenses/{id}/approve:
+    post: { summary: Approve an expense (no self-approval) (Task 14.5), tags: [Finance], security: [{ bearerAuth: [] }], parameters: [{ in: path, name: id, required: true, schema: { type: string, format: uuid } }], responses: { '200': { description: Approved } } }
+  /api/v1/rms/expenses/{id}/reject:
+    post: { summary: Reject an expense (Task 14.5), tags: [Finance], security: [{ bearerAuth: [] }], parameters: [{ in: path, name: id, required: true, schema: { type: string, format: uuid } }], responses: { '200': { description: Rejected } } }
+  /api/v1/rms/expenses/{id}/cancel:
+    post: { summary: Cancel/void an expense (Task 14.5), tags: [Finance], security: [{ bearerAuth: [] }], parameters: [{ in: path, name: id, required: true, schema: { type: string, format: uuid } }], responses: { '200': { description: Cancelled } } }
+  /api/v1/rms/expenses/{id}/payments:
+    post: { summary: Record an expense payment (Task 14.5), tags: [Finance], security: [{ bearerAuth: [] }], parameters: [{ in: path, name: id, required: true, schema: { type: string, format: uuid } }], responses: { '201': { description: Recorded } } }
+  /api/v1/rms/expenses/{id}/payments/{paymentId}/reverse:
+    post: { summary: Reverse an expense payment (compensating entry) (Task 14.5), tags: [Finance], security: [{ bearerAuth: [] }], parameters: [{ in: path, name: id, required: true, schema: { type: string, format: uuid } }, { in: path, name: paymentId, required: true, schema: { type: string, format: uuid } }], responses: { '200': { description: Reversed } } }
+  /api/v1/rms/statements/dashboard:
+    get: { summary: Landlord financial overview dashboard (current month, per currency) (Task 14.6), tags: [Finance], security: [{ bearerAuth: [] }], parameters: [{ in: query, name: propertyId, required: false, schema: { type: string, format: uuid } }], responses: { '200': { description: Dashboard summary } } }
+  /api/v1/rms/statements/preview:
+    post: { summary: Preview a property/portfolio statement (derived, not persisted) (Task 14.6), tags: [Finance], security: [{ bearerAuth: [] }], responses: { '200': { description: Statement snapshot } } }
+  /api/v1/rms/statements:
+    get: { summary: Statement history (authorized scope) (Task 14.6), tags: [Finance], security: [{ bearerAuth: [] }], parameters: [{ in: query, name: propertyId, required: false, schema: { type: string, format: uuid } }, { in: query, name: status, required: false, schema: { type: string } }, { in: query, name: limit, required: false, schema: { type: integer } }, { in: query, name: offset, required: false, schema: { type: integer } }], responses: { '200': { description: History } } }
+    post: { summary: Generate an immutable, versioned statement (reissue on correction) (Task 14.6), tags: [Finance], security: [{ bearerAuth: [] }], responses: { '201': { description: Generated } } }
+  /api/v1/rms/statements/{id}:
+    get: { summary: Statement detail (immutable snapshot + reconciliation) (Task 14.6), tags: [Finance], security: [{ bearerAuth: [] }], parameters: [{ in: path, name: id, required: true, schema: { type: string, format: uuid } }], responses: { '200': { description: Detail } } }
+  /api/v1/rms/statements/{id}/transactions:
+    get: { summary: Statement transaction drill-down (Task 14.6), tags: [Finance], security: [{ bearerAuth: [] }], parameters: [{ in: path, name: id, required: true, schema: { type: string, format: uuid } }, { in: query, name: type, required: false, schema: { type: string } }, { in: query, name: limit, required: false, schema: { type: integer } }, { in: query, name: offset, required: false, schema: { type: integer } }], responses: { '200': { description: Transactions } } }
+  /api/v1/rms/statements/{id}/reconciliation:
+    get: { summary: Statement reconciliation status and checks (Task 14.6), tags: [Finance], security: [{ bearerAuth: [] }], parameters: [{ in: path, name: id, required: true, schema: { type: string, format: uuid } }], responses: { '200': { description: Reconciliation } } }
+  /api/v1/rms/statements/{id}/export:
+    get: { summary: Export a statement as PDF or CSV (resource-authorized, no public URL) (Task 14.6), tags: [Finance], security: [{ bearerAuth: [] }], parameters: [{ in: path, name: id, required: true, schema: { type: string, format: uuid } }, { in: query, name: format, required: true, schema: { type: string, enum: [pdf, csv] } }], responses: { '200': { description: File download } } }
 components:
   securitySchemes:
     bearerAuth:
@@ -9054,6 +9662,96 @@ components:
       required:
       - success
       - data
+    DepositDeductionRequest:
+      type: object
+      required:
+      - amount
+      - currency
+      - reason
+      - description
+      - idempotencyKey
+      properties:
+        amount:
+          type: number
+          exclusiveMinimum: 0
+        currency:
+          type: string
+          minLength: 3
+          maxLength: 3
+        reason:
+          type: string
+          minLength: 3
+          maxLength: 300
+        description:
+          type: string
+          minLength: 3
+          maxLength: 4000
+        evidenceReference:
+          type: string
+          maxLength: 2048
+        idempotencyKey:
+          type: string
+          minLength: 1
+          maxLength: 255
+    DepositDeductionResponse:
+      type: object
+      required:
+      - decision
+      properties:
+        decision:
+          type: string
+          enum: [approve, dispute]
+        response:
+          type: string
+          maxLength: 4000
+    DepositDeductionReview:
+      type: object
+      required:
+      - decision
+      - reason
+      properties:
+        decision:
+          type: string
+          enum: [approve, reject]
+        reason:
+          type: string
+          minLength: 3
+          maxLength: 4000
+    DepositSettlementRequest:
+      type: object
+      required:
+      - amount
+      - idempotencyKey
+      properties:
+        amount:
+          type: number
+          exclusiveMinimum: 0
+        idempotencyKey:
+          type: string
+          minLength: 1
+          maxLength: 255
+    DepositSettlementEvidence:
+      type: object
+      required:
+      - evidenceReference
+      properties:
+        evidenceReference:
+          type: string
+          minLength: 3
+          maxLength: 2048
+        externalTransactionReference:
+          type: string
+          minLength: 1
+          maxLength: 255
+    DepositSettlementFailure:
+      type: object
+      required:
+      - reason
+      properties:
+        reason:
+          type: string
+          minLength: 3
+          maxLength: 4000
     Deposit:
       type: object
       properties:
@@ -9064,6 +9762,11 @@ components:
           type: number
         receivedAmount:
           type: number
+        recordedBalance:
+          type: number
+        paymentStatus:
+          type: string
+          nullable: true
         outstandingAmount:
           type: number
         currency:
@@ -9156,6 +9859,23 @@ components:
           type: string
       required:
       - invoiceId
+      - amount
+    DepositPaymentInitiateRequest:
+      type: object
+      properties:
+        amount:
+          type: number
+          exclusiveMinimum: 0
+        phoneNumber:
+          type: string
+        idempotencyKey:
+          type: string
+        provider:
+          type: string
+          enum: [mpesa, mpesa_paybill, mpesa_till, pesapal]
+        merchantReference:
+          type: string
+      required:
       - amount
     PaymentProvider:
       type: object

@@ -20,38 +20,73 @@ class _FakeHomeMaintenanceDataSource extends HomeMaintenanceRemoteDataSource {
     'agreedPrice': '1500.00',
     'serviceAddress': '12 Nairobi',
     'inspections': <dynamic>[
-      <String, dynamic>{'customerVisibleReport': 'Leak fixed', 'safetyConcerns': 'none'},
+      <String, dynamic>{
+        'customerVisibleReport': 'Leak fixed',
+        'safetyConcerns': 'none',
+      },
     ],
     'amendments': <dynamic>[],
+    'parts': <dynamic>[
+      <String, dynamic>{
+        'id': 'part-1',
+        'description': 'Replacement pipe',
+        'approvalStatus': 'pending',
+        'proposedCost': '500.00',
+      },
+    ],
+    'workPlans': <dynamic>[
+      <String, dynamic>{'summary': 'Replace the damaged pipe'},
+    ],
   };
 
   @override
-  Future<List<Map<String, dynamic>>> listCustomerJobs({String? status}) async => [job];
+  Future<List<Map<String, dynamic>>> listCustomerJobs({String? status}) async =>
+      [job];
 
   @override
   Future<Map<String, dynamic>> getCustomerJob(String jobId) async => job;
 
   @override
-  Future<List<Map<String, dynamic>>> listProviderJobs({String? status, String? organizationId}) async => [job];
+  Future<List<Map<String, dynamic>>> listProviderJobs({
+    String? status,
+    String? organizationId,
+  }) async => [job];
 
   @override
-  Future<Map<String, dynamic>> getProviderJob(String jobId, {String? organizationId}) async => job;
+  Future<Map<String, dynamic>> getProviderJob(
+    String jobId, {
+    String? organizationId,
+  }) async => job;
 
   @override
-  Future<Map<String, dynamic>> updateProgress(String jobId, String to, {String? reason, String? organizationId}) async => job;
+  Future<Map<String, dynamic>> updateProgress(
+    String jobId,
+    String to, {
+    String? reason,
+    String? organizationId,
+  }) async => job;
 
   @override
-  Future<Map<String, dynamic>> submitCompletion(String jobId, {String? notes, String? organizationId}) async => job;
+  Future<Map<String, dynamic>> submitCompletion(
+    String jobId, {
+    String? notes,
+    String? organizationId,
+  }) async => job;
 
   @override
-  Future<Map<String, dynamic>> recordInspection(String jobId, Map<String, dynamic> body, {String? organizationId}) async => job;
+  Future<Map<String, dynamic>> recordInspection(
+    String jobId,
+    Map<String, dynamic> body, {
+    String? organizationId,
+  }) async => job;
 }
 
 Widget _app(Widget child) {
   return ProviderScope(
     overrides: [
-      homeMaintenanceRemoteDataSourceProvider
-          .overrideWithValue(_FakeHomeMaintenanceDataSource()),
+      homeMaintenanceRemoteDataSourceProvider.overrideWithValue(
+        _FakeHomeMaintenanceDataSource(),
+      ),
     ],
     child: MaterialApp(
       locale: const Locale('en'),
@@ -69,17 +104,28 @@ void main() {
     expect(find.textContaining('plumbing_general'), findsOneWidget);
   });
 
-  testWidgets('customer detail shows inspection + confirm button', (tester) async {
-    await tester.pumpWidget(_app(CustomerHomeMaintenanceJobDetailPage(jobId: 'job-1')));
+  testWidgets('customer detail shows inspection + confirm button', (
+    tester,
+  ) async {
+    await tester.pumpWidget(
+      _app(CustomerHomeMaintenanceJobDetailPage(jobId: 'job-1')),
+    );
     await tester.pumpAndSettle();
     expect(find.textContaining('Leak fixed'), findsOneWidget);
     expect(find.textContaining('Confirm completion'), findsOneWidget);
+    expect(find.textContaining('Replacement pipe'), findsOneWidget);
+    expect(find.text('Reject completion'), findsOneWidget);
   });
 
   testWidgets('provider detail shows start/quality actions', (tester) async {
-    await tester.pumpWidget(_app(ProviderHomeMaintenanceJobDetailPage(jobId: 'job-1')));
+    await tester.pumpWidget(
+      _app(ProviderHomeMaintenanceJobDetailPage(jobId: 'job-1')),
+    );
     await tester.pumpAndSettle();
     expect(find.textContaining('plumbing_general'), findsOneWidget);
     expect(find.textContaining('12 Nairobi'), findsOneWidget);
+    expect(find.text('Create work plan'), findsOneWidget);
+    expect(find.text('Propose part or material'), findsOneWidget);
+    expect(find.text('Fail maintenance'), findsOneWidget);
   });
 }

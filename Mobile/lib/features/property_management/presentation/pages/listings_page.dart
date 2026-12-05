@@ -5,8 +5,10 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
 import 'package:get_keja_mobile/app/theme/design_system.dart';
 import 'package:get_keja_mobile/core/widgets/design_widgets.dart';
+import 'package:get_keja_mobile/l10n/generated/app_localizations.dart';
 import 'package:get_keja_mobile/features/property_management/presentation/state/property_state.dart';
 import 'package:get_keja_mobile/features/property_management/presentation/widgets/listing_card.dart';
+import 'package:get_keja_mobile/features/property_management/presentation/widgets/listing_status_labels.dart';
 
 class ListingsPage extends ConsumerStatefulWidget {
   const ListingsPage({super.key});
@@ -21,7 +23,9 @@ class _ListingsPageState extends ConsumerState<ListingsPage> {
   static const _statusOptions = <String?>[
     null,
     'draft',
+    'pending_review',
     'published',
+    'rejected',
     'paused',
     'withdrawn',
   ];
@@ -46,14 +50,15 @@ class _ListingsPageState extends ConsumerState<ListingsPage> {
     final isLoading = ref.watch(propertyLoadingProvider);
     final error = ref.watch(propertyErrorProvider);
     final notifier = ref.read(propertyNotifierProvider.notifier);
+    final l10n = AppLocalizations.of(context)!;
 
     return Scaffold(
       appBar: AppBar(
-        title: const Text('Listings'),
+        title: Text(l10n.listings),
         actions: [
           IconButton(
             icon: const Icon(Icons.refresh_rounded),
-            tooltip: 'Refresh',
+            tooltip: l10n.retry,
             onPressed: _reload,
           ),
         ],
@@ -95,7 +100,12 @@ class _ListingsPageState extends ConsumerState<ListingsPage> {
                   ...listings.map(
                     (listing) => Padding(
                       padding: const EdgeInsets.only(bottom: 12),
-                      child: ListingCard(listing: listing),
+                      child: ListingCard(
+                        listing: listing,
+                        onTap: () => context.push(
+                          '/landlord/listings/${listing.id}/edit',
+                        ),
+                      ),
                     ),
                   ),
               ],
@@ -106,7 +116,7 @@ class _ListingsPageState extends ConsumerState<ListingsPage> {
       floatingActionButton: FloatingActionButton.extended(
         onPressed: () => context.push('/landlord/listings/new'),
         icon: const Icon(Icons.add_rounded),
-        label: const Text('New listing'),
+        label: Text(l10n.newListing),
       ),
     );
   }
@@ -125,6 +135,7 @@ class _StatusFilter extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    final l10n = AppLocalizations.of(context)!;
     return SizedBox(
       height: 38,
       child: ListView.separated(
@@ -135,8 +146,8 @@ class _StatusFilter extends StatelessWidget {
           final option = options[index];
           final selected = option == value;
           final label = option == null
-              ? 'All'
-              : option[0].toUpperCase() + option.substring(1);
+              ? l10n.all
+              : listingStatusLabel(l10n, option);
           return ChoiceChip(
             label: Text(label),
             selected: selected,
@@ -152,6 +163,7 @@ class _EmptyState extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
+    final l10n = AppLocalizations.of(context)!;
     return AppCard(
       padding: AppSpacing.cardPadding,
       child: Column(
@@ -163,7 +175,7 @@ class _EmptyState extends StatelessWidget {
           ),
           const SizedBox(height: 16),
           Text(
-            'No listings yet',
+            l10n.noListingsYet,
             style: AppTypography.titleMedium.copyWith(
               color: theme.colorScheme.onSurface,
               fontWeight: FontWeight.w600,
@@ -172,7 +184,7 @@ class _EmptyState extends StatelessWidget {
           ),
           const SizedBox(height: 8),
           Text(
-            'Publish a listing to advertise a unit to prospective renters.',
+            l10n.publishListingCta,
             style: AppTypography.bodyMedium.copyWith(
               color: theme.colorScheme.onSurfaceVariant,
             ),

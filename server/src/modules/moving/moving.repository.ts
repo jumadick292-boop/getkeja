@@ -7,14 +7,21 @@ import type {
   MovingJob,
   MovingJobAmendment,
   MovingJobAssessment,
+  MovingJobAssignment,
   MovingJobAttachment,
   MovingJobDetail,
   MovingJobHistoryEntry,
+  MovingJobLocation,
   MovingJobScheduleChange,
   MovingJobScope,
   MovingJobStaffAssignment,
   MovingJobStatus,
   MovingJobChecklist,
+  MovingDriver,
+  MovingVehicle,
+  MovingDriverDocument,
+  MovingDriverAvailabilityHistoryEntry,
+  MovingDriverAvailability,
 } from './moving.types.js';
 
 function mapJob(row: Record<string, unknown>): MovingJob {
@@ -357,15 +364,60 @@ export async function listAttachments(jobId: string): Promise<MovingJobAttachmen
 export async function getJobDetail(id: string): Promise<MovingJobDetail | null> {
   const job = await findJobById(id);
   if (!job) return null;
-  const [history, staff, assessments, scheduleChanges, amendments, attachments] = await Promise.all([
+  const [history, staff, assessments, scheduleChanges, amendments, attachments, assignment, latest, contacts] = await Promise.all([
     listHistory(id),
     listStaff(id),
     listAssessments(id),
     listScheduleChanges(id),
     listAmendments(id),
     listAttachments(id),
+    findActiveAssignment(id),
+    latestLocation(id),
+    getJobContacts(id, job),
   ]);
-  return { ...job, history, staff, assessments, scheduleChanges, amendments, attachments };
+  return { ...job, history, staff, assessments, scheduleChanges, amendments, attachments, assignment, latestLocation: latest, ...contacts };
+}
+
+async function getJobContacts(
+  id: string,
+  job: MovingJob,
+): Promise<Pick<MovingJobDetail, 'customer' | 'provider' | 'originCoordinates' | 'destinationCoordinates'>> {
+  const [customer, provider, origin, destination] = await Promise.all([
+    pool.query<{ name: string | null; phone: string | null; email: string | null }>(
+      `SELECT u.name, u.email,
+              (SELECT li.identifier FROM user_login_identities li
+                WHERE li.user_id = u.id AND li.provider = 'phone' AND li.is_primary
+                LIMIT 1) AS phone
+         FROM users u WHERE u.id = $1`,
+      [job.customerUserId],
+    ),
+    pool.query<{ business_name: string | null; contact_phone: string | null; contact_email: string | null }>(
+      `SELECT business_name, contact_phone, contact_email FROM specialized_profiles WHERE id = $1`,
+      [job.providerProfileId],
+    ),
+    job.originLocationId
+      ? pool.query<{ latitude: string; longitude: string }>(
+          `SELECT latitude, longitude FROM saved_locations WHERE id = $1`,
+          [job.originLocationId],
+        )
+      : Promise.resolve({ rows: [] as { latitude: string; longitude: string }[] }),
+    job.destinationLocationId
+      ? pool.query<{ latitude: string; longitude: string }>(
+          `SELECT latitude, longitude FROM saved_locations WHERE id = $1`,
+          [job.destinationLocationId],
+        )
+      : Promise.resolve({ rows: [] as { latitude: string; longitude: string }[] }),
+  ]);
+  const c = customer.rows[0];
+  const p = provider.rows[0];
+  const o = origin.rows[0];
+  const d = destination.rows[0];
+  return {
+    customer: c ? { name: c.name, phone: c.phone, email: c.email } : null,
+    provider: p ? { name: p.business_name, phone: p.contact_phone, email: p.contact_email } : null,
+    originCoordinates: o ? { latitude: Number(o.latitude), longitude: Number(o.longitude) } : null,
+    destinationCoordinates: d ? { latitude: Number(d.latitude), longitude: Number(d.longitude) } : null,
+  };
 }
 
 // ---- Assessments ----
@@ -589,4 +641,714 @@ export async function recordCustomerConfirmation(
       WHERE id = $1`,
     [jobId, input.confirm ? 'confirmed' : 'exception', input.notes],
   );
+}
+
+// ---------------------------------------------------------------------------
+// Fleet — vehicles
+// ---------------------------------------------------------------------------
+function mapVehicle(row: Record<string, unknown>): MovingVehicle {
+  return {
+    id: row.id as string,
+    providerProfileId: row.providerProfileId as string,
+    organisationId: (row.organisationId as string) ?? null,
+    registrationNumber: row.registrationNumber as string,
+    vehicleType: row.vehicleType as string,
+    photoUrl: (row.photoUrl as string) ?? null,
+    capacityKg: row.capacityKg === null || row.capacityKg === undefined ? null : Number(row.capacityKg),
+    capacityVolumeCbm: (row.capacityVolumeCbm as string) ?? null,
+    status: row.status as MovingVehicle['status'],
+    isActive: row.isActive as boolean,
+    createdAt: row.createdAt as Date,
+    updatedAt: row.updatedAt as Date,
+  };
+}
+
+const VEHICLE_SELECT = `
+  SELECT id, provider_profile_id AS "providerProfileId", organisation_id AS "organisationId",
+         registration_number AS "registrationNumber", vehicle_type AS "vehicleType",
+         photo_url AS "photoUrl", capacity_kg AS "capacityKg",
+         capacity_volume_cbm::text AS "capacityVolumeCbm", status::text AS status,
+         is_active AS "isActive", created_at AS "createdAt", updated_at AS "updatedAt"
+  FROM moving_vehicles`;
+
+export async function listVehicles(providerProfileId: string): Promise<MovingVehicle[]> {
+  const r = await pool.query(
+    `${VEHICLE_SELECT} WHERE provider_profile_id = $1 ORDER BY created_at DESC`,
+    [providerProfileId],
+  );
+  return r.rows.map(mapVehicle);
+}
+
+export async function findVehicle(id: string): Promise<MovingVehicle | null> {
+  const r = await pool.query(`${VEHICLE_SELECT} WHERE id = $1`, [id]);
+  return r.rows[0] ? mapVehicle(r.rows[0]) : null;
+}
+
+export async function insertVehicle(
+  client: PoolClient,
+  row: {
+    providerProfileId: string;
+    organisationId: string | null;
+    registrationNumber: string;
+    vehicleType: string;
+    photoUrl: string | null;
+    capacityKg: number | null;
+    capacityVolumeCbm: string | null;
+    status: string;
+    createdBy: string;
+  },
+): Promise<{ id: string }> {
+  const r = await client.query<{ id: string }>(
+    `INSERT INTO moving_vehicles
+       (provider_profile_id, organisation_id, registration_number, vehicle_type,
+        photo_url, capacity_kg, capacity_volume_cbm, status, created_by)
+     VALUES ($1,$2,$3,$4,$5,$6,$7,$8::moving_vehicle_status,$9)
+     RETURNING id`,
+    [
+      row.providerProfileId, row.organisationId, row.registrationNumber, row.vehicleType,
+      row.photoUrl, row.capacityKg, row.capacityVolumeCbm, row.status, row.createdBy,
+    ],
+  );
+  return r.rows[0]!;
+}
+
+export async function updateVehicle(
+  client: PoolClient,
+  id: string,
+  fields: Partial<{
+    registrationNumber: string;
+    vehicleType: string;
+    photoUrl: string | null;
+    capacityKg: number | null;
+    capacityVolumeCbm: string | null;
+    status: string;
+    isActive: boolean;
+  }>,
+  updatedBy: string,
+): Promise<void> {
+  const sets: string[] = ['updated_by = $2'];
+  const values: unknown[] = [id, updatedBy];
+  let i = 3;
+  for (const [key, value] of Object.entries(fields)) {
+    if (value === undefined) continue;
+    const col = key.replace(/[A-Z]/g, (m) => `_${m.toLowerCase()}`);
+    sets.push(`${col} = $${i++}`);
+    values.push(value);
+  }
+  if (sets.length === 1) return;
+  await client.query(`UPDATE moving_vehicles SET ${sets.join(', ')} WHERE id = $1`, values);
+}
+
+// ---------------------------------------------------------------------------
+// Fleet — drivers
+// ---------------------------------------------------------------------------
+function mapDriver(row: Record<string, unknown>): MovingDriver {
+  return {
+    id: row.id as string,
+    providerProfileId: row.providerProfileId as string,
+    organisationId: (row.organisationId as string) ?? null,
+    userId: (row.userId as string) ?? null,
+    fullName: row.fullName as string,
+    phone: (row.phone as string) ?? null,
+    photoUrl: (row.photoUrl as string) ?? null,
+    status: row.status as MovingDriver['status'],
+    verificationStatus: row.verificationStatus as MovingDriver['verificationStatus'],
+    verificationReason: (row.verificationReason as string) ?? null,
+    availability: row.availability as MovingDriver['availability'],
+    availabilityReason: (row.availabilityReason as string) ?? null,
+    isActive: row.isActive as boolean,
+    email: (row.email as string) ?? null,
+    driverCode: (row.driverCode as string) ?? null,
+    accountStatus: row.accountStatus as MovingDriver['accountStatus'],
+    invitationExpiresAt: (row.invitationExpiresAt as string) ?? null,
+    invitationAcceptedAt: (row.invitationAcceptedAt as string) ?? null,
+    invitationDeliveryStatus: (row.invitationDeliveryStatus as string) ?? 'pending',
+    invitationDeliveryError: (row.invitationDeliveryError as string) ?? null,
+    mustChangePassword: row.mustChangePassword as boolean,
+    tempPasswordExpiresAt: (row.tempPasswordExpiresAt as string) ?? null,
+    passwordChangedAt: (row.passwordChangedAt as string) ?? null,
+    suspendedAt: (row.suspendedAt as string) ?? null,
+    revokedAt: (row.revokedAt as string) ?? null,
+    createdAt: row.createdAt as Date,
+    updatedAt: row.updatedAt as Date,
+  };
+}
+
+const DRIVER_SELECT = `
+  SELECT id, provider_profile_id AS "providerProfileId", organisation_id AS "organisationId",
+         user_id AS "userId", full_name AS "fullName", phone, photo_url AS "photoUrl",
+         status::text AS status, verification_status::text AS "verificationStatus",
+         verification_reason AS "verificationReason",
+         availability::text AS availability, availability_reason AS "availabilityReason",
+         is_active AS "isActive", email, driver_code AS "driverCode",
+         account_status::text AS "accountStatus",
+         invitation_expires_at AS "invitationExpiresAt",
+         invitation_accepted_at AS "invitationAcceptedAt",
+         invitation_delivery_status AS "invitationDeliveryStatus",
+         invitation_delivery_error AS "invitationDeliveryError",
+         must_change_password AS "mustChangePassword",
+         temp_password_expires_at AS "tempPasswordExpiresAt",
+         password_changed_at AS "passwordChangedAt",
+         suspended_at AS "suspendedAt", revoked_at AS "revokedAt",
+         created_at AS "createdAt", updated_at AS "updatedAt"
+  FROM moving_drivers`;
+
+export async function listDrivers(providerProfileId: string): Promise<MovingDriver[]> {
+  const r = await pool.query(
+    `${DRIVER_SELECT} WHERE provider_profile_id = $1 ORDER BY created_at DESC`,
+    [providerProfileId],
+  );
+  return r.rows.map(mapDriver);
+}
+
+export async function findDriver(id: string): Promise<MovingDriver | null> {
+  const r = await pool.query(`${DRIVER_SELECT} WHERE id = $1`, [id]);
+  return r.rows[0] ? mapDriver(r.rows[0]) : null;
+}
+
+export async function insertDriver(
+  client: PoolClient,
+  row: {
+    providerProfileId: string;
+    organisationId: string | null;
+    userId: string | null;
+    fullName: string;
+    phone: string | null;
+    photoUrl: string | null;
+    status: string;
+    createdBy: string;
+    email?: string | null;
+    driverCode?: string | null;
+    accountStatus?: string;
+    invitationTokenHash?: string | null;
+    invitationExpiresAt?: Date | null;
+    mustChangePassword?: boolean;
+    tempPasswordExpiresAt?: Date | null;
+  },
+): Promise<{ id: string }> {
+  const r = await client.query<{ id: string }>(
+    `INSERT INTO moving_drivers
+       (provider_profile_id, organisation_id, user_id, full_name, phone, photo_url, status,
+        created_by, email, driver_code, account_status, invitation_token_hash,
+        invitation_expires_at, must_change_password, temp_password_expires_at)
+     VALUES ($1,$2,$3,$4,$5,$6,$7::moving_driver_status,$8,$9,$10,$11::moving_driver_account_status,
+             $12,$13,$14,$15)
+     RETURNING id`,
+    [
+      row.providerProfileId, row.organisationId, row.userId, row.fullName,
+      row.phone, row.photoUrl, row.status, row.createdBy,
+      row.email ?? null, row.driverCode ?? null, row.accountStatus ?? 'uninvited',
+      row.invitationTokenHash ?? null, row.invitationExpiresAt ?? null,
+      row.mustChangePassword ?? false, row.tempPasswordExpiresAt ?? null,
+    ],
+  );
+  return r.rows[0]!;
+}
+
+export async function updateDriver(
+  client: PoolClient,
+  id: string,
+  fields: Partial<{
+    fullName: string;
+    phone: string | null;
+    photoUrl: string | null;
+    userId: string | null;
+    status: string;
+    verificationStatus: string;
+    verificationReason: string | null;
+    isActive: boolean;
+  }>,
+  updatedBy: string,
+): Promise<void> {
+  const sets: string[] = ['updated_by = $2'];
+  const values: unknown[] = [id, updatedBy];
+  let i = 3;
+  for (const [key, value] of Object.entries(fields)) {
+    if (value === undefined) continue;
+    const col = key.replace(/[A-Z]/g, (m) => `_${m.toLowerCase()}`);
+    sets.push(`${col} = $${i++}`);
+    values.push(value);
+  }
+  if (sets.length === 1) return;
+  await client.query(`UPDATE moving_drivers SET ${sets.join(', ')} WHERE id = $1`, values);
+}
+
+// ---------------------------------------------------------------------------
+// Assignment (driver + vehicle) — one active per job.
+// ---------------------------------------------------------------------------
+export async function findActiveAssignment(jobId: string): Promise<MovingJobAssignment | null> {
+  const r = await pool.query(
+    `SELECT a.id, a.moving_job_id AS "movingJobId", a.driver_id AS "driverId", a.vehicle_id AS "vehicleId",
+            d.full_name AS "driverName", d.phone AS "driverPhone", d.photo_url AS "driverPhotoUrl",
+            v.registration_number AS "vehicleRegistration", v.vehicle_type AS "vehicleType",
+            v.photo_url AS "vehiclePhotoUrl", a.assigned_by AS "assignedBy", a.is_active AS "isActive",
+            a.created_at AS "createdAt", a.revoked_at AS "revokedAt"
+       FROM moving_job_assignments a
+       JOIN moving_drivers d ON d.id = a.driver_id
+       JOIN moving_vehicles v ON v.id = a.vehicle_id
+      WHERE a.moving_job_id = $1 AND a.is_active
+      LIMIT 1`,
+    [jobId],
+  );
+  return (r.rows[0] as unknown as MovingJobAssignment) ?? null;
+}
+
+// Overlap check: is the vehicle already committed to another active job that is
+// not terminal and whose move window overlaps? Uses agreed_move_date as the
+// scheduling anchor (same-day granularity).
+export async function findVehicleConflict(
+  vehicleId: string,
+  jobId: string,
+): Promise<boolean> {
+  const r = await pool.query(
+    `SELECT 1
+       FROM moving_job_assignments a
+       JOIN moving_jobs mj ON mj.id = a.moving_job_id
+      WHERE a.vehicle_id = $1 AND a.is_active AND a.moving_job_id <> $2
+        AND mj.status NOT IN ('completed', 'cancelled', 'failed')
+        AND mj.agreed_move_date IS NOT NULL
+        AND mj.agreed_move_date = (SELECT agreed_move_date FROM moving_jobs WHERE id = $2)
+      LIMIT 1`,
+    [vehicleId, jobId],
+  );
+  return (r.rowCount ?? 0) > 0;
+}
+
+export async function insertAssignment(
+  client: PoolClient,
+  row: { jobId: string; driverId: string; vehicleId: string; assignedBy: string },
+): Promise<void> {
+  await client.query(
+    `INSERT INTO moving_job_assignments (moving_job_id, driver_id, vehicle_id, assigned_by)
+     VALUES ($1,$2,$3,$4)`,
+    [row.jobId, row.driverId, row.vehicleId, row.assignedBy],
+  );
+}
+
+export async function revokeAssignment(client: PoolClient, jobId: string, revokedBy: string): Promise<void> {
+  await client.query(
+    `UPDATE moving_job_assignments SET is_active = FALSE, revoked_at = NOW(), revoked_by = $2
+      WHERE moving_job_id = $1 AND is_active`,
+    [jobId, revokedBy],
+  );
+}
+
+// ---------------------------------------------------------------------------
+// Live location
+// ---------------------------------------------------------------------------
+export async function insertLocation(
+  client: PoolClient,
+  row: {
+    jobId: string;
+    driverId: string;
+    latitude: number;
+    longitude: number;
+    accuracyMeters: number | null;
+    speedMps: number | null;
+    heading: number | null;
+  },
+): Promise<void> {
+  await client.query(
+    `INSERT INTO moving_job_locations
+       (moving_job_id, driver_id, latitude, longitude, accuracy_meters, speed_mps, heading)
+     VALUES ($1,$2,$3,$4,$5,$6,$7)`,
+    [
+      row.jobId, row.driverId, row.latitude, row.longitude,
+      row.accuracyMeters, row.speedMps, row.heading,
+    ],
+  );
+  // Retention: keep only the most recent 500 points per job.
+  await client.query(
+    `DELETE FROM moving_job_locations
+      WHERE moving_job_id = $1
+        AND id NOT IN (
+          SELECT id FROM moving_job_locations WHERE moving_job_id = $1
+          ORDER BY recorded_at DESC LIMIT 500
+        )`,
+    [row.jobId],
+  );
+}
+
+export async function latestLocation(jobId: string): Promise<MovingJobLocation | null> {
+  const r = await pool.query(
+    `SELECT moving_job_id AS "movingJobId", driver_id AS "driverId", latitude, longitude,
+            accuracy_meters AS "accuracyMeters", speed_mps AS "speedMps", heading,
+            recorded_at AS "recordedAt"
+       FROM moving_job_locations WHERE moving_job_id = $1
+      ORDER BY recorded_at DESC LIMIT 1`,
+    [jobId],
+  );
+  if (!r.rows[0]) return null;
+  const row = r.rows[0];
+  return {
+    movingJobId: row.movingJobId as string,
+    driverId: row.driverId as string,
+    latitude: Number(row.latitude),
+    longitude: Number(row.longitude),
+    accuracyMeters: row.accuracyMeters === null ? null : Number(row.accuracyMeters),
+    speedMps: row.speedMps === null ? null : Number(row.speedMps),
+    heading: row.heading === null ? null : Number(row.heading),
+    recordedAt: (row.recordedAt as Date).toISOString(),
+  };
+}
+
+export async function clearLocations(client: PoolClient, jobId: string): Promise<void> {
+  await client.query(`DELETE FROM moving_job_locations WHERE moving_job_id = $1`, [jobId]);
+}
+// ---------------------------------------------------------------------------
+// Driver accounts (Task 14.15) — invitation / activation lifecycle.
+// ---------------------------------------------------------------------------
+export async function findDriverByEmail(providerProfileId: string, email: string): Promise<MovingDriver | null> {
+  const r = await pool.query(
+    `${DRIVER_SELECT} WHERE provider_profile_id = $1 AND lower(email) = lower($2)`,
+    [providerProfileId, email],
+  );
+  return r.rows[0] ? mapDriver(r.rows[0]) : null;
+}
+
+export async function findDriverByCode(driverCode: string): Promise<MovingDriver | null> {
+  const r = await pool.query(`${DRIVER_SELECT} WHERE driver_code = $1`, [driverCode]);
+  return r.rows[0] ? mapDriver(r.rows[0]) : null;
+}
+
+export async function findDriverByInvitationToken(tokenHash: string): Promise<MovingDriver | null> {
+  const r = await pool.query(
+    `${DRIVER_SELECT} WHERE invitation_token_hash = $1`,
+    [tokenHash],
+  );
+  return r.rows[0] ? mapDriver(r.rows[0]) : null;
+}
+
+export async function findDriverByUserId(userId: string): Promise<MovingDriver | null> {
+  const r = await pool.query(
+    `${DRIVER_SELECT} WHERE user_id = $1 ORDER BY created_at DESC LIMIT 1`,
+    [userId],
+  );
+  return r.rows[0] ? mapDriver(r.rows[0]) : null;
+}
+
+export async function updateDriverAccount(
+  client: PoolClient,
+  id: string,
+  fields: Partial<{
+    accountStatus: string;
+    invitationTokenHash: string | null;
+    invitationExpiresAt: Date | null;
+    invitationAcceptedAt: Date | null;
+    invitationResentAt: Date | null;
+    invitationDeliveryStatus: string;
+    invitationDeliveryError: string | null;
+    mustChangePassword: boolean;
+    tempPasswordExpiresAt: Date | null;
+    passwordChangedAt: Date | null;
+    userId: string | null;
+    suspendedAt: Date | null;
+    suspendedBy: string | null;
+    revokedAt: Date | null;
+    revokedBy: string | null;
+  }>,
+  updatedBy: string | null,
+): Promise<void> {
+  const sets: string[] = [];
+  const values: unknown[] = [id];
+  let i = 2;
+  const push = (col: string, value: unknown, cast?: string) => {
+    sets.push(`${col} = $${i++}${cast ? `::${cast}` : ''}`);
+    values.push(value);
+  };
+  if (fields.accountStatus !== undefined) push('account_status', fields.accountStatus, 'moving_driver_account_status');
+  if (fields.invitationTokenHash !== undefined) push('invitation_token_hash', fields.invitationTokenHash);
+  if (fields.invitationExpiresAt !== undefined) push('invitation_expires_at', fields.invitationExpiresAt);
+  if (fields.invitationAcceptedAt !== undefined) push('invitation_accepted_at', fields.invitationAcceptedAt);
+  if (fields.invitationResentAt !== undefined) push('invitation_resent_at', fields.invitationResentAt);
+  if (fields.invitationDeliveryStatus !== undefined) push('invitation_delivery_status', fields.invitationDeliveryStatus);
+  if (fields.invitationDeliveryError !== undefined) push('invitation_delivery_error', fields.invitationDeliveryError);
+  if (fields.mustChangePassword !== undefined) push('must_change_password', fields.mustChangePassword);
+  if (fields.tempPasswordExpiresAt !== undefined) push('temp_password_expires_at', fields.tempPasswordExpiresAt);
+  if (fields.passwordChangedAt !== undefined) push('password_changed_at', fields.passwordChangedAt);
+  if (fields.userId !== undefined) push('user_id', fields.userId);
+  if (fields.suspendedAt !== undefined) push('suspended_at', fields.suspendedAt);
+  if (fields.suspendedBy !== undefined) push('suspended_by', fields.suspendedBy);
+  if (fields.revokedAt !== undefined) push('revoked_at', fields.revokedAt);
+  if (fields.revokedBy !== undefined) push('revoked_by', fields.revokedBy);
+  if (updatedBy !== null) push('updated_by', updatedBy);
+  if (sets.length === 0) return;
+  await client.query(`UPDATE moving_drivers SET ${sets.join(', ')} WHERE id = $1`, values);
+}
+
+// Jobs currently assigned to the driver behind `userId` (active assignment only).
+export async function listJobsForDriverUser(userId: string): Promise<MovingJob[]> {
+  const r = await pool.query(
+    `SELECT j.* FROM moving_jobs j
+       JOIN moving_job_assignments a ON a.moving_job_id = j.id AND a.is_active
+       JOIN moving_drivers d ON d.id = a.driver_id
+      WHERE d.user_id = $1
+      ORDER BY j.created_at DESC`,
+    [userId],
+  );
+  return r.rows.map(mapJob);
+}
+
+// Assignment history for a job (active + revoked), newest first (Task 14.16).
+export async function listJobAssignments(jobId: string): Promise<MovingJobAssignment[]> {
+  const r = await pool.query(
+    `SELECT a.id, a.moving_job_id AS "movingJobId", a.driver_id AS "driverId",
+            a.vehicle_id AS "vehicleId",
+            d.full_name AS "driverName", d.phone AS "driverPhone", d.photo_url AS "driverPhotoUrl",
+            v.registration_number AS "vehicleRegistration", v.vehicle_type AS "vehicleType", v.photo_url AS "vehiclePhotoUrl",
+            a.assigned_by AS "assignedBy", a.is_active AS "isActive", a.created_at AS "createdAt", a.revoked_at AS "revokedAt"
+       FROM moving_job_assignments a
+       JOIN moving_drivers d ON d.id = a.driver_id
+       JOIN moving_vehicles v ON v.id = a.vehicle_id
+      WHERE a.moving_job_id = $1
+      ORDER BY a.created_at DESC`,
+    [jobId],
+  );
+  return r.rows.map((row) => ({
+    id: row.id as string,
+    movingJobId: row.movingJobId as string,
+    driverId: row.driverId as string,
+    vehicleId: row.vehicleId as string,
+    driverName: (row.driverName as string) ?? null,
+    driverPhone: (row.driverPhone as string) ?? null,
+    driverPhotoUrl: (row.driverPhotoUrl as string) ?? null,
+    vehicleRegistration: (row.vehicleRegistration as string) ?? null,
+    vehicleType: (row.vehicleType as string) ?? null,
+    vehiclePhotoUrl: (row.vehiclePhotoUrl as string) ?? null,
+    assignedBy: row.assignedBy as string,
+    isActive: row.isActive as boolean,
+    createdAt: row.createdAt as Date,
+    revokedAt: row.revokedAt ? (row.revokedAt as Date).toISOString() : null,
+  }));
+}
+
+// ===========================================================================
+// Task 14.17 — driver compliance documents, availability, readiness.
+// ===========================================================================
+function mapDocument(row: Record<string, unknown>): MovingDriverDocument {
+  return {
+    id: row.id as string,
+    movingDriverId: row.movingDriverId as string,
+    providerProfileId: row.providerProfileId as string,
+    documentType: row.documentType as string,
+    storageKey: row.storageKey as string,
+    originalFileName: (row.originalFileName as string) ?? null,
+    mimeType: (row.mimeType as string) ?? null,
+    byteSize: Number(row.byteSize),
+    sha256: (row.sha256 as string) ?? null,
+    status: row.status as MovingDriverDocument['status'],
+    version: (row.version as number) ?? 1,
+    supersedesId: (row.supersedesId as string) ?? null,
+    expiresAt: (row.expiresAt as string) ?? null,
+    rejectionReason: (row.rejectionReason as string) ?? null,
+    uploadedBy: row.uploadedBy as string,
+    reviewedBy: (row.reviewedBy as string) ?? null,
+    reviewedAt: (row.reviewedAt as string) ?? null,
+    createdAt: row.createdAt as Date,
+    updatedAt: row.updatedAt as Date,
+  };
+}
+
+const DOC_SELECT = `
+  SELECT id, moving_driver_id AS "movingDriverId", provider_profile_id AS "providerProfileId",
+         document_type AS "documentType", storage_key AS "storageKey",
+         original_file_name AS "originalFileName", mime_type AS "mimeType", byte_size AS "byteSize",
+         sha256, status::text AS status, version, supersedes_id AS "supersedesId",
+         expires_at AS "expiresAt", rejection_reason AS "rejectionReason",
+         uploaded_by AS "uploadedBy", reviewed_by AS "reviewedBy", reviewed_at AS "reviewedAt",
+         created_at AS "createdAt", updated_at AS "updatedAt"
+  FROM moving_driver_documents`;
+
+export async function listDriverDocuments(driverId: string): Promise<MovingDriverDocument[]> {
+  const r = await pool.query(`${DOC_SELECT} WHERE moving_driver_id = $1 ORDER BY created_at DESC`, [driverId]);
+  return r.rows.map(mapDocument);
+}
+
+export async function findDriverDocument(id: string): Promise<MovingDriverDocument | null> {
+  const r = await pool.query(`${DOC_SELECT} WHERE id = $1`, [id]);
+  return r.rows[0] ? mapDocument(r.rows[0]) : null;
+}
+
+export async function insertDriverDocument(client: PoolClient, row: {
+  movingDriverId: string;
+  providerProfileId: string;
+  documentType: string;
+  storageKey: string;
+  originalFileName: string | null;
+  mimeType: string | null;
+  byteSize: number;
+  sha256: string | null;
+  expiresAt: Date | null;
+  uploadedBy: string;
+  supersedesId: string | null;
+}): Promise<{ id: string }> {
+  const r = await client.query<{ id: string }>(
+    `INSERT INTO moving_driver_documents
+       (moving_driver_id, provider_profile_id, document_type, storage_key, original_file_name,
+        mime_type, byte_size, sha256, status, version, supersedes_id, expires_at, uploaded_by)
+     VALUES ($1,$2,$3::text,$4,$5,$6,$7,$8,'uploaded',
+       (SELECT COALESCE(MAX(version),0)+1 FROM moving_driver_documents WHERE moving_driver_id=$1 AND document_type=$3::text),
+       $9,$10,$11)
+     RETURNING id`,
+    [row.movingDriverId, row.providerProfileId, row.documentType, row.storageKey, row.originalFileName,
+     row.mimeType, row.byteSize, row.sha256, row.supersedesId, row.expiresAt, row.uploadedBy],
+  );
+  return r.rows[0]!;
+}
+
+export async function reviewDriverDocument(client: PoolClient, id: string, fields: {
+  status: string;
+  rejectionReason: string | null;
+  reviewedBy: string;
+}): Promise<void> {
+  await client.query(
+    `UPDATE moving_driver_documents
+        SET status = $2::moving_driver_document_status, rejection_reason = $3,
+            reviewed_by = $4, reviewed_at = NOW(), updated_at = NOW()
+      WHERE id = $1`,
+    [id, fields.status, fields.rejectionReason, fields.reviewedBy],
+  );
+}
+
+export async function logDocumentAccess(documentId: string, userId: string, action: string, granted: boolean): Promise<void> {
+  await pool.query(
+    `INSERT INTO moving_driver_document_access_log (document_id, user_id, action, access_granted) VALUES ($1,$2,$3,$4)`,
+    [documentId, userId, action, granted],
+  ).catch(() => undefined);
+}
+
+// ---- Document requirements (configurable per company) ----
+export async function listDocumentRequirements(providerProfileId: string): Promise<{ documentType: string; isMandatory: boolean }[]> {
+  const r = await pool.query<{ document_type: string; is_mandatory: boolean }>(
+    `SELECT document_type, is_mandatory FROM moving_driver_document_requirements WHERE provider_profile_id = $1`,
+    [providerProfileId],
+  );
+  return r.rows.map((x) => ({ documentType: x.document_type, isMandatory: x.is_mandatory }));
+}
+
+export async function upsertDocumentRequirement(client: PoolClient, providerProfileId: string, documentType: string, isMandatory: boolean): Promise<void> {
+  await client.query(
+    `INSERT INTO moving_driver_document_requirements (provider_profile_id, document_type, is_mandatory)
+     VALUES ($1,$2,$3)
+     ON CONFLICT (provider_profile_id, document_type) DO UPDATE SET is_mandatory = EXCLUDED.is_mandatory, updated_at = NOW()`,
+    [providerProfileId, documentType, isMandatory],
+  );
+}
+
+// Approved, non-expired documents of a given type for a driver.
+export async function hasValidDocument(driverId: string, documentType: string): Promise<boolean> {
+  const r = await pool.query(
+    `SELECT 1 FROM moving_driver_documents
+      WHERE moving_driver_id = $1 AND document_type = $2 AND status = 'approved'
+        AND (expires_at IS NULL OR expires_at > NOW())
+      LIMIT 1`,
+    [driverId, documentType],
+  );
+  return r.rowCount != null && r.rowCount > 0;
+}
+
+// ---- Availability ----
+export async function updateDriverAvailability(client: PoolClient, id: string, fields: {
+  availability: string;
+  availabilityReason: string | null;
+  changedBy: string | null;
+}): Promise<void> {
+  await client.query(
+    `UPDATE moving_drivers
+        SET availability = $2::moving_driver_availability, availability_reason = $3,
+            availability_changed_by = $4, availability_changed_at = NOW()
+      WHERE id = $1`,
+    [id, fields.availability, fields.availabilityReason, fields.changedBy],
+  );
+  await client.query(
+    `INSERT INTO moving_driver_availability_history (moving_driver_id, previous, new, changed_by, reason)
+     SELECT id, availability, $2::moving_driver_availability, $4, $3
+       FROM moving_drivers WHERE id = $1`,
+    [id, fields.availability, fields.availabilityReason, fields.changedBy],
+  );
+}
+
+export async function listDriverAvailabilityHistory(driverId: string): Promise<MovingDriverAvailabilityHistoryEntry[]> {
+  const r = await pool.query(
+    `SELECT id, moving_driver_id AS "movingDriverId", previous::text AS previous, new::text AS new,
+            changed_by AS "changedBy", reason, created_at AS "createdAt"
+       FROM moving_driver_availability_history WHERE moving_driver_id = $1 ORDER BY created_at DESC`,
+    [driverId],
+  );
+  return r.rows.map((row) => ({
+    id: row.id as string,
+    movingDriverId: row.movingDriverId as string,
+    previous: (row.previous as MovingDriverAvailability) ?? null,
+    new: row.new as MovingDriverAvailability,
+    changedBy: (row.changedBy as string) ?? null,
+    reason: (row.reason as string) ?? null,
+    createdAt: row.createdAt as Date,
+  }));
+}
+
+// ---- Conflict detection + concurrency locks ----
+export async function findDriverConflict(driverId: string, jobId: string): Promise<boolean> {
+  const r = await pool.query(
+    `SELECT 1 FROM moving_job_assignments a
+       JOIN moving_jobs j ON j.id = a.moving_job_id
+      WHERE a.driver_id = $1 AND a.is_active = TRUE AND a.moving_job_id <> $2
+        AND j.agreed_move_date = (SELECT agreed_move_date FROM moving_jobs WHERE id = $2)
+        AND j.status NOT IN ('completed','cancelled','failed')
+      LIMIT 1`,
+    [driverId, jobId],
+  );
+  return r.rowCount != null && r.rowCount > 0;
+}
+
+export async function lockDriverForUpdate(client: PoolClient, id: string): Promise<void> {
+  await client.query(`SELECT id FROM moving_drivers WHERE id = $1 FOR UPDATE`, [id]);
+}
+
+export async function lockVehicleForUpdate(client: PoolClient, id: string): Promise<void> {
+  await client.query(`SELECT id FROM moving_vehicles WHERE id = $1 FOR UPDATE`, [id]);
+}
+
+// Expiring / expired approved documents for the reminder sweep.
+export async function listDocumentsForExpirySweep(): Promise<{ id: string; movingDriverId: string; providerProfileId: string; documentType: string; expiresAt: string; status: string }[]> {
+  const r = await pool.query(
+    `SELECT id, moving_driver_id AS "movingDriverId", provider_profile_id AS "providerProfileId",
+            document_type AS "documentType", expires_at AS "expiresAt", status::text AS status
+       FROM moving_driver_documents
+      WHERE status = 'approved' AND expires_at IS NOT NULL
+        AND expires_at <= NOW() + INTERVAL '7 days'`,
+  );
+  return r.rows as never;
+}
+
+export async function findActiveAssignmentByDriver(driverId: string): Promise<MovingJobAssignment | null> {
+  const r = await pool.query(
+    `SELECT a.id, a.moving_job_id AS "movingJobId", a.driver_id AS "driverId", a.vehicle_id AS "vehicleId",
+            d.full_name AS "driverName", d.phone AS "driverPhone", d.photo_url AS "driverPhotoUrl",
+            v.registration_number AS "vehicleRegistration", v.vehicle_type AS "vehicleType", v.photo_url AS "vehiclePhotoUrl",
+            a.assigned_by AS "assignedBy", a.is_active AS "isActive", a.created_at AS "createdAt", a.revoked_at AS "revokedAt"
+       FROM moving_job_assignments a
+       JOIN moving_drivers d ON d.id = a.driver_id
+       JOIN moving_vehicles v ON v.id = a.vehicle_id
+      WHERE a.driver_id = $1 AND a.is_active = TRUE
+      ORDER BY a.created_at DESC LIMIT 1`,
+    [driverId],
+  );
+  const row = r.rows[0];
+  if (!row) return null;
+  return {
+    id: row.id as string,
+    movingJobId: row.movingJobId as string,
+    driverId: row.driverId as string,
+    vehicleId: row.vehicleId as string,
+    driverName: (row.driverName as string) ?? null,
+    driverPhone: (row.driverPhone as string) ?? null,
+    driverPhotoUrl: (row.driverPhotoUrl as string) ?? null,
+    vehicleRegistration: (row.vehicleRegistration as string) ?? null,
+    vehicleType: (row.vehicleType as string) ?? null,
+    vehiclePhotoUrl: (row.vehiclePhotoUrl as string) ?? null,
+    assignedBy: row.assignedBy as string,
+    isActive: row.isActive as boolean,
+    createdAt: row.createdAt as Date,
+    revokedAt: row.revokedAt ? (row.revokedAt as Date).toISOString() : null,
+  };
 }

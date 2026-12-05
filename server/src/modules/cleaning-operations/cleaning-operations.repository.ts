@@ -122,22 +122,47 @@ export async function listJobs(filter: {
 
 export async function listProviderJobs(filter: {
   profileIds: string[];
-  staffUserId: string;
+  staffUserId: string | null;
   status?: string;
   limit: number;
   offset: number;
 }): Promise<{ rows: CleaningJob[]; total: number }> {
-  const where: string[] = ['(assigned_staff_user_id = $1 OR EXISTS (SELECT 1 FROM cleaning_staff_assignments s WHERE s.job_id = cleaning_jobs.id AND s.user_id = $1 AND s.is_active))'];
-  const params: unknown[] = [filter.staffUserId];
-  let i = 2;
+  const scopes: string[] = [];
+  const params: unknown[] = [];
+  let i = 1;
   if (filter.profileIds.length) {
-    where.push(`provider_profile_id = ANY($${i++}::uuid[])`);
+    scopes.push(`provider_profile_id = ANY($${i++}::uuid[])`);
     params.push(filter.profileIds);
-  } else {
-    where.push('FALSE');
   }
-  if (filter.status) { where.push(`status::text = $${i++}`); params.push(filter.status); }
-  const clause = `WHERE ${where.join(' AND ')}`;
+  if (filter.staffUserId) {
+    scopes.push(
+      `((assigned_staff_user_id = $${i} OR EXISTS (
+          SELECT 1 FROM cleaning_staff_assignments s
+           WHERE s.job_id = cleaning_jobs.id AND s.user_id = $${i} AND s.is_active
+        )) AND (
+          COALESCE(provider_organisation_id, (
+            SELECT sp.organisation_id FROM specialized_profiles sp
+             WHERE sp.id = cleaning_jobs.provider_profile_id
+          )) IS NULL
+          OR EXISTS (
+            SELECT 1 FROM organisation_members om
+             WHERE om.organisation_id = COALESCE(provider_organisation_id, (
+               SELECT sp.organisation_id FROM specialized_profiles sp
+                WHERE sp.id = cleaning_jobs.provider_profile_id
+             ))
+               AND om.user_id = $${i} AND om.status = 'active'
+          )
+        ))`,
+    );
+    params.push(filter.staffUserId);
+    i += 1;
+  }
+  const where = scopes.length ? `WHERE (${scopes.join(' OR ')})` : 'WHERE FALSE';
+  let clause = where;
+  if (filter.status) {
+    clause += ` AND status::text = $${i++}`;
+    params.push(filter.status);
+  }
   const count = await pool.query(`SELECT COUNT(*)::int AS n FROM cleaning_jobs ${clause}`, params);
   const rows = await pool.query(
     `${JOB_SELECT} ${clause} ORDER BY created_at DESC LIMIT $${i++} OFFSET $${i}`,
@@ -353,6 +378,46 @@ export async function setMaterialApproval(jobId: string, materialId: string, sta
   await pool.query(`UPDATE cleaning_materials SET approval_status = $3 WHERE id = $1 AND job_id = $2`, [materialId, jobId, status]);
 }
 
+export async function decideMaterialTransactional(
+  client: PoolClient,
+  jobId: string,
+  materialId: string,
+  status: 'approved' | 'rejected',
+  decidedBy: string,
+): Promise<'approved' | 'rejected' | null> {
+  const pending = await client.query<{ proposedCost: string | null }>(
+    `SELECT proposed_cost::text AS "proposedCost"
+       FROM cleaning_materials
+      WHERE id = $1 AND job_id = $2 AND approval_status = 'pending'
+      FOR UPDATE`,
+    [materialId, jobId],
+  );
+  if (!pending.rows[0]) return null;
+  await client.query(
+    `UPDATE cleaning_materials
+        SET approval_status = $3
+      WHERE id = $1 AND job_id = $2 AND approval_status = 'pending'`,
+    [materialId, jobId, status],
+  );
+  if (status === 'approved' && pending.rows[0].proposedCost) {
+    await client.query(
+      `UPDATE cleaning_jobs
+          SET agreed_price = agreed_price + $2::numeric,
+              updated_at = NOW()
+        WHERE id = $1`,
+      [jobId, pending.rows[0].proposedCost],
+    );
+  }
+  await client.query(
+    `INSERT INTO cleaning_job_history
+       (job_id, action, changed_by, metadata)
+     VALUES ($1,$2,$3,$4::jsonb)`,
+    [jobId, `material_${status === 'approved' ? 'approve' : 'reject'}`, decidedBy,
+      JSON.stringify({ materialId, status })],
+  );
+  return status;
+}
+
 // ---- Staff ----
 export async function insertStaff(client: PoolClient, row: {
   jobId: string; userId: string; label: string | null; assignedBy: string;
@@ -414,6 +479,50 @@ export async function decideAmendment(jobId: string, amendmentId: string, status
   );
 }
 
+export async function decideAmendmentTransactional(
+  client: PoolClient,
+  jobId: string,
+  amendmentId: string,
+  status: 'approved' | 'rejected',
+  decidedBy: string,
+): Promise<'approved' | 'rejected' | null> {
+  const pending = await client.query<{
+    additionalCost: string;
+    revisedScope: Record<string, unknown>;
+  }>(
+    `SELECT additional_cost::text AS "additionalCost", revised_scope AS "revisedScope"
+       FROM cleaning_amendments
+      WHERE id = $1 AND job_id = $2 AND status = 'pending'
+      FOR UPDATE`,
+    [amendmentId, jobId],
+  );
+  if (!pending.rows[0]) return null;
+  await client.query(
+    `UPDATE cleaning_amendments
+        SET status = $3, decided_by = $4, decided_at = NOW()
+      WHERE id = $1 AND job_id = $2 AND status = 'pending'`,
+    [amendmentId, jobId, status, decidedBy],
+  );
+  if (status === 'approved') {
+    await client.query(
+      `UPDATE cleaning_jobs
+          SET agreed_price = agreed_price + $2::numeric,
+              scope = scope || $3::jsonb,
+              updated_at = NOW()
+        WHERE id = $1`,
+      [jobId, pending.rows[0].additionalCost, JSON.stringify(pending.rows[0].revisedScope)],
+    );
+  }
+  await client.query(
+    `INSERT INTO cleaning_job_history
+       (job_id, action, changed_by, metadata)
+     VALUES ($1,$2,$3,$4::jsonb)`,
+    [jobId, `amendment_${status === 'approved' ? 'approve' : 'reject'}`, decidedBy,
+      JSON.stringify({ amendmentId, status })],
+  );
+  return status;
+}
+
 // ---- Exceptions ----
 export async function insertException(client: PoolClient, row: {
   jobId: string; reportedBy: string; type: string; description: string;
@@ -443,9 +552,55 @@ export async function insertAttachment(client: PoolClient, row: {
   );
 }
 
+export async function findAttachment(jobId: string, attachmentId: string): Promise<CleaningAttachment | null> {
+  const r = await pool.query(
+    `SELECT id, document_id AS "documentId", kind, uploaded_by AS "uploadedBy", created_at AS "createdAt",
+            storage_key AS "storageKey", original_file_name AS "fileName",
+            mime_type AS "mimeType", byte_size AS "byteSize", sha256
+       FROM cleaning_attachments
+      WHERE job_id = $1 AND id = $2`,
+    [jobId, attachmentId],
+  );
+  return (r.rows[0] as unknown as CleaningAttachment) ?? null;
+}
+
+export async function findDuplicateAttachment(jobId: string, sha256: string, kind: string): Promise<CleaningAttachment | null> {
+  const r = await pool.query(
+    `SELECT id, document_id AS "documentId", kind, uploaded_by AS "uploadedBy", created_at AS "createdAt",
+            storage_key AS "storageKey", original_file_name AS "fileName",
+            mime_type AS "mimeType", byte_size AS "byteSize", sha256
+       FROM cleaning_attachments
+      WHERE job_id = $1 AND sha256 = $2 AND kind = $3
+      ORDER BY created_at LIMIT 1`,
+    [jobId, sha256, kind],
+  );
+  return (r.rows[0] as unknown as CleaningAttachment) ?? null;
+}
+
+export async function insertPrivateAttachment(client: PoolClient, row: {
+  jobId: string; documentId: string; kind: string; uploadedBy: string;
+  storageKey: string; fileName: string; mimeType: string; byteSize: number; sha256: string;
+}): Promise<CleaningAttachment> {
+  const r = await client.query(
+    `INSERT INTO cleaning_attachments
+       (job_id, document_id, kind, uploaded_by, storage_key, original_file_name,
+        mime_type, byte_size, sha256)
+     VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9)
+     RETURNING id, document_id AS "documentId", kind, uploaded_by AS "uploadedBy",
+               created_at AS "createdAt", storage_key AS "storageKey",
+               original_file_name AS "fileName", mime_type AS "mimeType",
+               byte_size AS "byteSize", sha256`,
+    [row.jobId, row.documentId, row.kind, row.uploadedBy, row.storageKey,
+      row.fileName, row.mimeType, row.byteSize, row.sha256],
+  );
+  return r.rows[0] as unknown as CleaningAttachment;
+}
+
 export async function listAttachments(jobId: string): Promise<CleaningAttachment[]> {
   const r = await pool.query(
-    `SELECT id, document_id AS "documentId", kind, uploaded_by AS "uploadedBy", created_at AS "createdAt"
+    `SELECT id, document_id AS "documentId", kind, uploaded_by AS "uploadedBy", created_at AS "createdAt",
+            storage_key AS "storageKey", original_file_name AS "fileName",
+            mime_type AS "mimeType", byte_size AS "byteSize", sha256
        FROM cleaning_attachments WHERE job_id = $1 ORDER BY created_at`,
     [jobId],
   );
@@ -454,6 +609,8 @@ export async function listAttachments(jobId: string): Promise<CleaningAttachment
 
 // ---- Detail ----
 export async function getJobDetail(job: CleaningJob): Promise<CleaningJobDetail> {
+  const current = await findJobById(job.id);
+  const projectedJob = current ?? job;
   const [history, assessments, checklists, areas, materials, staff, amendments, exceptions, attachments] = await Promise.all([
     pool.query(
       `SELECT id, action, previous_status AS "previousStatus", new_status AS "newStatus", changed_by AS "changedBy",
@@ -471,7 +628,7 @@ export async function getJobDetail(job: CleaningJob): Promise<CleaningJobDetail>
     listAttachments(job.id),
   ]);
   return {
-    ...job,
+    ...projectedJob,
     history: history.rows as unknown as CleaningHistoryEntry[],
     assessments,
     checklists,

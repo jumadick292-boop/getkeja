@@ -4,7 +4,8 @@ import * as authService from './auth.login.service.js';
 import * as authRegService from './auth.service.js';
 import type { AuthUser, RegistrationResult, LoginResult, MfaHandoffResult } from './auth.types.js';
 import { loadEnv } from '../../config/env.js';
-import { invalidateUserPermissionCache } from './authorization.service.js';
+import { invalidateUserPermissionCache, resolveUserPermissions } from './authorization.service.js';
+import * as roleContextService from './role-context.service.js';
 
 const REFRESH_COOKIE = 'getkeja_refresh';
 
@@ -51,6 +52,7 @@ export async function registerEmail(req: Request, res: Response, next: NextFunct
       verificationDeliveryFailed: result.verificationDeliveryFailed ?? false,
       user: {
         id: result.user.id,
+        registrationType: result.user.registrationType,
         email: result.user.email,
         firstName: result.user.firstName,
         lastName: result.user.lastName,
@@ -72,6 +74,7 @@ export async function registerPhone(req: Request, res: Response, next: NextFunct
       verificationChannel: result.verificationChannel,
       user: {
         id: result.user.id,
+        registrationType: result.user.registrationType,
         email: result.user.email,
         firstName: result.user.firstName,
         lastName: result.user.lastName,
@@ -93,6 +96,7 @@ export async function registerPhoneOtp(req: Request, res: Response, next: NextFu
       verificationChannel: result.verificationChannel,
       user: {
         id: result.user.id,
+        registrationType: result.user.registrationType,
         email: result.user.email,
         firstName: result.user.firstName,
         lastName: result.user.lastName,
@@ -108,7 +112,12 @@ export async function registerPhoneOtp(req: Request, res: Response, next: NextFu
 
 export async function registerGoogle(req: Request, res: Response, next: NextFunction): Promise<void> {
   try {
-    const result = await authRegService.registerWithGoogle(req.body.idToken, req.body.role);
+    const result = await authRegService.registerWithGoogle(
+      req.body.idToken,
+      req.body.accountType ?? (req.body.role
+        ? (req.body.role === 'house_seeker' || req.body.role === 'tenant' ? 'house_seeker' : 'service_provider')
+        : 'house_seeker'),
+    );
     if (!result.verificationRequired) {
       const loginResult = await authService.loginWithGoogle(req.body.idToken);
       await handleLoginResult(
@@ -127,6 +136,7 @@ export async function registerGoogle(req: Request, res: Response, next: NextFunc
       verificationChannel: result.verificationChannel,
       user: {
         id: result.user.id,
+        registrationType: result.user.registrationType,
         email: result.user.email,
         firstName: result.user.firstName,
         lastName: result.user.lastName,
@@ -150,6 +160,7 @@ export async function logout(req: Request, res: Response, next: NextFunction): P
     const refreshToken = typeof bodyToken === 'string'
       ? bodyToken
       : req.cookies?.[REFRESH_COOKIE] as string | undefined;
+    let revoked = false;
     if (refreshToken) {
       try {
         const { verifyRefreshToken } = await import('./jwt.service.js');
@@ -160,9 +171,29 @@ export async function logout(req: Request, res: Response, next: NextFunction): P
           // Invalidate cached permissions on logout so stale authorization
           // state cannot be used after the session ends.
           await invalidateUserPermissionCache(jwtPayload.sub);
+          revoked = true;
         }
       } catch {
         // Ignore verification errors, just clear cookies
+      }
+    }
+
+    if (!revoked) {
+      const authHeader = req.get('authorization');
+      const accessToken = authHeader?.startsWith('Bearer ')
+        ? authHeader.slice(7)
+        : (req.get('x-access-token') as string | undefined);
+      if (accessToken) {
+        try {
+          const { validateAccessToken, logoutCurrentSession } = await import('./session.service.js');
+          const validated = await validateAccessToken(accessToken);
+          if (validated) {
+            await logoutCurrentSession(validated.session.id, validated.user.id);
+            await invalidateUserPermissionCache(validated.user.id);
+          }
+        } catch {
+          // Ignore verification errors, just clear cookies
+        }
       }
     }
 
@@ -192,13 +223,23 @@ export async function getCurrentUser(req: Request, res: Response, next: NextFunc
 
     const user = result.user;
     req.user = user;
+    const roleContext = await roleContextService.resolveRoleContext(user.id);
+    // Task 16.11 — expose the caller's own permission names so clients can gate
+    // navigation (e.g. the moderator dashboard). The backend remains the sole
+    // authorization authority; these are hints, never grants.
+    const resolved = await resolveUserPermissions(user.id);
     sendSuccessResponse(res, {
       user: {
         id: user.id,
+        registrationType: user.registrationType,
         email: user.email,
         firstName: user.firstName,
         lastName: user.lastName,
         roles: user.roles,
+        globalRoles: resolved.globalRoles,
+        permissions: [...resolved.permissions],
+        activeContext: roleContext.activeContext,
+        contexts: roleContext.contexts,
         emailVerified: user.emailVerified,
         phoneVerified: user.phoneVerified,
         isActive: user.isActive,
@@ -207,6 +248,30 @@ export async function getCurrentUser(req: Request, res: Response, next: NextFunc
         isDeactivated: user.isDeactivated,
       },
     }, 'Current user retrieved');
+  } catch (error) {
+    next(error);
+  }
+}
+
+// Task 14.9 — authorized dashboard contexts for the current user.
+export async function getRoleContexts(req: Request, res: Response, next: NextFunction): Promise<void> {
+  try {
+    const userId = req.user!.id;
+    const roleContext = await roleContextService.resolveRoleContext(userId);
+    sendSuccessResponse(res, roleContext, 'Role contexts resolved');
+  } catch (error) {
+    next(error);
+  }
+}
+
+// Task 14.9 — select/validate the active dashboard context (validated against active global roles).
+export async function selectRoleContext(req: Request, res: Response, next: NextFunction): Promise<void> {
+  try {
+    const userId = req.user!.id;
+    const role = (req.body as { role?: string }).role;
+    if (!role) throw new UnauthorizedError('role is required');
+    const roleContext = await roleContextService.selectRoleContext(userId, role);
+    sendSuccessResponse(res, roleContext, 'Active context updated');
   } catch (error) {
     next(error);
   }
@@ -290,17 +355,20 @@ export async function confirmPhoneVerification(req: Request, res: Response, next
       sendErrorResponse(res, result.message, 'VERIFICATION_FAILED', 400);
       return;
     }
-    sendSuccessResponse(res, {
-      user: result.user ? {
-        id: result.user.id,
-        email: result.user.email,
-        firstName: result.user.firstName,
-        lastName: result.user.lastName,
-        roles: result.user.roles,
-        emailVerified: result.user.emailVerified,
-        phoneVerified: result.user.phoneVerified,
-      } : null,
-    }, result.message);
+    if (!result.user) {
+      next(new HttpError('Verified user was not returned', 500));
+      return;
+    }
+
+    const loginResult = await authService.loginAfterPhoneVerification(result.user.id);
+    await handleLoginResult(
+      req,
+      res,
+      loginResult,
+      req.app.locals.nodeEnv,
+      next,
+      'phone',
+    );
   } catch (error) {
     next(error);
   }
@@ -491,6 +559,7 @@ export async function verifyMfa(req: Request, res: Response, next: NextFunction)
     sendSuccessResponse(res, {
       user: {
         id: user.id,
+        registrationType: user.registrationType,
         email: user.email,
         firstName: user.firstName,
         lastName: user.lastName,
@@ -532,6 +601,7 @@ async function handleLoginResult(
       authenticationStatus: 'complete',
       user: {
         id: result.user.id,
+        registrationType: result.user.registrationType,
         email: result.user.email,
         firstName: result.user.firstName,
         lastName: result.user.lastName,

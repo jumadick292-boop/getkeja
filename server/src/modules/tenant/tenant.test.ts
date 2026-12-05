@@ -2,6 +2,7 @@ import { describe, expect, it, beforeEach, afterEach } from 'vitest';
 import request from 'supertest';
 import { createApp } from '../../app.js';
 import { pool } from '../../db/pool.js';
+import { authenticateExistingAccountWithMfa } from '../../test-fixtures/mfa-authenticated-account.js';
 
 const app = createApp({ nodeEnv: 'test' });
 
@@ -13,6 +14,8 @@ let tenancyId: string;
 let tenantRecordId: string;
 let garbageProviderId: string;
 let garbageAssignmentId: string;
+const createdUserIds: string[] = [];
+const createdPropertyIds: string[] = [];
 
 async function registerAndLogin(role: string): Promise<{ id: string; token: string }> {
   const email = `test${Date.now()}@example.com`;
@@ -28,6 +31,7 @@ async function registerAndLogin(role: string): Promise<{ id: string; token: stri
       role,
       termsAccepted: true,
     });
+
   expect(reg.status).toBe(201);
 
   await pool.query(
@@ -41,20 +45,19 @@ async function registerAndLogin(role: string): Promise<{ id: string; token: stri
 
   const user = await pool.query('SELECT id FROM users WHERE email = $1', [email]);
   const userId = user.rows[0].id;
+  createdUserIds.push(userId);
   await pool.query(
     `INSERT INTO user_roles (user_id, role_id) VALUES ($1, 'tenant') ON CONFLICT DO NOTHING`,
     [userId],
   );
 
-  const login = await request(app)
-    .post('/api/auth/login/email')
-    .send({ email, password: 'password123' });
-  expect(login.status).toBe(200);
-
-  const token = login.headers['x-access-token'] as string;
-  expect(token).toBeDefined();
-
-  return { id: userId, token };
+  const session = await authenticateExistingAccountWithMfa(app, {
+    userId,
+    email,
+    password: 'password123',
+    provisionedRoles: [role],
+  });
+  return { id: userId, token: session.accessToken };
 }
 
 function authHeaders(token: string) {
@@ -69,6 +72,7 @@ async function createTestProperty(userId: string): Promise<string> {
     ['Test Property', 'A test property', 'apartment', 'published', 'Test Address', 'Nairobi', 'Nairobi', 'KE', 2, userId],
   );
   const pid = result.rows[0].id;
+  createdPropertyIds.push(pid);
   await pool.query(
     `INSERT INTO property_ownerships (property_id, owner_type, user_id, ownership_share, status, created_by)
      VALUES ($1, 'individual', $2, 100.00, 'active', $2)`,
@@ -121,23 +125,58 @@ async function createGarbageProviderAndAssignment(userId: string): Promise<{ pro
 }
 
 async function cleanupTestData(): Promise<void> {
-  await pool.query('DELETE FROM moving_status_history');
-  await pool.query('DELETE FROM laundry_status_history');
-  await pool.query('DELETE FROM notification_outbox');
-  await pool.query('DELETE FROM moving_requests');
-  await pool.query('DELETE FROM laundry_requests');
-  await pool.query('DELETE FROM garbage_collection_requests');
-  await pool.query('DELETE FROM property_issues');
-  await pool.query('DELETE FROM garbage_provider_assignments');
-  await pool.query('DELETE FROM garbage_providers');
-  await pool.query('DELETE FROM unit_occupancy_history');
-  await pool.query('DELETE FROM tenancies');
-  await pool.query('DELETE FROM tenants');
-  await pool.query('DELETE FROM units');
-  await pool.query('DELETE FROM property_ownerships');
-  await pool.query('DELETE FROM properties');
-  await pool.query('DELETE FROM user_roles WHERE role_id = \'tenant\'');
-  await pool.query('DELETE FROM users WHERE email LIKE \'test%@example.com\'');
+  const userIds = [...new Set(createdUserIds)];
+  const propertyIds = [...new Set(createdPropertyIds)];
+
+  if (propertyIds.length > 0 || userIds.length > 0) {
+    await pool.query(
+      'DELETE FROM notification_outbox WHERE recipient_user_ids && $1::uuid[] OR resource_id = ANY($2::uuid[])',
+      [userIds, propertyIds],
+    );
+    await pool.query('DELETE FROM moving_requests WHERE property_id = ANY($1::uuid[])', [propertyIds]);
+    await pool.query('DELETE FROM laundry_requests WHERE property_id = ANY($1::uuid[])', [propertyIds]);
+    await pool.query('DELETE FROM garbage_collection_requests WHERE property_id = ANY($1::uuid[])', [propertyIds]);
+    await pool.query('DELETE FROM property_issues WHERE property_id = ANY($1::uuid[])', [propertyIds]);
+    await pool.query(
+      'DELETE FROM garbage_provider_assignments WHERE property_id = ANY($1::uuid[])',
+      [propertyIds],
+    );
+    await pool.query('DELETE FROM garbage_providers WHERE created_by = ANY($1::uuid[])', [userIds]);
+    await pool.query(
+      `DELETE FROM unit_occupancy_history
+        WHERE unit_id IN (SELECT id FROM units WHERE property_id = ANY($1::uuid[]))`,
+      [propertyIds],
+    );
+    await pool.query(
+      `DELETE FROM tenancy_participant_history
+        WHERE tenancy_id IN (SELECT id FROM tenancies WHERE property_id = ANY($1::uuid[]))`,
+      [propertyIds],
+    );
+    await pool.query(
+      `DELETE FROM tenancy_participants
+        WHERE tenancy_id IN (SELECT id FROM tenancies WHERE property_id = ANY($1::uuid[]))`,
+      [propertyIds],
+    );
+    await pool.query(
+      `DELETE FROM tenancy_history
+        WHERE tenancy_id IN (SELECT id FROM tenancies WHERE property_id = ANY($1::uuid[]))`,
+      [propertyIds],
+    );
+    await pool.query(
+      'DELETE FROM tenants WHERE property_id = ANY($1::uuid[]) OR user_id = ANY($2::uuid[])',
+      [propertyIds, userIds],
+    );
+    await pool.query('DELETE FROM tenancies WHERE property_id = ANY($1::uuid[])', [propertyIds]);
+    await pool.query('DELETE FROM units WHERE property_id = ANY($1::uuid[])', [propertyIds]);
+    await pool.query('DELETE FROM property_ownerships WHERE property_id = ANY($1::uuid[])', [propertyIds]);
+    await pool.query('DELETE FROM properties WHERE id = ANY($1::uuid[])', [propertyIds]);
+    await pool.query('DELETE FROM specialized_profiles WHERE user_id = ANY($1::uuid[])', [userIds]);
+    await pool.query('DELETE FROM user_roles WHERE user_id = ANY($1::uuid[])', [userIds]);
+    await pool.query('DELETE FROM users WHERE id = ANY($1::uuid[])', [userIds]);
+  }
+
+  createdUserIds.length = 0;
+  createdPropertyIds.length = 0;
 }
 
 beforeEach(async () => {
@@ -274,6 +313,52 @@ describe('Tenant Maintenance Requests API', () => {
         });
 
       expect(response.status).toBe(201);
+    });
+  });
+
+  describe('Tenant dashboard with no active tenancy', () => {
+    it('returns an explicit empty dashboard instead of fabricated tenancy data', async () => {
+      const seeker = await registerAndLogin('house_seeker');
+      const dashboard = await request(app)
+        .get('/api/v1/tenant/dashboard')
+        .set(authHeaders(seeker.token));
+      expect(dashboard.status).toBe(200);
+      expect(dashboard.body.data.tenant).toBeNull();
+      expect(dashboard.body.data.activeTenancy).toBeNull();
+      expect(dashboard.body.data.property).toBeNull();
+      expect(dashboard.body.data.unit).toBeNull();
+      expect(dashboard.body.data.outstandingBalance).toBeNull();
+
+      const tenancies = await request(app)
+        .get('/api/v1/tenant/tenancies')
+        .set(authHeaders(seeker.token));
+      expect(tenancies.status).toBe(200);
+      expect(tenancies.body.data).toEqual([]);
+    });
+  });
+
+  describe('GET /api/v1/tenant/maintenance-requests', () => {
+    it('lists only maintenance for the tenant active unit', async () => {
+      await request(app)
+        .post('/api/v1/tenant/maintenance-requests')
+        .set(authHeaders(accessToken))
+        .send({
+          unitId,
+          title: 'Visible issue',
+          category: 'plumbing',
+          priority: 'high',
+          description: 'Visible maintenance description.',
+        });
+
+      const response = await request(app)
+        .get('/api/v1/tenant/maintenance-requests')
+        .set(authHeaders(accessToken));
+      expect(response.status).toBe(200);
+      expect(response.body.data).toHaveLength(1);
+      expect(response.body.data[0].propertyId).toBe(propertyId);
+      expect(response.body.data[0].tenancyId).toBe(tenancyId);
+      expect(response.body.data[0].unitId).toBe(unitId);
+      expect(response.body.data[0].title).toBe('Visible issue');
     });
   });
 

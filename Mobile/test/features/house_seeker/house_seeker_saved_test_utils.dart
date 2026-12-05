@@ -89,6 +89,7 @@ class FakeSavedFeaturesRepository implements HouseSeekerRepository {
     String? q,
     String? city,
     String? county,
+    String? neighbourhood,
     String? propertyType,
     num? rentMin,
     num? rentMax,
@@ -96,6 +97,20 @@ class FakeSavedFeaturesRepository implements HouseSeekerRepository {
     int? bathrooms,
     String? furnished,
     String? amenities,
+    String? intent,
+    String? marketCategory,
+    String? intendedAudience,
+    num? floorAreaMin,
+    num? landAreaMin,
+    num? landAreaMax,
+    String? landAreaUnit,
+    num? floorAreaMax,
+    int? maxGuestsMin,
+    int? maxGuestsMax,
+    int? minAvailableBeds,
+    String? studentPriceBasis,
+    String? shortStayPriceBasis,
+    String? facilities,
     String sort = 'relevance',
     int limit = 20,
     int offset = 0,
@@ -124,6 +139,21 @@ class FakeSavedFeaturesRepository implements HouseSeekerRepository {
     num? rentMin,
     num? rentMax,
     int? bedrooms,
+    String? intent,
+    String? marketCategory,
+    String? intendedAudience,
+    String? furnished,
+    num? floorAreaMin,
+    num? landAreaMin,
+    num? landAreaMax,
+    String? landAreaUnit,
+    num? floorAreaMax,
+    int? maxGuestsMin,
+    int? maxGuestsMax,
+    int? minAvailableBeds,
+    String? studentPriceBasis,
+    String? shortStayPriceBasis,
+    String? facilities,
     int limit = 100,
   }) async => <ListingCardModel>[];
 
@@ -256,21 +286,17 @@ class FakeSavedFeaturesRepository implements HouseSeekerRepository {
   }
 
   @override
-  Future<SavedSearchModel> runSavedSearch(String searchId) async {
+  Future<SearchResultModel> runSavedSearch(String searchId) async {
     runSearchIds.add(searchId);
     if (_runSavedSearchFails) {
       throw Exception('run saved search failed');
     }
-    final existing = _savedSearches.firstWhere(
-      (s) => s.id == searchId,
-      orElse: () => SavedSearchModel(
-        id: searchId,
-        name: '',
-        criteria: const <String, dynamic>{},
-        alertsEnabled: true,
-      ),
+    return SearchResultModel(
+      items: const <ListingCardModel>[],
+      total: 0,
+      limit: 20,
+      offset: 0,
     );
-    return existing;
   }
 
   // ---- Comparison ----
@@ -310,6 +336,7 @@ class FakeSavedFeaturesRepository implements HouseSeekerRepository {
       rentAmount: 45000,
       images: const <String>[],
       amenities: const <String>[],
+      videos: const <ListingVideo>[],
       position: _comparisonItems.length,
       addedAt: DateTime.now().toIso8601String(),
     );
@@ -430,6 +457,7 @@ class FakeSavedFeaturesRepository implements HouseSeekerRepository {
   Future<MessageModel> sendMessage({
     required String conversationId,
     required String content,
+    String? clientMessageId,
   }) async => throw UnimplementedError();
 
   @override
@@ -511,6 +539,7 @@ ComparisonListingModel sampleComparisonListing({
   rentAmount: rentAmount,
   images: images,
   amenities: amenities,
+  videos: const <ListingVideo>[],
   listingStatus: listingStatus,
   position: position,
   addedAt: addedAt,

@@ -290,8 +290,13 @@ export async function listParts(jobId: string): Promise<HomeMaintenancePart[]> {
   return r.rows as unknown as HomeMaintenancePart[];
 }
 
-export async function setPartApproval(jobId: string, partId: string, status: string): Promise<void> {
-  await pool.query(`UPDATE home_maintenance_parts SET approval_status = $3 WHERE id = $1 AND job_id = $2`, [partId, jobId, status]);
+export async function setPartApproval(jobId: string, partId: string, status: string): Promise<boolean> {
+  const r = await pool.query(
+    `UPDATE home_maintenance_parts SET approval_status = $3
+      WHERE id = $1 AND job_id = $2 AND approval_status = 'pending'`,
+    [partId, jobId, status],
+  );
+  return (r.rowCount ?? 0) > 0;
 }
 
 // ---- Staff ----
@@ -347,12 +352,13 @@ export async function listAmendments(jobId: string): Promise<HomeMaintenanceAmen
   return r.rows as unknown as HomeMaintenanceAmendment[];
 }
 
-export async function decideAmendment(jobId: string, amendmentId: string, status: string, decidedBy: string): Promise<void> {
-  await pool.query(
+export async function decideAmendment(jobId: string, amendmentId: string, status: string, decidedBy: string): Promise<boolean> {
+  const r = await pool.query(
     `UPDATE home_maintenance_amendments SET status = $3, decided_by = $4, decided_at = NOW()
-      WHERE id = $1 AND job_id = $2`,
+      WHERE id = $1 AND job_id = $2 AND status = 'pending'`,
     [amendmentId, jobId, status, decidedBy],
   );
+  return (r.rowCount ?? 0) > 0;
 }
 
 // ---- Exceptions ----

@@ -51,4 +51,6 @@ app.*.map.json
 /android/key.properties
 /android/**/*.jks
 /android/**/*.keystore
+# Task 16.9 — never commit the Maps SDK key (Android local.properties, iOS xcconfig)
+/android/local.properties
 /ios/Flutter/Maps.xcconfig

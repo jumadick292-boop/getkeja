@@ -7,28 +7,17 @@ import { describe, expect, it, afterAll } from 'vitest';
 import request from 'supertest';
 import { createApp } from '../../app.js';
 import { pool } from '../../db/pool.js';
+import { createMfaAuthenticatedAccount } from '../../test-fixtures/mfa-authenticated-account.js';
 
 const app = createApp({ nodeEnv: 'test' });
 const future = new Date(Date.now() + 7 * 24 * 60 * 60 * 1000).toISOString();
 const collectionDate = new Date(Date.now() + 3 * 24 * 60 * 60 * 1000).toISOString().slice(0, 10);
 
-interface Session { id: string; token: string }
+interface Session { id: string; token: string; savedLocationId?: string }
 
 async function registerUser(role: string): Promise<Session> {
-  const email = `ld_${role}_${Date.now()}_${Math.random().toString(36).slice(2)}@example.com`;
-  const password = 'password123';
-  const reg = await request(app).post('/api/auth/register/email').send({
-    firstName: 'Ld', lastName: 'Tester', email, password, role, termsAccepted: true,
-  });
-  expect(reg.status, `role=${role} ${JSON.stringify(reg.body)}`).toBe(201);
-  await pool.query(`UPDATE user_login_identities SET verified_at = NOW() WHERE identifier = $1 AND provider = 'email'`, [email]);
-  await pool.query(`UPDATE users SET email_verified = TRUE, account_status = 'active', mfa_enrollment_required = FALSE WHERE email = $1`, [email]);
-  const user = await pool.query<{ id: string }>('SELECT id FROM users WHERE email = $1', [email]);
-  const userId = user.rows[0]!.id;
-  await pool.query(`INSERT INTO user_roles (user_id, role_id) VALUES ($1, $2) ON CONFLICT DO NOTHING`, [userId, role]);
-  const login = await request(app).post('/api/auth/login/email').send({ email, password });
-  expect(login.status).toBe(200);
-  return { id: userId, token: login.headers['x-access-token'] as string };
+  const account = await createMfaAuthenticatedAccount(app, { legacyRole: role, provisionedRoles: [role] });
+  return { id: account.id, token: account.accessToken };
 }
 
 const auth = (token: string) => ({ Authorization: `Bearer ${token}` });
@@ -45,6 +34,7 @@ async function createApprovedProfile(userId: string, category = 'laundry_service
 const created = { users: [] as string[], profiles: [] as string[] };
 afterAll(async () => {
   await pool.query(`DELETE FROM laundry_orders WHERE provider_profile_id = ANY($1::uuid[]) OR customer_user_id = ANY($2::uuid[])`, [created.profiles, created.users]);
+  await pool.query(`DELETE FROM marketplace_operations_handoffs WHERE provider_profile_id = ANY($1::uuid[])`, [created.profiles]);
   for (const p of created.profiles) await pool.query(`DELETE FROM specialized_profiles WHERE id = $1`, [p]);
   for (const u of created.users) {
     await pool.query(`DELETE FROM service_requests WHERE customer_user_id = $1`, [u]);
@@ -67,7 +57,14 @@ async function newProvider() {
 async function newCustomer() {
   const { id, token } = await registerUser('tenant');
   created.users.push(id);
-  return { id, token };
+  const location = await pool.query<{ id: string }>(
+    `INSERT INTO saved_locations
+       (user_id, location_type, latitude, longitude, formatted_address, county, city, location_source)
+     VALUES ($1, 'personal_residential', -1.29, 36.82, 'Laundry Home', 'Nairobi', 'Nairobi', 'text_entry')
+     RETURNING id`,
+    [id],
+  );
+  return { id, token, savedLocationId: location.rows[0]!.id };
 }
 
 async function acceptedQuotation(customer: Session, provider: Session & { profileId: string }) {
@@ -76,6 +73,7 @@ async function acceptedQuotation(customer: Session, provider: Session & { profil
     description: 'Weekly wash and fold for a household',
     details: { notes: 'weekly household wash' },
     serviceCounty: 'Nairobi',
+    savedLocationId: customer.savedLocationId,
   });
   expect(created1.status, JSON.stringify(created1.body)).toBe(201);
   const requestId = created1.body.data.id as string;
@@ -114,7 +112,8 @@ describe('Task 13.8 laundry operations', () => {
     expect(order.body.data.items.length).toBe(1);
 
     const dup = await request(app).post('/api/v1/laundry/provider/orders').set(auth(provider.token)).send({ quotationId });
-    expect(dup.status).toBe(409);
+    expect(dup.status, JSON.stringify(dup.body)).toBe(201);
+    expect(dup.body.data.id).toBe(order.body.data.id);
   });
 
   it('2. intake + inspection approval + stage skipping + completion', async () => {
@@ -225,5 +224,55 @@ describe('Task 13.8 laundry operations', () => {
     // Cannot jump confirmed -> washing.
     const bad = await request(app).post(`/api/v1/laundry/provider/orders/${orderId}/progress`).set(auth(provider.token)).send({ toStatus: 'washing' });
     expect(bad.status).toBe(409);
+  });
+
+  it('6. collection and return locations must belong to the customer', async () => {
+    const customer = await newCustomer();
+    const other = await newCustomer();
+    const provider = await newProvider();
+    const { quotationId } = await acceptedQuotation(customer, provider);
+    const foreignLocation = await pool.query<{ id: string }>(
+      `INSERT INTO saved_locations
+         (user_id, location_type, latitude, longitude, formatted_address, county, city, location_source)
+       VALUES ($1, 'personal_residential', -1.2, 36.8, 'Foreign Laundry Address', 'Nairobi', 'Nairobi', 'text_entry')
+       RETURNING id`,
+      [other.id],
+    );
+    const forbidden = await request(app)
+      .post('/api/v1/laundry/provider/orders')
+      .set(auth(provider.token))
+      .send({
+        quotationId,
+        collection: { locationId: foreignLocation.rows[0]!.id },
+        returnLocation: { locationId: foreignLocation.rows[0]!.id },
+      });
+    expect(forbidden.status).toBe(403);
+  });
+
+  it('7. repeated amendment decision is rejected', async () => {
+    const customer = await newCustomer();
+    const provider = await newProvider();
+    const { quotationId } = await acceptedQuotation(customer, provider);
+    const order = await request(app)
+      .post('/api/v1/laundry/provider/orders')
+      .set(auth(provider.token))
+      .send({ quotationId, collectionDate });
+    const orderId = order.body.data.id as string;
+    const amendment = await request(app)
+      .post(`/api/v1/laundry/provider/orders/${orderId}/amendments`)
+      .set(auth(provider.token))
+      .send({ reason: 'Extra stain treatment', additionalCost: 300 });
+    expect(amendment.status).toBe(201);
+    const amendmentId = amendment.body.data.amendments[amendment.body.data.amendments.length - 1].id as string;
+    const first = await request(app)
+      .post(`/api/v1/laundry/orders/${orderId}/amendments/${amendmentId}/decide`)
+      .set(auth(customer.token))
+      .send({ accept: true });
+    expect(first.status).toBe(200);
+    const repeated = await request(app)
+      .post(`/api/v1/laundry/orders/${orderId}/amendments/${amendmentId}/decide`)
+      .set(auth(customer.token))
+      .send({ accept: false });
+    expect(repeated.status).toBe(409);
   });
 });

@@ -6,6 +6,8 @@ import 'package:get_keja_mobile/core/api/api_client.dart';
 import 'package:get_keja_mobile/core/storage/secure_storage.dart';
 import 'package:get_keja_mobile/features/authentication/presentation/state/auth_state.dart';
 import 'package:get_keja_mobile/features/dashboard/presentation/pages/dashboard_page.dart';
+import 'package:get_keja_mobile/features/messaging/presentation/state/messaging_state.dart';
+import 'package:get_keja_mobile/features/notifications/presentation/state/notification_state.dart';
 import 'package:get_keja_mobile/l10n/generated/app_localizations.dart';
 
 void main() {
@@ -24,13 +26,15 @@ void main() {
 
     expect(tester.takeException(), isNull);
     expect(find.text('What do you need?'), findsOneWidget);
-    expect(find.text('Properties'), findsOneWidget);
-    expect(find.text('Laundries'), findsOneWidget);
-    expect(find.text('Movers'), findsOneWidget);
-    expect(find.text('Garbage'), findsOneWidget);
+    expect(
+      find.byKey(const ValueKey('dashboard-bottom-navigation')),
+      findsOneWidget,
+    );
+    expect(find.text('Messages'), findsOneWidget);
+    expect(find.text('Profile'), findsOneWidget);
   });
 
-  testWidgets('profile tab links to profile and account settings', (
+  testWidgets('profile destination opens profile and account settings', (
     tester,
   ) async {
     final notifier = _RecordingAuthNotifier();
@@ -81,8 +85,32 @@ Widget _app(_RecordingAuthNotifier notifier, {double textScaleFactor = 1}) {
       ),
       GoRoute(
         path: '/account',
+        builder: (context, state) => const _AccountDestination(),
+      ),
+      GoRoute(
+        path: '/account/settings',
         builder: (context, state) =>
             const Scaffold(body: Text('Account settings destination')),
+      ),
+      GoRoute(
+        path: '/messages',
+        builder: (context, state) =>
+            const Scaffold(body: Text('Messages destination')),
+      ),
+      GoRoute(
+        path: '/notifications',
+        builder: (context, state) =>
+            const Scaffold(body: Text('Notifications destination')),
+      ),
+      GoRoute(
+        path: '/house-seeker',
+        builder: (context, state) =>
+            const Scaffold(body: Text('Explore destination')),
+      ),
+      GoRoute(
+        path: '/house-seeker/saved',
+        builder: (context, state) =>
+            const Scaffold(body: Text('Saved destination')),
       ),
       GoRoute(
         path: '/welcome',
@@ -93,7 +121,11 @@ Widget _app(_RecordingAuthNotifier notifier, {double textScaleFactor = 1}) {
   );
 
   return ProviderScope(
-    overrides: [authNotifierProvider.overrideWith((ref) => notifier)],
+    overrides: [
+      authNotifierProvider.overrideWith((ref) => notifier),
+      messagingUnreadCountProvider.overrideWith((ref) async => 0),
+      unreadCountProvider.overrideWith((ref) async => 0),
+    ],
     child: MaterialApp.router(
       routerConfig: router,
       localizationsDelegates: AppLocalizations.localizationsDelegates,
@@ -104,6 +136,35 @@ Widget _app(_RecordingAuthNotifier notifier, {double textScaleFactor = 1}) {
         ).copyWith(textScaler: TextScaler.linear(textScaleFactor)),
         child: child!,
       ),
+    ),
+  );
+}
+
+class _AccountDestination extends ConsumerWidget {
+  const _AccountDestination();
+
+  @override
+  Widget build(BuildContext context, WidgetRef ref) => Scaffold(
+    body: Column(
+      children: [
+        TextButton(
+          onPressed: () => context.push('/profile'),
+          child: const Text('View profile'),
+        ),
+        TextButton(
+          onPressed: () => context.push('/account/settings'),
+          child: const Text('Settings'),
+        ),
+        TextButton(
+          onPressed: () async {
+            await ref
+                .read(authNotifierProvider.notifier)
+                .handleAction(const AuthAction.logout());
+            if (context.mounted) context.go('/welcome');
+          },
+          child: const Text('Sign out'),
+        ),
+      ],
     ),
   );
 }

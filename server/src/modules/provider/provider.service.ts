@@ -197,19 +197,6 @@ export async function getProviderDashboard(userId: string, organizationId?: stri
   return repo.getProviderDashboardCounts(context);
 }
 
-export async function discoverProviders(query: {
-  category?: 'moving_service_provider' | 'garbage_collection_provider' | 'laundry_service_provider';
-  latitude?: number;
-  longitude?: number;
-  county?: string;
-  city?: string;
-  limit: number;
-}) {
-  // Coordinate-based discovery reuses the existing Haversine repository,
-  // which returns only public fields (no raw coordinates/contact data).
-  if (query.latitude !== undefined && query.longitude !== undefined) {
-    return findProviders(query as ProviderDiscoveryQuery);
-  }
-  // Text fallback (no Google Maps / coordinates): match by county/city.
-  return repo.findProvidersByText(query);
+export async function discoverProviders(query: ProviderDiscoveryQuery) {
+  return findProviders(query);
 }

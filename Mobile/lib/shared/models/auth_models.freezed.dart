@@ -16,7 +16,7 @@ T _$identity<T>(T value) => value;
 /// @nodoc
 mixin _$AuthUser {
 
- String get id; String? get email; String get firstName; String get lastName; String? get phone;@JsonKey(name: 'emailVerified') bool get emailVerified;@JsonKey(name: 'phoneVerified') bool get phoneVerified;@JsonKey(name: 'mfaEnabled') bool get mfaEnabled;@JsonKey(name: 'mfaEnrolledAt') DateTime? get mfaEnrolledAt;@JsonKey(name: 'accountStatus') String get accountStatus;@JsonKey(name: 'roles') List<String> get roles;@JsonKey(name: 'lastMfaVerifiedAt') DateTime? get lastMfaVerifiedAt;@JsonKey(name: 'createdAt') DateTime? get createdAt;@JsonKey(name: 'updatedAt') DateTime? get updatedAt;
+ String get id; String? get email; String get firstName; String get lastName; String? get phone;@JsonKey(name: 'emailVerified') bool get emailVerified;@JsonKey(name: 'phoneVerified') bool get phoneVerified;@JsonKey(name: 'mfaEnabled') bool get mfaEnabled;@JsonKey(name: 'mfaEnrolledAt') DateTime? get mfaEnrolledAt;@JsonKey(name: 'accountStatus') String get accountStatus;@JsonKey(name: 'registrationType') String? get registrationType;@JsonKey(name: 'roles') List<String> get roles;@JsonKey(name: 'permissions') List<String> get permissions;@JsonKey(name: 'activeContext') String? get activeContext;@JsonKey(name: 'lastMfaVerifiedAt') DateTime? get lastMfaVerifiedAt;@JsonKey(name: 'createdAt') DateTime? get createdAt;@JsonKey(name: 'updatedAt') DateTime? get updatedAt;
 /// Create a copy of AuthUser
 /// with the given fields replaced by the non-null parameter values.
 @JsonKey(includeFromJson: false, includeToJson: false)
@@ -30,20 +30,20 @@ $AuthUserCopyWith<AuthUser> get copyWith => _$AuthUserCopyWithImpl<AuthUser>(thi
 @override
 bool operator ==(Object other) {
   final _this = this as AuthUser;
-  return identical(this, other) || (other.runtimeType == runtimeType&&other is AuthUser&&(identical(other.id, _this.id) || other.id == _this.id)&&(identical(other.email, _this.email) || other.email == _this.email)&&(identical(other.firstName, _this.firstName) || other.firstName == _this.firstName)&&(identical(other.lastName, _this.lastName) || other.lastName == _this.lastName)&&(identical(other.phone, _this.phone) || other.phone == _this.phone)&&(identical(other.emailVerified, _this.emailVerified) || other.emailVerified == _this.emailVerified)&&(identical(other.phoneVerified, _this.phoneVerified) || other.phoneVerified == _this.phoneVerified)&&(identical(other.mfaEnabled, _this.mfaEnabled) || other.mfaEnabled == _this.mfaEnabled)&&(identical(other.mfaEnrolledAt, _this.mfaEnrolledAt) || other.mfaEnrolledAt == _this.mfaEnrolledAt)&&(identical(other.accountStatus, _this.accountStatus) || other.accountStatus == _this.accountStatus)&&const DeepCollectionEquality().equals(other.roles, _this.roles)&&(identical(other.lastMfaVerifiedAt, _this.lastMfaVerifiedAt) || other.lastMfaVerifiedAt == _this.lastMfaVerifiedAt)&&(identical(other.createdAt, _this.createdAt) || other.createdAt == _this.createdAt)&&(identical(other.updatedAt, _this.updatedAt) || other.updatedAt == _this.updatedAt));
+  return identical(this, other) || (other.runtimeType == runtimeType&&other is AuthUser&&(identical(other.id, _this.id) || other.id == _this.id)&&(identical(other.email, _this.email) || other.email == _this.email)&&(identical(other.firstName, _this.firstName) || other.firstName == _this.firstName)&&(identical(other.lastName, _this.lastName) || other.lastName == _this.lastName)&&(identical(other.phone, _this.phone) || other.phone == _this.phone)&&(identical(other.emailVerified, _this.emailVerified) || other.emailVerified == _this.emailVerified)&&(identical(other.phoneVerified, _this.phoneVerified) || other.phoneVerified == _this.phoneVerified)&&(identical(other.mfaEnabled, _this.mfaEnabled) || other.mfaEnabled == _this.mfaEnabled)&&(identical(other.mfaEnrolledAt, _this.mfaEnrolledAt) || other.mfaEnrolledAt == _this.mfaEnrolledAt)&&(identical(other.accountStatus, _this.accountStatus) || other.accountStatus == _this.accountStatus)&&(identical(other.registrationType, _this.registrationType) || other.registrationType == _this.registrationType)&&const DeepCollectionEquality().equals(other.roles, _this.roles)&&const DeepCollectionEquality().equals(other.permissions, _this.permissions)&&(identical(other.activeContext, _this.activeContext) || other.activeContext == _this.activeContext)&&(identical(other.lastMfaVerifiedAt, _this.lastMfaVerifiedAt) || other.lastMfaVerifiedAt == _this.lastMfaVerifiedAt)&&(identical(other.createdAt, _this.createdAt) || other.createdAt == _this.createdAt)&&(identical(other.updatedAt, _this.updatedAt) || other.updatedAt == _this.updatedAt));
 }
 
 @JsonKey(includeFromJson: false, includeToJson: false)
 @override
 int get hashCode {
   final _this = this as AuthUser;
-  return Object.hash(runtimeType,_this.id,_this.email,_this.firstName,_this.lastName,_this.phone,_this.emailVerified,_this.phoneVerified,_this.mfaEnabled,_this.mfaEnrolledAt,_this.accountStatus,const DeepCollectionEquality().hash(_this.roles),_this.lastMfaVerifiedAt,_this.createdAt,_this.updatedAt);
+  return Object.hash(runtimeType,_this.id,_this.email,_this.firstName,_this.lastName,_this.phone,_this.emailVerified,_this.phoneVerified,_this.mfaEnabled,_this.mfaEnrolledAt,_this.accountStatus,_this.registrationType,const DeepCollectionEquality().hash(_this.roles),const DeepCollectionEquality().hash(_this.permissions),_this.activeContext,_this.lastMfaVerifiedAt,_this.createdAt,_this.updatedAt);
 }
 
 @override
 String toString() {
   final _this = this as AuthUser;
-  return 'AuthUser(id: ${_this.id}, email: ${_this.email}, firstName: ${_this.firstName}, lastName: ${_this.lastName}, phone: ${_this.phone}, emailVerified: ${_this.emailVerified}, phoneVerified: ${_this.phoneVerified}, mfaEnabled: ${_this.mfaEnabled}, mfaEnrolledAt: ${_this.mfaEnrolledAt}, accountStatus: ${_this.accountStatus}, roles: ${_this.roles}, lastMfaVerifiedAt: ${_this.lastMfaVerifiedAt}, createdAt: ${_this.createdAt}, updatedAt: ${_this.updatedAt})';
+  return 'AuthUser(id: ${_this.id}, email: ${_this.email}, firstName: ${_this.firstName}, lastName: ${_this.lastName}, phone: ${_this.phone}, emailVerified: ${_this.emailVerified}, phoneVerified: ${_this.phoneVerified}, mfaEnabled: ${_this.mfaEnabled}, mfaEnrolledAt: ${_this.mfaEnrolledAt}, accountStatus: ${_this.accountStatus}, registrationType: ${_this.registrationType}, roles: ${_this.roles}, permissions: ${_this.permissions}, activeContext: ${_this.activeContext}, lastMfaVerifiedAt: ${_this.lastMfaVerifiedAt}, createdAt: ${_this.createdAt}, updatedAt: ${_this.updatedAt})';
 }
 
 
@@ -54,7 +54,7 @@ abstract mixin class $AuthUserCopyWith<$Res>  {
   factory $AuthUserCopyWith(AuthUser value, $Res Function(AuthUser) _then) = _$AuthUserCopyWithImpl;
 @useResult
 $Res call({
- String id, String? email, String firstName, String lastName, String? phone,@JsonKey(name: 'emailVerified') bool emailVerified,@JsonKey(name: 'phoneVerified') bool phoneVerified,@JsonKey(name: 'mfaEnabled') bool mfaEnabled,@JsonKey(name: 'mfaEnrolledAt') DateTime? mfaEnrolledAt,@JsonKey(name: 'accountStatus') String accountStatus,@JsonKey(name: 'roles') List<String> roles,@JsonKey(name: 'lastMfaVerifiedAt') DateTime? lastMfaVerifiedAt,@JsonKey(name: 'createdAt') DateTime? createdAt,@JsonKey(name: 'updatedAt') DateTime? updatedAt
+ String id, String? email, String firstName, String lastName, String? phone,@JsonKey(name: 'emailVerified') bool emailVerified,@JsonKey(name: 'phoneVerified') bool phoneVerified,@JsonKey(name: 'mfaEnabled') bool mfaEnabled,@JsonKey(name: 'mfaEnrolledAt') DateTime? mfaEnrolledAt,@JsonKey(name: 'accountStatus') String accountStatus,@JsonKey(name: 'registrationType') String? registrationType,@JsonKey(name: 'roles') List<String> roles,@JsonKey(name: 'permissions') List<String> permissions,@JsonKey(name: 'activeContext') String? activeContext,@JsonKey(name: 'lastMfaVerifiedAt') DateTime? lastMfaVerifiedAt,@JsonKey(name: 'createdAt') DateTime? createdAt,@JsonKey(name: 'updatedAt') DateTime? updatedAt
 });
 
 
@@ -71,7 +71,7 @@ class _$AuthUserCopyWithImpl<$Res>
 
 /// Create a copy of AuthUser
 /// with the given fields replaced by the non-null parameter values.
-@pragma('vm:prefer-inline') @override $Res call({Object? id = null,Object? email = freezed,Object? firstName = null,Object? lastName = null,Object? phone = freezed,Object? emailVerified = null,Object? phoneVerified = null,Object? mfaEnabled = null,Object? mfaEnrolledAt = freezed,Object? accountStatus = null,Object? roles = null,Object? lastMfaVerifiedAt = freezed,Object? createdAt = freezed,Object? updatedAt = freezed,}) {
+@pragma('vm:prefer-inline') @override $Res call({Object? id = null,Object? email = freezed,Object? firstName = null,Object? lastName = null,Object? phone = freezed,Object? emailVerified = null,Object? phoneVerified = null,Object? mfaEnabled = null,Object? mfaEnrolledAt = freezed,Object? accountStatus = null,Object? registrationType = freezed,Object? roles = null,Object? permissions = null,Object? activeContext = freezed,Object? lastMfaVerifiedAt = freezed,Object? createdAt = freezed,Object? updatedAt = freezed,}) {
   return _then(AuthUser(
 id: null == id ? _self.id : id // ignore: cast_nullable_to_non_nullable
 as String,email: freezed == email ? _self.email : email // ignore: cast_nullable_to_non_nullable
@@ -83,8 +83,11 @@ as bool,phoneVerified: null == phoneVerified ? _self.phoneVerified : phoneVerifi
 as bool,mfaEnabled: null == mfaEnabled ? _self.mfaEnabled : mfaEnabled // ignore: cast_nullable_to_non_nullable
 as bool,mfaEnrolledAt: freezed == mfaEnrolledAt ? _self.mfaEnrolledAt : mfaEnrolledAt // ignore: cast_nullable_to_non_nullable
 as DateTime?,accountStatus: null == accountStatus ? _self.accountStatus : accountStatus // ignore: cast_nullable_to_non_nullable
-as String,roles: null == roles ? _self.roles : roles // ignore: cast_nullable_to_non_nullable
-as List<String>,lastMfaVerifiedAt: freezed == lastMfaVerifiedAt ? _self.lastMfaVerifiedAt : lastMfaVerifiedAt // ignore: cast_nullable_to_non_nullable
+as String,registrationType: freezed == registrationType ? _self.registrationType : registrationType // ignore: cast_nullable_to_non_nullable
+as String?,roles: null == roles ? _self.roles : roles // ignore: cast_nullable_to_non_nullable
+as List<String>,permissions: null == permissions ? _self.permissions : permissions // ignore: cast_nullable_to_non_nullable
+as List<String>,activeContext: freezed == activeContext ? _self.activeContext : activeContext // ignore: cast_nullable_to_non_nullable
+as String?,lastMfaVerifiedAt: freezed == lastMfaVerifiedAt ? _self.lastMfaVerifiedAt : lastMfaVerifiedAt // ignore: cast_nullable_to_non_nullable
 as DateTime?,createdAt: freezed == createdAt ? _self.createdAt : createdAt // ignore: cast_nullable_to_non_nullable
 as DateTime?,updatedAt: freezed == updatedAt ? _self.updatedAt : updatedAt // ignore: cast_nullable_to_non_nullable
 as DateTime?,
@@ -172,10 +175,10 @@ return $default(_that);case _:
 /// }
 /// ```
 
-@optionalTypeArgs TResult maybeWhen<TResult extends Object?>(TResult Function( String id,  String? email,  String firstName,  String lastName,  String? phone, @JsonKey(name: 'emailVerified')  bool emailVerified, @JsonKey(name: 'phoneVerified')  bool phoneVerified, @JsonKey(name: 'mfaEnabled')  bool mfaEnabled, @JsonKey(name: 'mfaEnrolledAt')  DateTime? mfaEnrolledAt, @JsonKey(name: 'accountStatus')  String accountStatus, @JsonKey(name: 'roles')  List<String> roles, @JsonKey(name: 'lastMfaVerifiedAt')  DateTime? lastMfaVerifiedAt, @JsonKey(name: 'createdAt')  DateTime? createdAt, @JsonKey(name: 'updatedAt')  DateTime? updatedAt)?  $default,{required TResult orElse(),}) {final _that = this;
+@optionalTypeArgs TResult maybeWhen<TResult extends Object?>(TResult Function( String id,  String? email,  String firstName,  String lastName,  String? phone, @JsonKey(name: 'emailVerified')  bool emailVerified, @JsonKey(name: 'phoneVerified')  bool phoneVerified, @JsonKey(name: 'mfaEnabled')  bool mfaEnabled, @JsonKey(name: 'mfaEnrolledAt')  DateTime? mfaEnrolledAt, @JsonKey(name: 'accountStatus')  String accountStatus, @JsonKey(name: 'registrationType')  String? registrationType, @JsonKey(name: 'roles')  List<String> roles, @JsonKey(name: 'permissions')  List<String> permissions, @JsonKey(name: 'activeContext')  String? activeContext, @JsonKey(name: 'lastMfaVerifiedAt')  DateTime? lastMfaVerifiedAt, @JsonKey(name: 'createdAt')  DateTime? createdAt, @JsonKey(name: 'updatedAt')  DateTime? updatedAt)?  $default,{required TResult orElse(),}) {final _that = this;
 switch (_that) {
 case _AuthUser() when $default != null:
-return $default(_that.id,_that.email,_that.firstName,_that.lastName,_that.phone,_that.emailVerified,_that.phoneVerified,_that.mfaEnabled,_that.mfaEnrolledAt,_that.accountStatus,_that.roles,_that.lastMfaVerifiedAt,_that.createdAt,_that.updatedAt);case _:
+return $default(_that.id,_that.email,_that.firstName,_that.lastName,_that.phone,_that.emailVerified,_that.phoneVerified,_that.mfaEnabled,_that.mfaEnrolledAt,_that.accountStatus,_that.registrationType,_that.roles,_that.permissions,_that.activeContext,_that.lastMfaVerifiedAt,_that.createdAt,_that.updatedAt);case _:
   return orElse();
 
 }
@@ -193,10 +196,10 @@ return $default(_that.id,_that.email,_that.firstName,_that.lastName,_that.phone,
 /// }
 /// ```
 
-@optionalTypeArgs TResult when<TResult extends Object?>(TResult Function( String id,  String? email,  String firstName,  String lastName,  String? phone, @JsonKey(name: 'emailVerified')  bool emailVerified, @JsonKey(name: 'phoneVerified')  bool phoneVerified, @JsonKey(name: 'mfaEnabled')  bool mfaEnabled, @JsonKey(name: 'mfaEnrolledAt')  DateTime? mfaEnrolledAt, @JsonKey(name: 'accountStatus')  String accountStatus, @JsonKey(name: 'roles')  List<String> roles, @JsonKey(name: 'lastMfaVerifiedAt')  DateTime? lastMfaVerifiedAt, @JsonKey(name: 'createdAt')  DateTime? createdAt, @JsonKey(name: 'updatedAt')  DateTime? updatedAt)  $default,) {final _that = this;
+@optionalTypeArgs TResult when<TResult extends Object?>(TResult Function( String id,  String? email,  String firstName,  String lastName,  String? phone, @JsonKey(name: 'emailVerified')  bool emailVerified, @JsonKey(name: 'phoneVerified')  bool phoneVerified, @JsonKey(name: 'mfaEnabled')  bool mfaEnabled, @JsonKey(name: 'mfaEnrolledAt')  DateTime? mfaEnrolledAt, @JsonKey(name: 'accountStatus')  String accountStatus, @JsonKey(name: 'registrationType')  String? registrationType, @JsonKey(name: 'roles')  List<String> roles, @JsonKey(name: 'permissions')  List<String> permissions, @JsonKey(name: 'activeContext')  String? activeContext, @JsonKey(name: 'lastMfaVerifiedAt')  DateTime? lastMfaVerifiedAt, @JsonKey(name: 'createdAt')  DateTime? createdAt, @JsonKey(name: 'updatedAt')  DateTime? updatedAt)  $default,) {final _that = this;
 switch (_that) {
 case _AuthUser():
-return $default(_that.id,_that.email,_that.firstName,_that.lastName,_that.phone,_that.emailVerified,_that.phoneVerified,_that.mfaEnabled,_that.mfaEnrolledAt,_that.accountStatus,_that.roles,_that.lastMfaVerifiedAt,_that.createdAt,_that.updatedAt);case _:
+return $default(_that.id,_that.email,_that.firstName,_that.lastName,_that.phone,_that.emailVerified,_that.phoneVerified,_that.mfaEnabled,_that.mfaEnrolledAt,_that.accountStatus,_that.registrationType,_that.roles,_that.permissions,_that.activeContext,_that.lastMfaVerifiedAt,_that.createdAt,_that.updatedAt);case _:
   throw StateError('Unexpected subclass');
 
 }
@@ -213,10 +216,10 @@ return $default(_that.id,_that.email,_that.firstName,_that.lastName,_that.phone,
 /// }
 /// ```
 
-@optionalTypeArgs TResult? whenOrNull<TResult extends Object?>(TResult? Function( String id,  String? email,  String firstName,  String lastName,  String? phone, @JsonKey(name: 'emailVerified')  bool emailVerified, @JsonKey(name: 'phoneVerified')  bool phoneVerified, @JsonKey(name: 'mfaEnabled')  bool mfaEnabled, @JsonKey(name: 'mfaEnrolledAt')  DateTime? mfaEnrolledAt, @JsonKey(name: 'accountStatus')  String accountStatus, @JsonKey(name: 'roles')  List<String> roles, @JsonKey(name: 'lastMfaVerifiedAt')  DateTime? lastMfaVerifiedAt, @JsonKey(name: 'createdAt')  DateTime? createdAt, @JsonKey(name: 'updatedAt')  DateTime? updatedAt)?  $default,) {final _that = this;
+@optionalTypeArgs TResult? whenOrNull<TResult extends Object?>(TResult? Function( String id,  String? email,  String firstName,  String lastName,  String? phone, @JsonKey(name: 'emailVerified')  bool emailVerified, @JsonKey(name: 'phoneVerified')  bool phoneVerified, @JsonKey(name: 'mfaEnabled')  bool mfaEnabled, @JsonKey(name: 'mfaEnrolledAt')  DateTime? mfaEnrolledAt, @JsonKey(name: 'accountStatus')  String accountStatus, @JsonKey(name: 'registrationType')  String? registrationType, @JsonKey(name: 'roles')  List<String> roles, @JsonKey(name: 'permissions')  List<String> permissions, @JsonKey(name: 'activeContext')  String? activeContext, @JsonKey(name: 'lastMfaVerifiedAt')  DateTime? lastMfaVerifiedAt, @JsonKey(name: 'createdAt')  DateTime? createdAt, @JsonKey(name: 'updatedAt')  DateTime? updatedAt)?  $default,) {final _that = this;
 switch (_that) {
 case _AuthUser() when $default != null:
-return $default(_that.id,_that.email,_that.firstName,_that.lastName,_that.phone,_that.emailVerified,_that.phoneVerified,_that.mfaEnabled,_that.mfaEnrolledAt,_that.accountStatus,_that.roles,_that.lastMfaVerifiedAt,_that.createdAt,_that.updatedAt);case _:
+return $default(_that.id,_that.email,_that.firstName,_that.lastName,_that.phone,_that.emailVerified,_that.phoneVerified,_that.mfaEnabled,_that.mfaEnrolledAt,_that.accountStatus,_that.registrationType,_that.roles,_that.permissions,_that.activeContext,_that.lastMfaVerifiedAt,_that.createdAt,_that.updatedAt);case _:
   return null;
 
 }
@@ -228,7 +231,7 @@ return $default(_that.id,_that.email,_that.firstName,_that.lastName,_that.phone,
 @JsonSerializable()
 
 class _AuthUser implements AuthUser {
-  const _AuthUser({required this.id, this.email, required this.firstName, required this.lastName, this.phone, @JsonKey(name: 'emailVerified') this.emailVerified = false, @JsonKey(name: 'phoneVerified') this.phoneVerified = false, @JsonKey(name: 'mfaEnabled') this.mfaEnabled = false, @JsonKey(name: 'mfaEnrolledAt') this.mfaEnrolledAt, @JsonKey(name: 'accountStatus') this.accountStatus = 'active', @JsonKey(name: 'roles')  List<String> roles = const <String>[], @JsonKey(name: 'lastMfaVerifiedAt') this.lastMfaVerifiedAt, @JsonKey(name: 'createdAt') this.createdAt, @JsonKey(name: 'updatedAt') this.updatedAt}): _roles = roles;
+  const _AuthUser({required this.id, this.email, required this.firstName, required this.lastName, this.phone, @JsonKey(name: 'emailVerified') this.emailVerified = false, @JsonKey(name: 'phoneVerified') this.phoneVerified = false, @JsonKey(name: 'mfaEnabled') this.mfaEnabled = false, @JsonKey(name: 'mfaEnrolledAt') this.mfaEnrolledAt, @JsonKey(name: 'accountStatus') this.accountStatus = 'active', @JsonKey(name: 'registrationType') this.registrationType, @JsonKey(name: 'roles')  List<String> roles = const <String>[], @JsonKey(name: 'permissions')  List<String> permissions = const <String>[], @JsonKey(name: 'activeContext') this.activeContext, @JsonKey(name: 'lastMfaVerifiedAt') this.lastMfaVerifiedAt, @JsonKey(name: 'createdAt') this.createdAt, @JsonKey(name: 'updatedAt') this.updatedAt}): _roles = roles,_permissions = permissions;
   factory _AuthUser.fromJson(Map<String, dynamic> json) => _$AuthUserFromJson(json);
 
 @override final  String id;
@@ -241,6 +244,7 @@ class _AuthUser implements AuthUser {
 @override@JsonKey(name: 'mfaEnabled') final  bool mfaEnabled;
 @override@JsonKey(name: 'mfaEnrolledAt') final  DateTime? mfaEnrolledAt;
 @override@JsonKey(name: 'accountStatus') final  String accountStatus;
+@override@JsonKey(name: 'registrationType') final  String? registrationType;
  final  List<String> _roles;
 @override@JsonKey(name: 'roles') List<String> get roles {
   if (_roles is EqualUnmodifiableListView) return _roles;
@@ -248,6 +252,14 @@ class _AuthUser implements AuthUser {
   return EqualUnmodifiableListView(_roles);
 }
 
+ final  List<String> _permissions;
+@override@JsonKey(name: 'permissions') List<String> get permissions {
+  if (_permissions is EqualUnmodifiableListView) return _permissions;
+  // ignore: implicit_dynamic_type
+  return EqualUnmodifiableListView(_permissions);
+}
+
+@override@JsonKey(name: 'activeContext') final  String? activeContext;
 @override@JsonKey(name: 'lastMfaVerifiedAt') final  DateTime? lastMfaVerifiedAt;
 @override@JsonKey(name: 'createdAt') final  DateTime? createdAt;
 @override@JsonKey(name: 'updatedAt') final  DateTime? updatedAt;
@@ -265,18 +277,18 @@ Map<String, dynamic> toJson() {
 
 @override
 bool operator ==(Object other) {
-    return identical(this, other) || (other.runtimeType == runtimeType&&other is _AuthUser&&(identical(other.id, id) || other.id == id)&&(identical(other.email, email) || other.email == email)&&(identical(other.firstName, firstName) || other.firstName == firstName)&&(identical(other.lastName, lastName) || other.lastName == lastName)&&(identical(other.phone, phone) || other.phone == phone)&&(identical(other.emailVerified, emailVerified) || other.emailVerified == emailVerified)&&(identical(other.phoneVerified, phoneVerified) || other.phoneVerified == phoneVerified)&&(identical(other.mfaEnabled, mfaEnabled) || other.mfaEnabled == mfaEnabled)&&(identical(other.mfaEnrolledAt, mfaEnrolledAt) || other.mfaEnrolledAt == mfaEnrolledAt)&&(identical(other.accountStatus, accountStatus) || other.accountStatus == accountStatus)&&const DeepCollectionEquality().equals(other.roles, _roles)&&(identical(other.lastMfaVerifiedAt, lastMfaVerifiedAt) || other.lastMfaVerifiedAt == lastMfaVerifiedAt)&&(identical(other.createdAt, createdAt) || other.createdAt == createdAt)&&(identical(other.updatedAt, updatedAt) || other.updatedAt == updatedAt));
+    return identical(this, other) || (other.runtimeType == runtimeType&&other is _AuthUser&&(identical(other.id, id) || other.id == id)&&(identical(other.email, email) || other.email == email)&&(identical(other.firstName, firstName) || other.firstName == firstName)&&(identical(other.lastName, lastName) || other.lastName == lastName)&&(identical(other.phone, phone) || other.phone == phone)&&(identical(other.emailVerified, emailVerified) || other.emailVerified == emailVerified)&&(identical(other.phoneVerified, phoneVerified) || other.phoneVerified == phoneVerified)&&(identical(other.mfaEnabled, mfaEnabled) || other.mfaEnabled == mfaEnabled)&&(identical(other.mfaEnrolledAt, mfaEnrolledAt) || other.mfaEnrolledAt == mfaEnrolledAt)&&(identical(other.accountStatus, accountStatus) || other.accountStatus == accountStatus)&&(identical(other.registrationType, registrationType) || other.registrationType == registrationType)&&const DeepCollectionEquality().equals(other.roles, _roles)&&const DeepCollectionEquality().equals(other.permissions, _permissions)&&(identical(other.activeContext, activeContext) || other.activeContext == activeContext)&&(identical(other.lastMfaVerifiedAt, lastMfaVerifiedAt) || other.lastMfaVerifiedAt == lastMfaVerifiedAt)&&(identical(other.createdAt, createdAt) || other.createdAt == createdAt)&&(identical(other.updatedAt, updatedAt) || other.updatedAt == updatedAt));
 }
 
 @JsonKey(includeFromJson: false, includeToJson: false)
 @override
 int get hashCode {
-    return Object.hash(runtimeType,id,email,firstName,lastName,phone,emailVerified,phoneVerified,mfaEnabled,mfaEnrolledAt,accountStatus,const DeepCollectionEquality().hash(_roles),lastMfaVerifiedAt,createdAt,updatedAt);
+    return Object.hash(runtimeType,id,email,firstName,lastName,phone,emailVerified,phoneVerified,mfaEnabled,mfaEnrolledAt,accountStatus,registrationType,const DeepCollectionEquality().hash(_roles),const DeepCollectionEquality().hash(_permissions),activeContext,lastMfaVerifiedAt,createdAt,updatedAt);
 }
 
 @override
 String toString() {
-    return 'AuthUser(id: $id, email: $email, firstName: $firstName, lastName: $lastName, phone: $phone, emailVerified: $emailVerified, phoneVerified: $phoneVerified, mfaEnabled: $mfaEnabled, mfaEnrolledAt: $mfaEnrolledAt, accountStatus: $accountStatus, roles: $roles, lastMfaVerifiedAt: $lastMfaVerifiedAt, createdAt: $createdAt, updatedAt: $updatedAt)';
+    return 'AuthUser(id: $id, email: $email, firstName: $firstName, lastName: $lastName, phone: $phone, emailVerified: $emailVerified, phoneVerified: $phoneVerified, mfaEnabled: $mfaEnabled, mfaEnrolledAt: $mfaEnrolledAt, accountStatus: $accountStatus, registrationType: $registrationType, roles: $roles, permissions: $permissions, activeContext: $activeContext, lastMfaVerifiedAt: $lastMfaVerifiedAt, createdAt: $createdAt, updatedAt: $updatedAt)';
 }
 
 
@@ -287,7 +299,7 @@ abstract mixin class _$AuthUserCopyWith<$Res> implements $AuthUserCopyWith<$Res>
   factory _$AuthUserCopyWith(_AuthUser value, $Res Function(_AuthUser) _then) = __$AuthUserCopyWithImpl;
 @override @useResult
 $Res call({
- String id, String? email, String firstName, String lastName, String? phone,@JsonKey(name: 'emailVerified') bool emailVerified,@JsonKey(name: 'phoneVerified') bool phoneVerified,@JsonKey(name: 'mfaEnabled') bool mfaEnabled,@JsonKey(name: 'mfaEnrolledAt') DateTime? mfaEnrolledAt,@JsonKey(name: 'accountStatus') String accountStatus,@JsonKey(name: 'roles') List<String> roles,@JsonKey(name: 'lastMfaVerifiedAt') DateTime? lastMfaVerifiedAt,@JsonKey(name: 'createdAt') DateTime? createdAt,@JsonKey(name: 'updatedAt') DateTime? updatedAt
+ String id, String? email, String firstName, String lastName, String? phone,@JsonKey(name: 'emailVerified') bool emailVerified,@JsonKey(name: 'phoneVerified') bool phoneVerified,@JsonKey(name: 'mfaEnabled') bool mfaEnabled,@JsonKey(name: 'mfaEnrolledAt') DateTime? mfaEnrolledAt,@JsonKey(name: 'accountStatus') String accountStatus,@JsonKey(name: 'registrationType') String? registrationType,@JsonKey(name: 'roles') List<String> roles,@JsonKey(name: 'permissions') List<String> permissions,@JsonKey(name: 'activeContext') String? activeContext,@JsonKey(name: 'lastMfaVerifiedAt') DateTime? lastMfaVerifiedAt,@JsonKey(name: 'createdAt') DateTime? createdAt,@JsonKey(name: 'updatedAt') DateTime? updatedAt
 });
 
 
@@ -304,7 +316,7 @@ class __$AuthUserCopyWithImpl<$Res>
 
 /// Create a copy of AuthUser
 /// with the given fields replaced by the non-null parameter values.
-@override @pragma('vm:prefer-inline') $Res call({Object? id = null,Object? email = freezed,Object? firstName = null,Object? lastName = null,Object? phone = freezed,Object? emailVerified = null,Object? phoneVerified = null,Object? mfaEnabled = null,Object? mfaEnrolledAt = freezed,Object? accountStatus = null,Object? roles = null,Object? lastMfaVerifiedAt = freezed,Object? createdAt = freezed,Object? updatedAt = freezed,}) {
+@override @pragma('vm:prefer-inline') $Res call({Object? id = null,Object? email = freezed,Object? firstName = null,Object? lastName = null,Object? phone = freezed,Object? emailVerified = null,Object? phoneVerified = null,Object? mfaEnabled = null,Object? mfaEnrolledAt = freezed,Object? accountStatus = null,Object? registrationType = freezed,Object? roles = null,Object? permissions = null,Object? activeContext = freezed,Object? lastMfaVerifiedAt = freezed,Object? createdAt = freezed,Object? updatedAt = freezed,}) {
   return _then(_AuthUser(
 id: null == id ? _self.id : id // ignore: cast_nullable_to_non_nullable
 as String,email: freezed == email ? _self.email : email // ignore: cast_nullable_to_non_nullable
@@ -316,8 +328,11 @@ as bool,phoneVerified: null == phoneVerified ? _self.phoneVerified : phoneVerifi
 as bool,mfaEnabled: null == mfaEnabled ? _self.mfaEnabled : mfaEnabled // ignore: cast_nullable_to_non_nullable
 as bool,mfaEnrolledAt: freezed == mfaEnrolledAt ? _self.mfaEnrolledAt : mfaEnrolledAt // ignore: cast_nullable_to_non_nullable
 as DateTime?,accountStatus: null == accountStatus ? _self.accountStatus : accountStatus // ignore: cast_nullable_to_non_nullable
-as String,roles: null == roles ? _self._roles : roles // ignore: cast_nullable_to_non_nullable
-as List<String>,lastMfaVerifiedAt: freezed == lastMfaVerifiedAt ? _self.lastMfaVerifiedAt : lastMfaVerifiedAt // ignore: cast_nullable_to_non_nullable
+as String,registrationType: freezed == registrationType ? _self.registrationType : registrationType // ignore: cast_nullable_to_non_nullable
+as String?,roles: null == roles ? _self._roles : roles // ignore: cast_nullable_to_non_nullable
+as List<String>,permissions: null == permissions ? _self._permissions : permissions // ignore: cast_nullable_to_non_nullable
+as List<String>,activeContext: freezed == activeContext ? _self.activeContext : activeContext // ignore: cast_nullable_to_non_nullable
+as String?,lastMfaVerifiedAt: freezed == lastMfaVerifiedAt ? _self.lastMfaVerifiedAt : lastMfaVerifiedAt // ignore: cast_nullable_to_non_nullable
 as DateTime?,createdAt: freezed == createdAt ? _self.createdAt : createdAt // ignore: cast_nullable_to_non_nullable
 as DateTime?,updatedAt: freezed == updatedAt ? _self.updatedAt : updatedAt // ignore: cast_nullable_to_non_nullable
 as DateTime?,

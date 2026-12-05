@@ -10,7 +10,11 @@ export const MOVING_JOB_STATUSES: MovingJobStatus[] = [
   'awaiting_customer_details',
   'preparation',
   'ready_for_move',
+  'heading_to_pickup',
+  'arrived_at_pickup',
+  'loading',
   'in_progress',
+  'en_route_to_destination',
   'arrived_at_destination',
   'unloading',
   'awaiting_customer_confirmation',
@@ -34,9 +38,14 @@ export const TRANSITIONS: TransitionRule[] = [
   { from: 'confirmed', to: 'preparation', actor: 'provider', reversible: true },
   { from: 'awaiting_customer_details', to: 'preparation', actor: 'provider', reversible: true },
   { from: 'preparation', to: 'ready_for_move', actor: 'provider', reversible: true },
-  // Move day.
-  { from: 'ready_for_move', to: 'in_progress', actor: 'provider' },
-  { from: 'in_progress', to: 'arrived_at_destination', actor: 'provider' },
+  // Move day — pickup side (driver/provider operational progress).
+  { from: 'ready_for_move', to: 'heading_to_pickup', actor: 'provider' },
+  { from: 'heading_to_pickup', to: 'arrived_at_pickup', actor: 'provider' },
+  { from: 'arrived_at_pickup', to: 'loading', actor: 'provider' },
+  { from: 'loading', to: 'in_progress', actor: 'provider' },
+  // En route / destination side.
+  { from: 'in_progress', to: 'en_route_to_destination', actor: 'provider' },
+  { from: 'en_route_to_destination', to: 'arrived_at_destination', actor: 'provider' },
   { from: 'arrived_at_destination', to: 'unloading', actor: 'provider' },
   { from: 'unloading', to: 'awaiting_customer_confirmation', actor: 'provider' },
   // Customer confirmation (completion is customer-driven, never provider).
@@ -49,10 +58,26 @@ export const TRANSITIONS: TransitionRule[] = [
     { from: s, to: 'cancelled' as MovingJobStatus, actor: 'provider' as MovingActor },
   ]),
   // Failure (provider) from active in-field states.
-  ...(['confirmed', 'awaiting_customer_details', 'preparation', 'ready_for_move', 'in_progress', 'arrived_at_destination', 'unloading'] as MovingJobStatus[]).map(
+  ...(['confirmed', 'awaiting_customer_details', 'preparation', 'ready_for_move', 'heading_to_pickup', 'arrived_at_pickup', 'loading', 'in_progress', 'en_route_to_destination', 'arrived_at_destination', 'unloading'] as MovingJobStatus[]).map(
     (s) => ({ from: s, to: 'failed' as MovingJobStatus, actor: 'provider' as MovingActor }),
   ),
 ];
+
+// States during which live driver tracking is meaningful (active, pre-completion).
+export const TRACKING_ACTIVE_STATUSES: MovingJobStatus[] = [
+  'ready_for_move',
+  'heading_to_pickup',
+  'arrived_at_pickup',
+  'loading',
+  'in_progress',
+  'en_route_to_destination',
+  'arrived_at_destination',
+  'unloading',
+];
+
+export function isTrackingActive(status: MovingJobStatus): boolean {
+  return TRACKING_ACTIVE_STATUSES.includes(status);
+}
 
 export function isTerminal(status: MovingJobStatus): boolean {
   return status === 'completed' || status === 'cancelled' || status === 'failed';

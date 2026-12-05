@@ -1,6 +1,13 @@
 import { z } from 'zod';
 
 const optionalText = (max: number) => z.string().trim().max(max).nullable().optional();
+const optionalPublicPhone = z.string()
+  .trim()
+  .min(7)
+  .max(20)
+  .regex(/^\+?[0-9][0-9 ()-]*$/)
+  .nullable()
+  .optional();
 const optionalUrl = z.string().url().max(500).nullable().optional().refine(
   (value) => value === undefined || value === null || value.startsWith('https://'),
   'Image and website URLs must use HTTPS',
@@ -17,6 +24,12 @@ export const profileCategorySchema = z.enum([
   'moving_service_provider',
   'garbage_collection_provider',
   'laundry_service_provider',
+  'cleaning_service_provider',
+  'network_service_provider',
+  'solar_service_provider',
+  'finishing_service_provider',
+  'technical_installation_service_provider',
+  'pest_control_service_provider',
 ]);
 
 const specializedProfileFields = z.object({
@@ -29,6 +42,8 @@ const specializedProfileFields = z.object({
   description: optionalText(2000),
   contactEmail: z.string().email().max(255).nullable().optional(),
   contactPhone: optionalText(20),
+  publicCallPhone: optionalPublicPhone,
+  publicCallEnabled: z.boolean().optional(),
   websiteUrl: optionalUrl,
   organisationId: z.string().uuid().nullable().optional(),
 }).strict();
@@ -41,12 +56,28 @@ export const createSpecializedProfileSchema = specializedProfileFields.superRefi
       message: 'Agency profiles must be linked to an organization',
     });
   }
+  if (value.publicCallEnabled === true && !value.publicCallPhone?.trim()) {
+    ctx.addIssue({
+      code: 'custom',
+      path: ['publicCallPhone'],
+      message: 'A separate public call number is required to enable calls',
+    });
+  }
 });
 
 export const updateSpecializedProfileSchema = specializedProfileFields
   .omit({ profileCategory: true })
   .partial()
-  .strict();
+  .strict()
+  .superRefine((value, ctx) => {
+    if (value.publicCallEnabled === true && !value.publicCallPhone?.trim()) {
+      ctx.addIssue({
+        code: 'custom',
+        path: ['publicCallPhone'],
+        message: 'A separate public call number is required to enable calls',
+      });
+    }
+  });
 
 export const createPersonalProfileSchema = z.object({
   displayName: optionalText(100),
@@ -67,6 +98,27 @@ export const profileImageUploadSchema = z.discriminatedUnion('kind', [
     organizationId: z.string().uuid(),
   }).strict(),
 ]);
+
+export const providerMediaIdParamsSchema = z.object({
+  id: z.string().uuid(),
+  mediaId: z.string().uuid(),
+});
+
+export const providerOrganizationMediaIdParamsSchema = z.object({
+  organizationId: z.string().uuid(),
+  mediaId: z.string().uuid(),
+});
+
+export const updateProviderMediaSchema = z.object({
+  caption: z.string().trim().max(500).nullable().optional(),
+  categoryId: z.string().trim().min(1).max(100).nullable().optional(),
+  sortOrder: z.number().int().min(0).max(1000).optional(),
+  publishStatus: z.enum(['draft', 'published', 'rejected']).optional(),
+}).strict();
+
+export const reorderProviderMediaSchema = z.object({
+  mediaIds: z.array(z.string().uuid()).min(1).max(31),
+}).strict();
 
 export const saveLocationSchema = z.object({
   locationType: z.enum(['personal_residential', 'business_office', 'provider_operating']),
@@ -192,6 +244,7 @@ export const organizationProfileSchema = z.object({
   description: optionalText(2000),
   contactEmail: z.string().email().max(255).nullable().optional(),
   contactPhone: optionalText(50),
+  publicCallEnabled: z.boolean().optional(),
   address: optionalText(500),
   city: optionalText(100),
   county: optionalText(100),
@@ -212,6 +265,19 @@ export const organizationProfileSchema = z.object({
       code: 'custom',
       path: ['longitude'],
       message: 'Latitude and longitude must be provided together',
+    });
+  }
+  if (
+    value.publicCallEnabled === true &&
+    value.contactPhone != null &&
+    (value.contactPhone.trim().length < 7 ||
+      value.contactPhone.trim().length > 20 ||
+      !/^\+?[0-9][0-9 ()-]*$/.test(value.contactPhone.trim()))
+  ) {
+    ctx.addIssue({
+      code: 'custom',
+      path: ['contactPhone'],
+      message: 'Enter a valid organization business phone to enable public calls',
     });
   }
 });
@@ -241,6 +307,20 @@ export const profileReviewSchema = profileReviewFields.superRefine(requireReject
 export const organizationReviewSchema = profileReviewFields.extend({
   decision: z.enum(['approved', 'rejected', 'request_changes']),
 }).superRefine(requireRejectionReason);
+
+export const profileReviewQueueQuerySchema = z.object({
+  search: z.string().trim().max(200).optional(),
+  status: z.enum(['submitted', 'pending_review', 'approved', 'rejected', 'request_changes', 'suspended', 'incomplete']).optional(),
+  limit: z.coerce.number().int().min(1).max(100).default(20),
+  offset: z.coerce.number().int().min(0).default(0),
+}).strict();
+
+export const organizationReviewQueueQuerySchema = z.object({
+  search: z.string().trim().max(200).optional(),
+  status: z.enum(['pending', 'in_review', 'verified', 'rejected']).optional(),
+  limit: z.coerce.number().int().min(1).max(100).default(20),
+  offset: z.coerce.number().int().min(0).default(0),
+}).strict();
 
 export const profileIdParamsSchema = z.object({ id: z.string().uuid() }).strict();
 export const organizationIdParamsSchema = z.object({

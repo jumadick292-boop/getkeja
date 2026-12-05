@@ -11,22 +11,28 @@ class LaundryOrderDetailPage extends ConsumerStatefulWidget {
   final String orderId;
 
   @override
-  ConsumerState<LaundryOrderDetailPage> createState() => _LaundryOrderDetailPageState();
+  ConsumerState<LaundryOrderDetailPage> createState() =>
+      _LaundryOrderDetailPageState();
 }
 
-class _LaundryOrderDetailPageState extends ConsumerState<LaundryOrderDetailPage> {
+class _LaundryOrderDetailPageState
+    extends ConsumerState<LaundryOrderDetailPage> {
   @override
   void initState() {
     super.initState();
     Future<void>.microtask(
-      () => ref.read(customerLaundryOrderDetailProvider(widget.orderId).notifier).load(),
+      () => ref
+          .read(customerLaundryOrderDetailProvider(widget.orderId).notifier)
+          .load(),
     );
   }
 
   @override
   Widget build(BuildContext context) {
     final l10n = AppLocalizations.of(context)!;
-    final detail = ref.watch(customerLaundryOrderDetailProvider(widget.orderId));
+    final detail = ref.watch(
+      customerLaundryOrderDetailProvider(widget.orderId),
+    );
     return Scaffold(
       appBar: AppBar(
         title: Text(l10n.laundryOrderDetails),
@@ -48,7 +54,10 @@ class _LaundryOrderDetailPageState extends ConsumerState<LaundryOrderDetailPage>
         loading: () => const Center(child: CircularProgressIndicator()),
         error: (error, _) => Center(child: Text('$error')),
         data: (order) {
-          final status = (order['status'] as String? ?? '').replaceAll('_', ' ');
+          final status = (order['status'] as String? ?? '').replaceAll(
+            '_',
+            ' ',
+          );
           final items = (order['items'] as List?) ?? const <dynamic>[];
           final awaiting = order['status'] == 'awaiting_customer_confirmation';
           return ListView(
@@ -64,16 +73,45 @@ class _LaundryOrderDetailPageState extends ConsumerState<LaundryOrderDetailPage>
                 if (item is Map<String, dynamic>)
                   ListTile(
                     dense: true,
-                    title: Text('${item['itemCategory'] ?? ''} x${item['quantity'] ?? 0}'),
+                    title: Text(
+                      '${item['itemCategory'] ?? ''} x${item['quantity'] ?? 0}',
+                    ),
                     subtitle: Text((item['description'] as String?) ?? ''),
                   ),
               const SizedBox(height: 16),
               if (awaiting)
-                FilledButton(
-                  onPressed: () => ref
-                      .read(customerLaundryOrderDetailProvider(widget.orderId).notifier)
-                      .confirmCompletion(confirm: true),
-                  child: Text(l10n.laundryConfirmDelivery),
+                Column(
+                  crossAxisAlignment: CrossAxisAlignment.stretch,
+                  children: [
+                    FilledButton(
+                      onPressed: () => ref
+                          .read(
+                            customerLaundryOrderDetailProvider(
+                              widget.orderId,
+                            ).notifier,
+                          )
+                          .confirmCompletion(confirm: true),
+                      child: Text(l10n.laundryConfirmDelivery),
+                    ),
+                    const SizedBox(height: 8),
+                    OutlinedButton(
+                      onPressed: () => ref
+                          .read(
+                            customerLaundryOrderDetailProvider(
+                              widget.orderId,
+                            ).notifier,
+                          )
+                          .confirmCompletion(
+                            confirm: false,
+                            exception: const {
+                              'type': 'other',
+                              'description':
+                                  'Customer rejected delivery completion',
+                            },
+                          ),
+                      child: const Text('Reject delivery'),
+                    ),
+                  ],
                 ),
             ],
           );

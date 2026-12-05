@@ -13,14 +13,16 @@ import 'package:get_keja_mobile/l10n/generated/app_localizations.dart';
 import 'package:get_keja_mobile/features/payments/presentation/state/payment_provider.dart';
 
 class MpesaStkPushPage extends ConsumerStatefulWidget {
-  final String invoiceId;
+  final String? invoiceId;
+  final String? depositId;
   final num amount;
 
   const MpesaStkPushPage({
     super.key,
-    required this.invoiceId,
+    this.invoiceId,
+    this.depositId,
     required this.amount,
-  });
+  }) : assert((invoiceId != null) != (depositId != null));
 
   @override
   ConsumerState<MpesaStkPushPage> createState() => _MpesaStkPushPageState();
@@ -52,12 +54,19 @@ class _MpesaStkPushPageState extends ConsumerState<MpesaStkPushPage> {
     });
 
     try {
-      final result = await ref.read(paymentRepositoryProvider).initiatePayment(
-        invoiceId: widget.invoiceId,
-        amount: widget.amount,
-        phoneNumber: _phoneController.text.trim(),
-        provider: 'mpesa',
-      );
+      final repository = ref.read(paymentRepositoryProvider);
+      final result = widget.depositId != null
+          ? await repository.initiateDepositPayment(
+              depositId: widget.depositId!,
+              amount: widget.amount,
+              phoneNumber: _phoneController.text.trim(),
+            )
+          : await repository.initiatePayment(
+              invoiceId: widget.invoiceId!,
+              amount: widget.amount,
+              phoneNumber: _phoneController.text.trim(),
+              provider: 'mpesa',
+            );
 
       setState(() {
         _paymentTransactionId = result.data.paymentTransactionId;
@@ -87,7 +96,7 @@ class _MpesaStkPushPageState extends ConsumerState<MpesaStkPushPage> {
       try {
         final result = await ref
             .read(paymentRepositoryProvider)
-            .getPaymentStatus(_paymentTransactionId!);
+            .getPaymentStatus(_checkoutRequestId!);
 
         final status = result.data.status;
         setState(() {
@@ -142,7 +151,8 @@ class _MpesaStkPushPageState extends ConsumerState<MpesaStkPushPage> {
                 // Initiation form
                 AppCardSection(
                   title: l10n.payInvoice,
-                  subtitle: '${l10n.amountLabel}: KES ${widget.amount.toStringAsFixed(2)}',
+                  subtitle:
+                      '${l10n.amountLabel}: KES ${widget.amount.toStringAsFixed(2)}',
                   children: [
                     const SizedBox(height: 16),
                     AppTextField(
@@ -157,7 +167,8 @@ class _MpesaStkPushPageState extends ConsumerState<MpesaStkPushPage> {
                     ),
                     const SizedBox(height: 16),
                     const AppNotice(
-                      message: 'You will receive an STK Push on your phone. Enter your M-Pesa PIN to complete the payment. GetKeja will never ask for your PIN.',
+                      message:
+                          'You will receive an STK Push on your phone. Enter your M-Pesa PIN to complete the payment. GetKeja will never ask for your PIN.',
                       type: NoticeType.info,
                     ),
                     const SizedBox(height: 20),
@@ -214,8 +225,8 @@ class _MpesaStkPushPageState extends ConsumerState<MpesaStkPushPage> {
                   isPending
                       ? Icons.pending
                       : isCompleted
-                          ? Icons.check_circle
-                          : Icons.error,
+                      ? Icons.check_circle
+                      : Icons.error,
                   color: _statusColor(),
                   size: 24,
                 ),
@@ -229,8 +240,8 @@ class _MpesaStkPushPageState extends ConsumerState<MpesaStkPushPage> {
                       isPending
                           ? l10n.paymentPending
                           : isCompleted
-                              ? l10n.paymentCompleted
-                              : l10n.paymentFailed,
+                          ? l10n.paymentCompleted
+                          : l10n.paymentFailed,
                       style: const TextStyle(
                         fontSize: 18,
                         fontWeight: FontWeight.bold,
@@ -241,12 +252,9 @@ class _MpesaStkPushPageState extends ConsumerState<MpesaStkPushPage> {
                       isPending
                           ? l10n.waitingForStkPush
                           : isCompleted
-                              ? l10n.paymentConfirmed
-                              : l10n.paymentDidNotComplete,
-                      style: const TextStyle(
-                        fontSize: 13,
-                        color: Colors.grey,
-                      ),
+                          ? l10n.paymentConfirmed
+                          : l10n.paymentDidNotComplete,
+                      style: const TextStyle(fontSize: 13, color: Colors.grey),
                     ),
                   ],
                 ),
@@ -256,7 +264,10 @@ class _MpesaStkPushPageState extends ConsumerState<MpesaStkPushPage> {
           const Divider(height: 24),
           if (_checkoutRequestId != null) ...[
             _detailRow(l10n.transactionReference, _checkoutRequestId!),
-            _detailRow(l10n.amountLabel, 'KES ${widget.amount.toStringAsFixed(2)}'),
+            _detailRow(
+              l10n.amountLabel,
+              'KES ${widget.amount.toStringAsFixed(2)}',
+            ),
           ],
           const SizedBox(height: 16),
           if (isCompleted)
@@ -282,12 +293,14 @@ class _MpesaStkPushPageState extends ConsumerState<MpesaStkPushPage> {
             SizedBox(
               width: double.infinity,
               child: SecondaryButton(
-                onPressed: _isPolling ? null : () {
-                  setState(() {
-                    _isPolling = true;
-                  });
-                  _startPolling();
-                },
+                onPressed: _isPolling
+                    ? null
+                    : () {
+                        setState(() {
+                          _isPolling = true;
+                        });
+                        _startPolling();
+                      },
                 label: _isPolling ? l10n.checkingStatus : l10n.checkStatus,
                 isLoading: _isPolling,
               ),
@@ -313,10 +326,7 @@ class _MpesaStkPushPageState extends ConsumerState<MpesaStkPushPage> {
       child: Row(
         mainAxisAlignment: MainAxisAlignment.spaceBetween,
         children: [
-          Text(
-            label,
-            style: const TextStyle(fontSize: 12, color: Colors.grey),
-          ),
+          Text(label, style: const TextStyle(fontSize: 12, color: Colors.grey)),
           Text(
             value,
             style: const TextStyle(fontSize: 12, fontWeight: FontWeight.w500),

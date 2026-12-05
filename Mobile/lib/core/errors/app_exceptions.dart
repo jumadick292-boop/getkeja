@@ -1,12 +1,21 @@
 // Application error types.
 
 abstract class AppException implements Exception {
-  const AppException(this.message, {this.code, this.statusCode, this.originalError});
+  const AppException(this.message, {
+    this.code,
+    this.statusCode,
+    this.originalError,
+    this.details,
+  });
 
   final String message;
   final String? code;
   final int? statusCode;
   final Object? originalError;
+
+  /// Task 16.11 — structured backend error details (e.g. publication issues
+  /// with stable `code`s). Never parsed from arbitrary English messages.
+  final List<Map<String, dynamic>>? details;
 
   @override
   String toString() => 'AppException: $message${code != null ? ' (Code: $code)' : ''}';
@@ -25,7 +34,14 @@ class ForbiddenException extends AppException {
 }
 
 class ValidationException extends AppException {
-  const ValidationException(super.message, {super.code, super.statusCode, this.errors, super.originalError});
+  const ValidationException(
+    super.message, {
+    super.code,
+    super.statusCode,
+    this.errors,
+    super.details,
+    super.originalError,
+  });
 
   final Map<String, List<String>>? errors;
 

@@ -10,6 +10,7 @@ import '../../../../shared/models/auth_models.dart';
 import '../../../../core/api/api_client.dart';
 import '../../../../core/storage/secure_storage.dart';
 import '../../../../core/errors/app_exceptions.dart';
+import 'google_sign_in_policy.dart';
 
 export '../../../../shared/models/auth_models.dart';
 
@@ -113,7 +114,6 @@ abstract class AuthAction with _$AuthAction {
     required String methodId,
     required String code,
   }) = _VerifyMfaEnrollment;
-  const factory AuthAction.skipMfaEnrollment() = _SkipMfaEnrollment;
   const factory AuthAction.refreshToken() = _RefreshToken;
   const factory AuthAction.logout() = _Logout;
   const factory AuthAction.logoutAll() = _LogoutAll;
@@ -231,6 +231,28 @@ class AuthNotifier extends StateNotifier<AuthState> {
 
   Future<void> handleAction(AuthAction action) => _handleAction(action);
 
+  /// Task 14.9 — switch the active dashboard context (validated on the backend).
+  /// A context switch never changes backend permissions; it only updates the
+  /// active dashboard the client routes to.
+  Future<void> selectContext(String role) async {
+    final current = state;
+    if (current is! _Authenticated) return;
+    try {
+      await _apiClient.post<Map<String, dynamic>>(
+        '/context',
+        data: {'role': role},
+      );
+      final updatedUser = current.user.copyWith(activeContext: role);
+      state = AuthState.authenticated(
+        user: updatedUser,
+        accessToken: current.accessToken,
+        refreshToken: current.refreshToken,
+      );
+    } on DioException catch (error) {
+      throw _mapDioException(error);
+    }
+  }
+
   Future<void> _executeAction(AuthAction action) async {
     switch (action) {
       case _Login():
@@ -296,8 +318,6 @@ class AuthNotifier extends StateNotifier<AuthState> {
         );
       case _VerifyMfaEnrollment():
         await _verifyMfaEnrollment(action.methodId, action.code);
-      case _SkipMfaEnrollment():
-        await _skipMfaEnrollment();
       case _RefreshToken():
         await _refreshToken();
       case _Logout():
@@ -401,7 +421,8 @@ class AuthNotifier extends StateNotifier<AuthState> {
     try {
       account = await googleSignIn.authenticate();
     } on GoogleSignInException catch (error) {
-      if (error.code == GoogleSignInExceptionCode.canceled) {
+      final failure = classifyGoogleSignInException(error);
+      if (failure == GoogleSignInFailure.cancelled) {
         state = const AuthState.unauthenticated();
         return;
       }
@@ -410,21 +431,21 @@ class AuthNotifier extends StateNotifier<AuthState> {
         'Google sign-in failed before API request: ${error.code.name}'
         '${description == null || description.isEmpty ? '' : ' ($description)'}',
       );
-      final message = switch (error.code) {
-        GoogleSignInExceptionCode.clientConfigurationError =>
+      final message = switch (failure) {
+        GoogleSignInFailure.misconfigured =>
           'Google sign-in is misconfigured. Check the Android OAuth client and app signing fingerprint.',
-        GoogleSignInExceptionCode.providerConfigurationError =>
+        GoogleSignInFailure.providerUnavailable =>
           'Google Play services could not complete sign-in. Update Google Play services and try again.',
-        GoogleSignInExceptionCode.uiUnavailable =>
+        GoogleSignInFailure.uiUnavailable =>
           'Google sign-in could not open on this device. Close other sign-in prompts and retry.',
-        GoogleSignInExceptionCode.unknownError
+        GoogleSignInFailure.failed
             when description != null && description.isNotEmpty =>
           'Google sign-in failed: $description',
-        _ => 'Google sign-in failed (${error.code.name}). Please try again.',
+        _ => 'Google sign-in failed. Please try again.',
       };
       throw ServerException(
         message: message,
-        code: 'GOOGLE_SIGN_IN_${error.code.name.toUpperCase()}',
+        code: 'GOOGLE_SIGN_IN_${failure.name.toUpperCase()}',
       );
     }
 
@@ -443,7 +464,10 @@ class AuthNotifier extends StateNotifier<AuthState> {
     );
     final response = await _apiClient.post<Map<String, dynamic>>(
       register ? '/register/google' : '/login/google',
-      data: {'idToken': idToken, if (register && role != null) 'role': role},
+      data: {
+        'idToken': idToken,
+        if (register && role != null) 'accountType': role,
+      },
     );
     await _handleAuthResponse(response.data);
   }
@@ -463,7 +487,7 @@ class AuthNotifier extends StateNotifier<AuthState> {
         'lastName': lastName,
         'email': email,
         'password': password,
-        'role': role,
+        'accountType': role,
         'termsAccepted': termsAccepted,
       },
     );
@@ -485,7 +509,7 @@ class AuthNotifier extends StateNotifier<AuthState> {
         'lastName': lastName,
         'phone': phone,
         'password': password,
-        'role': role,
+        'accountType': role,
         'termsAccepted': termsAccepted,
       },
     );
@@ -505,7 +529,7 @@ class AuthNotifier extends StateNotifier<AuthState> {
         'firstName': firstName,
         'lastName': lastName,
         'phone': phone,
-        'role': role,
+        'accountType': role,
         'termsAccepted': termsAccepted,
       },
     );
@@ -599,6 +623,7 @@ class AuthNotifier extends StateNotifier<AuthState> {
         options: options,
       );
     } on DioException catch (error) {
+      await _invalidateExpiredEnrollment(error);
       throw _mapDioException(error);
     }
   }
@@ -625,18 +650,24 @@ class AuthNotifier extends StateNotifier<AuthState> {
       throw const UnauthorizedException('MFA enrollment is not available.');
     }
 
-    final response = await _apiClient.post<Map<String, dynamic>>(
-      '/mfa/enrollment/start',
-      data: {
-        'methodType': methodType,
-        'methodName': ?methodName,
-        'phoneNumber': ?phoneNumber,
-        'makePrimary': ?makePrimary,
-      },
-      options: Options(
-        headers: {'Authorization': 'MFA-Enrollment $enrollmentToken'},
-      ),
-    );
+    late final Response<Map<String, dynamic>> response;
+    try {
+      response = await _apiClient.post<Map<String, dynamic>>(
+        '/mfa/enrollment/start',
+        data: {
+          'methodType': methodType,
+          'methodName': ?methodName,
+          'phoneNumber': ?phoneNumber,
+          'makePrimary': ?makePrimary,
+        },
+        options: Options(
+          headers: {'Authorization': 'MFA-Enrollment $enrollmentToken'},
+        ),
+      );
+    } on DioException catch (error) {
+      await _invalidateExpiredEnrollment(error);
+      throw _mapDioException(error);
+    }
 
     final payload = response.data?['data'];
     if (payload is! Map<String, dynamic>) {
@@ -653,33 +684,22 @@ class AuthNotifier extends StateNotifier<AuthState> {
       throw const UnauthorizedException('MFA enrollment is not available.');
     }
 
-    await _apiClient.post<Map<String, dynamic>>(
-      '/mfa/enrollment/verify',
-      data: {'mfaMethodId': methodId, 'code': code},
-      options: Options(
-        headers: {'Authorization': 'MFA-Enrollment $enrollmentToken'},
-      ),
-    );
+    try {
+      await _apiClient.post<Map<String, dynamic>>(
+        '/mfa/enrollment/verify',
+        data: {'mfaMethodId': methodId, 'code': code},
+        options: Options(
+          headers: {'Authorization': 'MFA-Enrollment $enrollmentToken'},
+        ),
+      );
+    } on DioException catch (error) {
+      await _invalidateExpiredEnrollment(error);
+      throw _mapDioException(error);
+    }
 
     await _tokenStorage.clearEnrollmentToken();
     // After enrollment, user needs to sign in again
     state = const AuthState.unauthenticated();
-  }
-
-  Future<void> _skipMfaEnrollment() async {
-    final enrollmentToken = await _tokenStorage.getEnrollmentToken();
-    if (enrollmentToken == null || enrollmentToken.isEmpty) {
-      throw const UnauthorizedException('MFA enrollment is not available.');
-    }
-
-    final response = await _apiClient.post<Map<String, dynamic>>(
-      '/mfa/enrollment/skip',
-      options: Options(
-        headers: {'Authorization': 'MFA-Enrollment $enrollmentToken'},
-      ),
-    );
-    await _handleAuthResponse(response.data);
-    await _tokenStorage.clearEnrollmentToken();
   }
 
   Future<void> _refreshToken() async {
@@ -734,7 +754,10 @@ class AuthNotifier extends StateNotifier<AuthState> {
 
   Future<void> restoreSession() async {
     if (!await _tokenStorage.hasTokens()) {
-      state = const AuthState.unauthenticated();
+      final enrollmentToken = await _tokenStorage.getEnrollmentToken();
+      state = enrollmentToken == null || enrollmentToken.isEmpty
+          ? const AuthState.unauthenticated()
+          : AuthState.mfaEnrollmentRequired(enrollmentToken: enrollmentToken);
       return;
     }
 
@@ -779,6 +802,14 @@ class AuthNotifier extends StateNotifier<AuthState> {
     }
   }
 
+  Future<void> _invalidateExpiredEnrollment(DioException error) async {
+    if (error.response?.statusCode == 401 ||
+        error.response?.statusCode == 403) {
+      await _tokenStorage.clearEnrollmentToken();
+      state = const AuthState.unauthenticated();
+    }
+  }
+
   Future<void> _requestPasswordReset(String email) async {
     await _apiClient.post<Map<String, dynamic>>(
       '/forgot-password',
@@ -816,11 +847,11 @@ class AuthNotifier extends StateNotifier<AuthState> {
   }
 
   Future<void> _confirmPhoneVerification(String phone, String code) async {
-    await _apiClient.post<Map<String, dynamic>>(
+    final response = await _apiClient.post<Map<String, dynamic>>(
       '/verify-phone/confirm',
       data: {'phone': phone, 'otp': code},
     );
-    state = const AuthState.unauthenticated();
+    await _handleAuthResponse(response.data);
   }
 
   Future<void> _registerDevice(Map<String, dynamic> deviceData) async {
@@ -1126,6 +1157,26 @@ class AuthNotifier extends StateNotifier<AuthState> {
           state = const AuthState.unauthenticated();
         }
     }
+    await _refreshPermissions();
+  }
+
+  /// Task 16.11 — refresh the caller's own permission hints from /me so
+  /// navigation can gate on them. Backend authorization remains authoritative.
+  Future<void> _refreshPermissions() async {
+    final current = state;
+    if (current is! _Authenticated) return;
+    try {
+      final response = await _apiClient.get<Map<String, dynamic>>('/me');
+      final data = response.data;
+      final payload = data is Map<String, dynamic> ? data['data'] : null;
+      final userJson = payload is Map<String, dynamic> ? payload['user'] : null;
+      if (userJson is Map<String, dynamic>) {
+        final fresh = AuthUser.fromJson(userJson);
+        state = current.copyWith(user: fresh);
+      }
+    } catch (_) {
+      // Permission hints are best-effort; never block auth on this call.
+    }
   }
 }
 
@@ -1157,4 +1208,9 @@ extension AuthStateX on AuthState {
     _Error(message: final m) => m,
     _ => null,
   };
+
+  /// Task 16.11 — client-side navigation hint only. The backend re-checks
+  /// `property.moderate` on every moderation request.
+  bool hasPermission(String permission) =>
+      user?.permissions.contains(permission) ?? false;
 }

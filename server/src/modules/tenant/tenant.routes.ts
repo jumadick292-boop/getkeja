@@ -12,7 +12,12 @@ import {
   tenantRequestListQuerySchema,
   notificationMarkReadSchema,
   signedUrlRequestSchema,
+  tenantLifecycleRequestSchema,
+  tenantMaintenanceCommentSchema,
+  tenantResolutionFeedbackSchema,
+  tenantDocumentUploadSchema,
 } from './tenant.schema.js';
+import { receiveTenantDocument } from './tenant-document-upload.middleware.js';
 import {
   getTenantDashboard,
   getTenantTenancies,
@@ -33,6 +38,17 @@ import {
   cancelTenantGarbageRequest,
   cancelTenantMovingRequest,
   cancelTenantLaundryRequest,
+  createTenantLifecycleRequest,
+  getTenantLifecycleRequests,
+  getTenantLifecycleRequestDetail,
+  withdrawTenantLifecycleRequest,
+  getTenantDepositSettlement,
+  getTenantMaintenanceRequestDetail,
+  addTenantMaintenanceComment,
+  submitTenantResolutionFeedback,
+  getTenantTenancyParticipants,
+  getTenantUtilities,
+  uploadTenantDocument,
 } from './tenant.controller.js';
 
 export function createTenantRouter(): Router {
@@ -78,6 +94,20 @@ export function createTenantRouter(): Router {
   router.delete(
     '/maintenance-requests/:requestId',
     cancelTenantMaintenanceRequest,
+  );
+  router.get(
+    '/maintenance-requests/:requestId',
+    getTenantMaintenanceRequestDetail,
+  );
+  router.post(
+    '/maintenance-requests/:requestId/comments',
+    validate(tenantMaintenanceCommentSchema),
+    addTenantMaintenanceComment,
+  );
+  router.post(
+    '/maintenance-requests/:requestId/resolution-feedback',
+    validate(tenantResolutionFeedbackSchema),
+    submitTenantResolutionFeedback,
   );
 
   // Garbage collection requests
@@ -134,6 +164,33 @@ export function createTenantRouter(): Router {
     validate(signedUrlRequestSchema),
     getDocumentSignedUrl,
   );
+
+  // Tenant document upload (multipart)
+  router.post(
+    '/documents',
+    receiveTenantDocument,
+    validate(tenantDocumentUploadSchema),
+    uploadTenantDocument,
+  );
+
+  // Tenancy lifecycle requests (renewal / non-renewal / notice / inspection)
+  router.get('/lifecycle-requests', getTenantLifecycleRequests);
+  router.post(
+    '/lifecycle-requests',
+    validate(tenantLifecycleRequestSchema),
+    createTenantLifecycleRequest,
+  );
+  router.get('/lifecycle-requests/:requestId', getTenantLifecycleRequestDetail);
+  router.post('/lifecycle-requests/:requestId/withdraw', withdrawTenantLifecycleRequest);
+
+  // Deposit settlement information (permitted)
+  router.get('/deposit-settlement', getTenantDepositSettlement);
+
+  // Authorized tenancy participants (read-only)
+  router.get('/tenancies/:tenancyId/participants', getTenantTenancyParticipants);
+
+  // Utilities (read-only, authoritative records)
+  router.get('/utilities', getTenantUtilities);
 
   return router;
 }

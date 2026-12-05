@@ -368,6 +368,31 @@ export async function findAgreement(id: string): Promise<GarbageRecurringAgreeme
   return r.rows[0] ? mapAgreement(r.rows[0]) : null;
 }
 
+export async function findActiveAgreementForSource(
+  providerProfileId: string,
+  customerUserId: string,
+  quotationId: string | null,
+  serviceRequestId: string | null,
+): Promise<GarbageRecurringAgreement | null> {
+  const clauses: string[] = [
+    'provider_profile_id = $1',
+    'customer_user_id = $2',
+    `status IN ('proposed','active')`,
+  ];
+  const params: unknown[] = [providerProfileId, customerUserId];
+  if (quotationId) {
+    clauses.push(`quotation_id = $${params.length + 1}`);
+    params.push(quotationId);
+  } else if (serviceRequestId) {
+    clauses.push(`service_request_id = $${params.length + 1}`);
+    params.push(serviceRequestId);
+  } else {
+    return null;
+  }
+  const r = await pool.query(`${AGREEMENT_SELECT} WHERE ${clauses.join(' AND ')} ORDER BY created_at DESC LIMIT 1`, params);
+  return r.rows[0] ? mapAgreement(r.rows[0]) : null;
+}
+
 export async function listAgreementsByCustomer(userId: string): Promise<GarbageRecurringAgreement[]> {
   const r = await pool.query(`${AGREEMENT_SELECT} WHERE customer_user_id = $1 ORDER BY created_at DESC`, [userId]);
   return r.rows.map(mapAgreement);

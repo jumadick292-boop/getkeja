@@ -5,6 +5,8 @@ interface HttpError extends Error {
   status?: number;
   statusCode?: number;
   type?: string;
+  details?: unknown;
+  code?: string;
 }
 
 type RequestWithLogger = Request & { log?: Logger };
@@ -36,7 +38,8 @@ export const errorHandler: ErrorRequestHandler = (err, req, res, next) => {
   res.status(status).json({
     success: false,
     message: resolveMessage(status, error),
-    code: resolveCode(status, error),
+    code: error?.code ?? resolveCode(status, error),
+    ...(error?.details !== undefined ? { details: error.details } : {}),
   });
 };
 

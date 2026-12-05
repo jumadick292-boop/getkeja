@@ -2,8 +2,8 @@ library features.property_management.data.repositories.property_repository_impl;
 
 import 'package:get_keja_mobile/core/api/api_client.dart';
 import 'package:get_keja_mobile/core/errors/app_exceptions.dart';
+import 'package:get_keja_mobile/features/property_management/data/datasources/inventory_remote_datasource.dart';
 import 'package:get_keja_mobile/features/property_management/data/datasources/property_remote_datasource.dart';
-import 'package:get_keja_mobile/features/property_management/data/models/property_model.dart';
 import 'package:get_keja_mobile/features/property_management/domain/entities/property.dart';
 import 'package:get_keja_mobile/features/property_management/domain/repositories/property_repository.dart';
 
@@ -11,6 +11,16 @@ class PropertyRepositoryImpl implements PropertyRepository {
   PropertyRepositoryImpl(this._remoteDataSource);
 
   final PropertyRemoteDataSource _remoteDataSource;
+
+  /// Exposes the underlying datasource for classification metadata (Task 15.1).
+  PropertyRemoteDataSource get remoteDataSource => _remoteDataSource;
+
+  /// Shares the configured Dio with the inventory datasource (pricing).
+  late final InventoryRemoteDataSource _inventoryDataSource =
+      InventoryRemoteDataSource(_remoteDataSource.dio);
+
+  @override
+  Future<Map<String, dynamic>> getClassification() => _remoteDataSource.getClassification();
 
   factory PropertyRepositoryImpl.fromApiClient(ApiClient apiClient) {
     return PropertyRepositoryImpl(PropertyRemoteDataSource(apiClient.dio));
@@ -58,6 +68,17 @@ class PropertyRepositoryImpl implements PropertyRepository {
     String? country,
     int? totalUnits,
     String? status,
+    double? latitude,
+    double? longitude,
+    String? listingIntent,
+    String? marketCategory,
+    String? propertyTypeKey,
+    String? intendedAudience,
+    Map<String, dynamic>? residentialDetails,
+    Map<String, dynamic>? commercialDetails,
+    Map<String, dynamic>? studentDetails,
+    Map<String, dynamic>? shortStayDetails,
+    Map<String, dynamic>? landDetails,
   }) async {
     try {
       return await _remoteDataSource.createProperty(
@@ -70,6 +91,17 @@ class PropertyRepositoryImpl implements PropertyRepository {
         country: country,
         totalUnits: totalUnits,
         status: status,
+        latitude: latitude,
+        longitude: longitude,
+        listingIntent: listingIntent,
+        marketCategory: marketCategory,
+        propertyTypeKey: propertyTypeKey,
+        intendedAudience: intendedAudience,
+        residentialDetails: residentialDetails,
+        commercialDetails: commercialDetails,
+        studentDetails: studentDetails,
+        shortStayDetails: shortStayDetails,
+        landDetails: landDetails,
       );
     } on AppException {
       rethrow;
@@ -93,6 +125,17 @@ class PropertyRepositoryImpl implements PropertyRepository {
     String? county,
     String? country,
     int? totalUnits,
+    double? latitude,
+    double? longitude,
+    String? listingIntent,
+    String? marketCategory,
+    String? propertyTypeKey,
+    String? intendedAudience,
+    Map<String, dynamic>? residentialDetails,
+    Map<String, dynamic>? commercialDetails,
+    Map<String, dynamic>? studentDetails,
+    Map<String, dynamic>? shortStayDetails,
+    Map<String, dynamic>? landDetails,
   }) async {
     try {
       return await _remoteDataSource.updateProperty(
@@ -106,6 +149,17 @@ class PropertyRepositoryImpl implements PropertyRepository {
         county: county,
         country: country,
         totalUnits: totalUnits,
+        latitude: latitude,
+        longitude: longitude,
+        listingIntent: listingIntent,
+        marketCategory: marketCategory,
+        propertyTypeKey: propertyTypeKey,
+        intendedAudience: intendedAudience,
+        residentialDetails: residentialDetails,
+        commercialDetails: commercialDetails,
+        studentDetails: studentDetails,
+        shortStayDetails: shortStayDetails,
+        landDetails: landDetails,
       );
     } on AppException {
       rethrow;
@@ -261,6 +315,254 @@ class PropertyRepositoryImpl implements PropertyRepository {
   }
 
   @override
+  Future<List<Map<String, dynamic>>> getPropertyPricing(String propertyId) async {
+    try {
+      return await _inventoryDataSource.getPricing(propertyId);
+    } on AppException {
+      rethrow;
+    } catch (error) {
+      throw ServerException(
+        message: 'Failed to load pricing',
+        originalError: error,
+      );
+    }
+  }
+
+  @override
+  Future<Map<String, dynamic>> createPricing({
+    required String propertyId,
+    required String subjectType,
+    String? subjectId,
+    required String listingIntent,
+    required num amount,
+    String currency = 'KES',
+    required String priceBasis,
+    required String priceFrequency,
+    bool negotiable = false,
+    List<Map<String, dynamic>>? charges,
+    Map<String, dynamic>? utilities,
+    String? notes,
+  }) async {
+    try {
+      return await _inventoryDataSource.createPricing(
+        propertyId: propertyId,
+        subjectType: subjectType,
+        subjectId: subjectId,
+        listingIntent: listingIntent,
+        amount: amount,
+        currency: currency,
+        priceBasis: priceBasis,
+        priceFrequency: priceFrequency,
+        negotiable: negotiable,
+        charges: charges,
+        utilities: utilities,
+        notes: notes,
+      );
+    } on AppException {
+      rethrow;
+    } catch (error) {
+      throw ServerException(
+        message: 'Failed to create pricing',
+        originalError: error,
+      );
+    }
+  }
+
+  @override
+  Future<Map<String, dynamic>> updatePricing(
+    String pricingId, {
+    num? amount,
+    String? priceBasis,
+    String? priceFrequency,
+    bool? negotiable,
+    List<Map<String, dynamic>>? charges,
+    Map<String, dynamic>? utilities,
+    String? status,
+  }) async {
+    try {
+      return await _inventoryDataSource.updatePricing(
+        pricingId,
+        amount: amount,
+        priceBasis: priceBasis,
+        priceFrequency: priceFrequency,
+        negotiable: negotiable,
+        charges: charges,
+        utilities: utilities,
+        status: status,
+      );
+    } on AppException {
+      rethrow;
+    } catch (error) {
+      throw ServerException(
+        message: 'Failed to update pricing',
+        originalError: error,
+      );
+    }
+  }
+
+  @override
+  Future<void> deletePricing(String pricingId) async {
+    try {
+      await _inventoryDataSource.deletePricing(pricingId);
+    } on AppException {
+      rethrow;
+    } catch (error) {
+      throw ServerException(
+        message: 'Failed to delete pricing',
+        originalError: error,
+      );
+    }
+  }
+
+  @override
+  Future<String?> resolveInventoryUnitId({
+    required String propertyId,
+    required String rmsUnitId,
+  }) async {
+    try {
+      final overview = await _inventoryDataSource.getInventory(propertyId);
+      for (final unit in overview.units) {
+        if (unit.rmsUnitId == rmsUnitId) return unit.id;
+      }
+      return null;
+    } on AppException {
+      rethrow;
+    } catch (error) {
+      throw ServerException(
+        message: 'Failed to resolve inventory unit',
+        originalError: error,
+      );
+    }
+  }
+
+  @override
+  Future<Map<String, dynamic>> createStudentRoom({
+    required String propertyId,
+    String? unitId,
+    String? roomNumber,
+    String? block,
+    int? floorNumber,
+    required String occupancyType,
+    required int maxOccupancy,
+    required int totalBeds,
+    required int availableBeds,
+    required int occupiedBeds,
+    required int reservedBeds,
+    double? pricePerRoom,
+    double? pricePerBed,
+    required String priceUnit,
+    required String priceFrequency,
+    String? currency,
+    Map<String, dynamic>? characteristics,
+  }) async {
+    try {
+      return await _remoteDataSource.createStudentRoom(
+        propertyId: propertyId,
+        unitId: unitId,
+        roomNumber: roomNumber,
+        block: block,
+        floorNumber: floorNumber,
+        occupancyType: occupancyType,
+        maxOccupancy: maxOccupancy,
+        totalBeds: totalBeds,
+        availableBeds: availableBeds,
+        occupiedBeds: occupiedBeds,
+        reservedBeds: reservedBeds,
+        pricePerRoom: pricePerRoom,
+        pricePerBed: pricePerBed,
+        priceUnit: priceUnit,
+        priceFrequency: priceFrequency,
+        currency: currency,
+        characteristics: characteristics,
+      );
+    } on AppException {
+      rethrow;
+    } catch (error) {
+      throw ServerException(message: 'Failed to create room', originalError: error);
+    }
+  }
+
+  @override
+  Future<Map<String, dynamic>> createStudentBed({
+    required String roomId,
+    String? label,
+    String? bedType,
+    required String status,
+    double? price,
+    String? priceUnit,
+    String? occupantRef,
+  }) async {
+    try {
+      return await _remoteDataSource.createStudentBed(
+        roomId: roomId,
+        label: label,
+        bedType: bedType,
+        status: status,
+        price: price,
+        priceUnit: priceUnit,
+        occupantRef: occupantRef,
+      );
+    } on AppException {
+      rethrow;
+    } catch (error) {
+      throw ServerException(message: 'Failed to create bed', originalError: error);
+    }
+  }
+
+  @override
+  Future<Map<String, dynamic>> getStudentInventory(String propertyId) async {
+    try {
+      return await _remoteDataSource.getStudentInventory(propertyId);
+    } on AppException {
+      rethrow;
+    } catch (error) {
+      throw ServerException(message: 'Failed to load inventory', originalError: error);
+    }
+  }
+
+  @override
+  Future<List<Map<String, dynamic>>> getStudentBeds({
+    String? propertyId,
+    String? roomId,
+  }) async {
+    try {
+      return await _remoteDataSource.getStudentBeds(
+        propertyId: propertyId,
+        roomId: roomId,
+      );
+    } on AppException {
+      rethrow;
+    } catch (error) {
+      throw ServerException(message: 'Failed to load beds', originalError: error);
+    }
+  }
+
+  @override
+  Future<Map<String, dynamic>> createShortStayAvailability({
+    required String propertyId,
+    String? unitId,
+    required String startDate,
+    required String endDate,
+    required String status,
+    String? note,
+  }) async {
+    try {
+      return await _remoteDataSource.createShortStayAvailability(
+        propertyId: propertyId,
+        unitId: unitId,
+        startDate: startDate,
+        endDate: endDate,
+        status: status,
+        note: note,
+      );
+    } on AppException {
+      rethrow;
+    } catch (error) {
+      throw ServerException(message: 'Failed to create availability', originalError: error);
+    }
+  }
+
+  @override
   Future<List<PropertyListing>> getListings({
     String? propertyId,
     String? status,
@@ -304,6 +606,8 @@ class PropertyRepositoryImpl implements PropertyRepository {
     double? rentAmount,
     double? depositAmount,
     String? unitId,
+    String? studentRoomId,
+    String? studentBedId,
     String? description,
     DateTime? availableFrom,
     bool? furnished,
@@ -317,6 +621,8 @@ class PropertyRepositoryImpl implements PropertyRepository {
         rentAmount: rentAmount,
         depositAmount: depositAmount,
         unitId: unitId,
+        studentRoomId: studentRoomId,
+        studentBedId: studentBedId,
         description: description,
         availableFrom: availableFrom,
         furnished: furnished,
@@ -328,6 +634,52 @@ class PropertyRepositoryImpl implements PropertyRepository {
     } catch (error) {
       throw ServerException(
         message: 'Failed to create listing',
+        originalError: error,
+      );
+    }
+  }
+
+  @override
+  Future<PropertyListing> updateListing({
+    required String listingId,
+    String? unitId,
+    String? studentRoomId,
+    String? studentBedId,
+    String? title,
+    String? description,
+    double? rentAmount,
+    double? depositAmount,
+    DateTime? availableFrom,
+    bool? furnished,
+    String? petPolicy,
+    bool? smokingAllowed,
+    bool clearUnit = false,
+    bool clearRoom = false,
+    bool clearBed = false,
+  }) async {
+    try {
+      return await _remoteDataSource.updateListing(
+        listingId: listingId,
+        unitId: unitId,
+        studentRoomId: studentRoomId,
+        studentBedId: studentBedId,
+        title: title,
+        description: description,
+        rentAmount: rentAmount,
+        depositAmount: depositAmount,
+        availableFrom: availableFrom,
+        furnished: furnished,
+        petPolicy: petPolicy,
+        smokingAllowed: smokingAllowed,
+        clearUnit: clearUnit,
+        clearRoom: clearRoom,
+        clearBed: clearBed,
+      );
+    } on AppException {
+      rethrow;
+    } catch (error) {
+      throw ServerException(
+        message: 'Failed to update listing',
         originalError: error,
       );
     }
@@ -475,6 +827,104 @@ class PropertyRepositoryImpl implements PropertyRepository {
   }
 
   @override
+  Future<List<PropertyMedia>> getPropertyMedia(String propertyId) async {
+    try {
+      return await _remoteDataSource.getPropertyMedia(propertyId);
+    } on AppException {
+      rethrow;
+    } catch (error) {
+      throw ServerException(
+        message: 'Failed to load property media',
+        originalError: error,
+      );
+    }
+  }
+
+  @override
+  Future<List<PropertyMedia>> uploadPropertyImages({
+    required String propertyId,
+    required List<String> filePaths,
+  }) async {
+    try {
+      return await _remoteDataSource.uploadPropertyImages(
+        propertyId: propertyId,
+        filePaths: filePaths,
+      );
+    } on AppException {
+      rethrow;
+    } catch (error) {
+      throw ServerException(
+        message: 'Failed to upload property images',
+        originalError: error,
+      );
+    }
+  }
+
+  @override
+  Future<PropertyMedia> uploadPropertyVideo({
+    required String propertyId,
+    required String filePath,
+  }) async {
+    try {
+      return await _remoteDataSource.uploadPropertyVideo(
+        propertyId: propertyId,
+        filePath: filePath,
+      );
+    } on AppException {
+      rethrow;
+    } catch (error) {
+      throw ServerException(
+        message: 'Failed to upload property video',
+        originalError: error,
+      );
+    }
+  }
+
+  @override
+  Future<PropertyMedia> updatePropertyMedia({
+    required String propertyId,
+    required String mediaId,
+    bool? cover,
+    int? sortOrder,
+  }) async {
+    try {
+      return await _remoteDataSource.updatePropertyMedia(
+        propertyId: propertyId,
+        mediaId: mediaId,
+        cover: cover,
+        sortOrder: sortOrder,
+      );
+    } on AppException {
+      rethrow;
+    } catch (error) {
+      throw ServerException(
+        message: 'Failed to update property media',
+        originalError: error,
+      );
+    }
+  }
+
+  @override
+  Future<void> deletePropertyMedia({
+    required String propertyId,
+    required String mediaId,
+  }) async {
+    try {
+      return await _remoteDataSource.deletePropertyMedia(
+        propertyId: propertyId,
+        mediaId: mediaId,
+      );
+    } on AppException {
+      rethrow;
+    } catch (error) {
+      throw ServerException(
+        message: 'Failed to delete property media',
+        originalError: error,
+      );
+    }
+  }
+
+  @override
   Future<List<SiteVisit>> getSiteVisits({
     String? propertyId,
     String? status,
@@ -594,6 +1044,156 @@ class PropertyRepositoryImpl implements PropertyRepository {
     } catch (error) {
       throw ServerException(
         message: 'Failed to cancel site visit',
+        originalError: error,
+      );
+    }
+  }
+
+  @override
+  Future<SiteVisit> assignSiteVisit({
+    required String visitId,
+    String? assignedToUserId,
+    String? assignmentType,
+    String? reason,
+  }) async {
+    try {
+      return await _remoteDataSource.assignSiteVisit(
+        visitId: visitId,
+        assignedToUserId: assignedToUserId,
+        assignmentType: assignmentType,
+        reason: reason,
+      );
+    } on AppException {
+      rethrow;
+    } catch (error) {
+      throw ServerException(
+        message: 'Failed to assign site visit',
+        originalError: error,
+      );
+    }
+  }
+
+  @override
+  Future<LeasingDashboard> getLeasingDashboard({
+    String? propertyId,
+    String? unitId,
+    String? staffId,
+    String? status,
+  }) async {
+    try {
+      return await _remoteDataSource.getLeasingDashboard(
+        propertyId: propertyId,
+        unitId: unitId,
+        staffId: staffId,
+        status: status,
+      );
+    } on AppException {
+      rethrow;
+    } catch (error) {
+      throw ServerException(
+        message: 'Failed to load leasing dashboard',
+        originalError: error,
+      );
+    }
+  }
+
+  @override
+  Future<List<Map<String, dynamic>>> getAgentAssignedViewings() async {
+    try {
+      return await _remoteDataSource.getAgentAssignedViewings();
+    } on AppException {
+      rethrow;
+    } catch (error) {
+      throw ServerException(
+        message: 'Failed to load agent assigned viewings',
+        originalError: error,
+      );
+    }
+  }
+
+  @override
+  Future<List<Map<String, dynamic>>> getAgentAssignedEnquiries() async {
+    try {
+      return await _remoteDataSource.getAgentAssignedEnquiries();
+    } on AppException {
+      rethrow;
+    } catch (error) {
+      throw ServerException(
+        message: 'Failed to load agent assigned enquiries',
+        originalError: error,
+      );
+    }
+  }
+
+  @override
+  Future<void> completeViewing({
+    required String visitId,
+    String? outcome,
+    String? hostNotes,
+  }) async {
+    try {
+      await _remoteDataSource.completeViewing(
+        visitId: visitId,
+        outcome: outcome,
+        hostNotes: hostNotes,
+      );
+    } on AppException {
+      rethrow;
+    } catch (error) {
+      throw ServerException(
+        message: 'Failed to complete viewing',
+        originalError: error,
+      );
+    }
+  }
+
+  @override
+  Future<void> markNoShow({required String visitId, String? reason}) async {
+    try {
+      await _remoteDataSource.markNoShow(visitId: visitId, reason: reason);
+    } on AppException {
+      rethrow;
+    } catch (error) {
+      throw ServerException(
+        message: 'Failed to mark no-show',
+        originalError: error,
+      );
+    }
+  }
+
+  @override
+  Future<List<Map<String, dynamic>>> getCaretakerAssignedViewings() async {
+    try {
+      return await _remoteDataSource.getCaretakerAssignedViewings();
+    } on AppException {
+      rethrow;
+    } catch (error) {
+      throw ServerException(
+        message: 'Failed to load caretaker assigned viewings',
+        originalError: error,
+      );
+    }
+  }
+
+  @override
+  Future<void> coordinateViewing({
+    required String visitId,
+    bool? attended,
+    String? coordinationOutcome,
+    String? notes,
+  }) async {
+    try {
+      await _remoteDataSource.coordinateViewing(
+        visitId: visitId,
+        attended: attended,
+        coordinationOutcome: coordinationOutcome,
+        notes: notes,
+      );
+    } on AppException {
+      rethrow;
+    } catch (error) {
+      throw ServerException(
+        message: 'Failed to record coordination',
         originalError: error,
       );
     }

@@ -26,6 +26,8 @@ import {
   cleaningCompletionSchema,
   cleaningCustomerConfirmationSchema,
   reportCleaningExceptionSchema,
+  cleaningEvidenceUploadSchema,
+  cleaningAttachmentIdParamsSchema,
 } from './cleaning-operations.schemas.js';
 import {
   listCustomerJobs, getCustomerJob, cancelJob, confirmCompletion, reportException,
@@ -34,7 +36,10 @@ import {
   recordAssessment, createChecklist, updateChecklistItem, addArea, addMaterial,
   decideMaterialProvider, addAttachment, assignStaff, revokeStaff, proposeAmendment,
   submitCompletion,
+  uploadEvidence,
+  getEvidenceDownloadUrl,
 } from './cleaning-operations.controller.js';
+import { receiveVerificationDocument } from '../profile/verification-document-upload.middleware.js';
 
 const jobStaffParams = z.object({ jobId: z.string().uuid(), staffUserId: z.string().uuid() });
 
@@ -50,6 +55,7 @@ export function createCleaningOperationsRouter(): Router {
   router.post('/jobs/:jobId/exceptions', validate(cleaningIdParamsSchema, 'params'), validate(reportCleaningExceptionSchema, 'body'), reportException);
   router.post('/jobs/:jobId/amendments/:amendmentId/decide', validate(cleaningAmendmentIdParamsSchema, 'params'), validate(decideCleaningAmendmentSchema, 'body'), decideAmendment);
   router.post('/jobs/:jobId/materials/:materialId/decide', validate(cleaningMaterialIdParamsSchema, 'params'), validate(cleaningMaterialDecisionSchema, 'body'), decideMaterial);
+  router.get('/jobs/:jobId/attachments/:attachmentId/download-url', validate(cleaningAttachmentIdParamsSchema, 'params'), getEvidenceDownloadUrl);
 
   // ---- Provider ----
   router.post('/provider/jobs', validate(createCleaningJobSchema, 'body'), createJob);
@@ -65,6 +71,7 @@ export function createCleaningOperationsRouter(): Router {
   router.post('/provider/jobs/:jobId/materials', validate(cleaningIdParamsSchema, 'params'), validate(cleaningMaterialSchema, 'body'), addMaterial);
   router.post('/provider/jobs/:jobId/materials/:materialId/decide', validate(cleaningMaterialIdParamsSchema, 'params'), validate(cleaningMaterialDecisionSchema, 'body'), decideMaterialProvider);
   router.post('/provider/jobs/:jobId/attachments', validate(cleaningIdParamsSchema, 'params'), validate(cleaningAttachmentSchema, 'body'), addAttachment);
+  router.post('/provider/jobs/:jobId/evidence', validate(cleaningIdParamsSchema, 'params'), receiveVerificationDocument, validate(cleaningEvidenceUploadSchema), uploadEvidence);
   router.post('/provider/jobs/:jobId/staff', validate(cleaningIdParamsSchema, 'params'), validate(assignCleaningStaffSchema, 'body'), assignStaff);
   router.delete('/provider/jobs/:jobId/staff/:staffUserId', validate(jobStaffParams, 'params'), revokeStaff);
   router.post('/provider/jobs/:jobId/amendments', validate(cleaningIdParamsSchema, 'params'), validate(proposeCleaningAmendmentSchema, 'body'), proposeAmendment);

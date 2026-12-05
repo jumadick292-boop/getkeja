@@ -16,21 +16,20 @@ import '../../features/verification/presentation/pages/email_verification_page.d
 import '../../features/verification/presentation/pages/phone_verification_page.dart';
 import '../../features/mfa/presentation/pages/mfa_enrollment_page.dart';
 import '../../features/mfa/presentation/pages/mfa_challenge_page.dart';
-import '../../features/mfa/presentation/pages/mfa_management_page.dart';
 import '../../features/account_recovery/presentation/pages/account_recovery_page.dart';
 import '../../features/authentication/presentation/state/auth_state.dart';
-import '../../features/profile/presentation/pages/profile_page.dart';
-import '../../features/profile/presentation/pages/profile_management_page.dart';
+import '../../features/authentication/domain/central_management_access.dart';
+import '../../features/authentication/domain/role_context.dart';
 import '../../features/profile/presentation/pages/location_picker_page.dart';
 import '../../features/organizations/presentation/pages/organization_profile_page.dart';
-import '../../features/devices/presentation/pages/devices_page.dart';
-import '../../features/devices/presentation/pages/sessions_page.dart';
 import '../../features/dashboard/presentation/pages/dashboard_page.dart';
+import '../../features/moderation/presentation/pages/moderator_queue_page.dart';
+import '../../features/moderation/presentation/pages/moderator_detail_page.dart';
 import '../../features/property_search/presentation/pages/nearby_properties_page.dart';
 import '../../features/property_search/presentation/pages/location_sharing_page.dart';
 import '../../features/notifications/presentation/pages/notifications_page.dart';
-import '../../features/notifications/presentation/pages/notification_preferences_page.dart';
 import '../../features/messaging/presentation/pages/conversation_page.dart';
+import '../../features/messaging/presentation/pages/messaging_inbox_page.dart';
 import '../../features/home_maintenance/presentation/pages/customer_home_maintenance_jobs_page.dart';
 import '../../features/home_maintenance/presentation/pages/customer_home_maintenance_job_detail_page.dart';
 import '../../features/home_maintenance/presentation/pages/provider_home_maintenance_jobs_page.dart';
@@ -45,17 +44,33 @@ import '../../features/finishing_operations/presentation/pages/customer_finishin
 import '../../features/finishing_operations/presentation/pages/provider_finishing_jobs_page.dart';
 import '../../features/tenancies/presentation/pages/tenancies_page.dart';
 import '../../features/tenancies/presentation/pages/tenancy_detail_page.dart';
+import '../../features/tenancies/presentation/pages/landlord_property_tenancies_page.dart';
+import '../../features/tenancies/presentation/pages/tenant_home_page.dart';
+import '../../features/tenant_lifecycle/presentation/pages/lifecycle_requests_page.dart';
+import '../../features/tenant_lifecycle/presentation/pages/tenant_utilities_page.dart';
+import '../../features/tenant_lifecycle/presentation/pages/tenant_participants_page.dart';
+import '../../features/tenant_lifecycle/presentation/pages/tenant_maintenance_detail_page.dart';
 import '../../features/garbage/presentation/pages/garbage_page.dart';
 import '../../features/maintenance/presentation/pages/maintenance_page.dart';
+import '../../features/maintenance/presentation/pages/landlord_maintenance_page.dart';
+import '../../features/maintenance/presentation/pages/landlord_maintenance_detail_page.dart';
+import '../../features/documents/presentation/property_documents_page.dart';
+import '../../features/operations/presentation/pages/caretaker_maintenance_detail_page.dart';
 import '../../features/payments/presentation/pages/deposits_page.dart';
+import '../../features/payments/presentation/pages/deposit_management_pages.dart';
 import '../../features/payments/presentation/pages/invoice_detail_page.dart';
 import '../../features/payments/presentation/pages/invoice_list_page.dart';
 import '../../features/payments/presentation/pages/payment_method_selection_page.dart';
 import '../../features/payments/presentation/pages/payments_page.dart';
 import '../../features/payments/presentation/pages/receipts_page.dart';
 import '../../features/payments/presentation/pages/statement_page.dart';
+import '../../features/wallet/presentation/wallet_page.dart';
+import '../../features/wallet/presentation/wallet_pages.dart';
 import '../../features/movers/presentation/pages/moving_page.dart';
-import '../../features/provider_platform/presentation/pages/provider_dashboard_page.dart' as unified;
+import '../../features/provider_platform/presentation/pages/provider_dashboard_page.dart'
+    as unified;
+import '../../features/operations/presentation/pages/agent_dashboard_page.dart';
+import '../../features/operations/presentation/pages/caretaker_dashboard_page.dart';
 import '../../features/provider_platform/presentation/pages/provider_reports_page.dart';
 import '../../features/provider_platform/presentation/pages/provider_reviews_page.dart';
 import '../../features/provider_platform/presentation/pages/customer_reviews_page.dart';
@@ -72,6 +87,12 @@ import '../../features/provider/presentation/pages/provider_service_areas_page.d
 import '../../features/provider/presentation/pages/provider_availability_page.dart';
 import '../../features/laundries/presentation/pages/laundry_page.dart';
 import '../../features/marketplace/presentation/pages/marketplace_browse_page.dart';
+import '../../features/marketplace/presentation/pages/marketplace_family_page.dart';
+import '../../features/provider/presentation/pages/provider_discovery_page.dart';
+import '../../features/provider/presentation/pages/provider_public_profile_page.dart';
+import '../../features/provider/presentation/pages/provider_portfolio_video_page.dart';
+import '../../features/provider/presentation/pages/provider_portfolio_image_page.dart';
+import '../../l10n/generated/app_localizations.dart';
 import '../../features/marketplace/presentation/pages/marketplace_request_form_page.dart';
 import '../../features/marketplace/presentation/pages/marketplace_requests_page.dart';
 import '../../features/marketplace/presentation/pages/marketplace_request_detail_page.dart';
@@ -81,6 +102,22 @@ import '../../features/moving/presentation/pages/moving_jobs_page.dart';
 import '../../features/moving/presentation/pages/moving_job_detail_page.dart';
 import '../../features/moving/presentation/pages/provider_moving_jobs_page.dart';
 import '../../features/moving/presentation/pages/provider_moving_job_detail_page.dart';
+import '../../features/moving/presentation/pages/provider_fleet_page.dart';
+import '../../features/moving/presentation/pages/driver_dashboard_page.dart';
+import '../../features/moving/presentation/pages/driver_job_detail_page.dart';
+import '../../features/moving/presentation/pages/driver_change_password_page.dart';
+import '../../features/moving/presentation/pages/driver_compliance_page.dart';
+import '../../features/moving/presentation/pages/provider_driver_compliance_page.dart';
+import '../../features/moving/presentation/pages/moving_marketplace_search_page.dart';
+import '../../features/moving/presentation/pages/provider_marketplace_page.dart';
+import '../../features/moving/presentation/pages/moving_invoices_page.dart';
+import '../../features/moving/presentation/pages/moving_invoice_detail_page.dart';
+import '../../features/moving/presentation/pages/provider_accepted_quotations_page.dart';
+import '../../features/moving/presentation/pages/moving_request_wizard_page.dart';
+import '../../features/moving/presentation/pages/moving_quotation_inbox_page.dart';
+import '../../features/moving/presentation/pages/moving_quotation_detail_page.dart';
+import '../../features/moving/presentation/pages/moving_quotation_comparison_page.dart';
+import '../../features/moving/presentation/pages/moving_quotation_history_page.dart';
 import '../../features/garbage/presentation/pages/garbage_jobs_page.dart';
 import '../../features/garbage/presentation/pages/garbage_job_detail_page.dart';
 import '../../features/garbage/presentation/pages/provider_garbage_jobs_page.dart';
@@ -92,6 +129,12 @@ import '../../features/laundry/presentation/pages/provider_laundry_order_detail_
 import '../../features/scheduling/presentation/pages/provider_calendar_page.dart';
 import '../../features/scheduling/presentation/pages/customer_appointments_page.dart';
 import '../../features/account/presentation/pages/account_overview_page.dart';
+import '../../features/account/sections/profile/profile_page.dart';
+import '../../features/account/sections/profile/profile_management_page.dart';
+import '../../features/account/sections/security/mfa_management_page.dart';
+import '../../features/account/sections/security/devices_page.dart';
+import '../../features/account/sections/security/sessions_page.dart';
+import '../../features/account/sections/preferences/notification_preferences_page.dart';
 import '../../features/account/sections/personal_information/personal_information_page.dart';
 import '../../features/account/sections/login_methods/login_methods_page.dart';
 import '../../features/account/sections/connected_accounts/connected_accounts_page.dart';
@@ -100,12 +143,17 @@ import '../../features/account/sections/privacy/privacy_page.dart';
 import '../../features/account/sections/preferences/preferences_page.dart';
 import '../../features/account/sections/account_status/account_status_page.dart';
 import '../../features/account/sections/organization_access/organization_access_page.dart';
+import '../../features/account/sections/roles/roles_and_profiles_page.dart';
+import '../../features/account/sections/support/help_support_page.dart';
 import '../../features/organizations/presentation/pages/create_organisation_page.dart';
 import '../../features/organizations/presentation/pages/organisation_detail_page.dart';
 import '../../features/organizations/presentation/pages/organisations_page.dart';
 import '../../features/property_management/presentation/pages/create_enquiry_page.dart';
 import '../../features/property_management/presentation/pages/create_listing_page.dart';
+import '../../features/property_management/presentation/pages/edit_listing_page.dart';
 import '../../features/property_management/presentation/pages/create_property_page.dart';
+import '../../features/property_management/presentation/pages/property_edit_page.dart';
+import '../../features/property_management/domain/property_form_sections.dart';
 import '../../features/property_management/presentation/pages/enquiries_page.dart';
 import '../../features/property_management/presentation/pages/landlord_dashboard_page.dart';
 import '../../features/property_management/presentation/pages/landlord_proposals_page.dart';
@@ -116,10 +164,47 @@ import '../../features/billing/presentation/pages/billing_schedules_page.dart';
 import '../../features/billing/presentation/pages/create_billing_schedule_page.dart';
 import '../../features/billing/presentation/pages/billing_schedule_detail_page.dart';
 import '../../features/billing/presentation/pages/landlord_invoices_page.dart';
+import '../../features/billing/presentation/pages/landlord_finance_page.dart';
+import '../../features/billing/presentation/pages/invoice_ledger_detail_page.dart';
+import '../../features/reconciliation/presentation/pages/reconciliation_admin_page.dart';
+import '../../features/reconciliation/presentation/pages/receipts_list_page.dart';
+import '../../features/reconciliation/presentation/pages/receipt_detail_page.dart';
+import '../../features/arrears/presentation/pages/arrears_dashboard_page.dart';
+import '../../features/arrears/presentation/pages/my_arrears_page.dart';
+import '../../features/arrears/presentation/pages/arrears_invoice_detail_page.dart';
+import '../../features/expenses/presentation/pages/expenses_dashboard_page.dart';
+import '../../features/expenses/presentation/pages/expense_detail_page.dart';
+import '../../features/expenses/presentation/pages/create_expense_page.dart';
+import '../../features/statements/presentation/pages/statements_dashboard_page.dart';
+import '../../features/statements/presentation/pages/statement_period_page.dart';
+import '../../features/statements/presentation/pages/statement_detail_page.dart';
+import '../../features/statements/presentation/pages/statement_transactions_page.dart';
+import '../../features/statements/presentation/pages/statement_history_page.dart';
+import '../../features/utilities/presentation/pages/utilities_dashboard_page.dart';
+import '../../features/utilities/presentation/pages/utility_config_form_page.dart';
+import '../../features/utilities/presentation/pages/providers_page.dart';
+import '../../features/utilities/presentation/pages/accounts_page.dart';
+import '../../features/utilities/presentation/pages/tariffs_page.dart';
+import '../../features/utilities/presentation/pages/meters_page.dart';
+import '../../features/utilities/presentation/pages/meter_readings_page.dart';
+import '../../features/utilities/presentation/pages/groups_page.dart';
 import '../../features/property_management/presentation/pages/listings_page.dart';
 import '../../features/property_management/presentation/pages/properties_page.dart';
 import '../../features/property_management/presentation/pages/property_detail_page.dart';
+import '../../features/property_management/presentation/pages/property_inventory_page.dart';
+import '../../features/property_management/presentation/pages/property_pricing_page.dart';
+import '../../features/property_management/presentation/pages/property_media_page.dart';
+import '../../features/property_management/presentation/pages/leasing_dashboard_page.dart';
+import '../../features/property_management/presentation/pages/agent_dashboard_page.dart'
+    as pm_agent;
+import '../../features/property_management/presentation/pages/agent_viewing_detail_page.dart'
+    as pm_agent_detail;
+import '../../features/property_management/presentation/pages/caretaker_dashboard_page.dart'
+    as pm_caretaker;
+import '../../features/property_management/presentation/pages/caretaker_viewing_coordination_page.dart'
+    as pm_caretaker_coord;
 import '../../features/house_seeker/presentation/pages/house_seeker_home_page.dart';
+import '../../features/house_seeker/presentation/pages/house_seeker_map_page.dart';
 import '../../features/house_seeker/presentation/pages/house_seeker_search_page.dart';
 import '../../features/house_seeker/presentation/pages/house_seeker_listing_detail_page.dart';
 import '../../features/house_seeker/presentation/pages/house_seeker_saved_page.dart';
@@ -136,6 +221,15 @@ import '../../features/rental_applications/presentation/application_review_page.
 import '../../features/house_seeker/presentation/pages/house_seeker_saved_searches_page.dart';
 import '../../features/house_seeker/presentation/pages/house_seeker_preferences_page.dart';
 import '../../features/house_seeker/presentation/pages/house_seeker_compare_page.dart';
+
+String _homeRouteForUser(AuthUser? user) {
+  return centralManagementHomeRoute(user?.permissions ?? const <String>[]) ??
+      homeRouteForAccount(
+        roles: user?.roles ?? const <String>[],
+        registrationType: user?.registrationType,
+        activeContext: user?.activeContext,
+      );
+}
 
 final routerProvider = Provider<GoRouter>((ref) {
   return GoRouter(
@@ -272,7 +366,7 @@ final routerProvider = Provider<GoRouter>((ref) {
       GoRoute(
         path: '/mfa/manage',
         name: 'mfa-management',
-        builder: (context, state) => const MfaManagementPage(),
+        redirect: (context, state) => '/account/security/mfa',
       ),
       GoRoute(
         path: '/account-recovery',
@@ -292,6 +386,95 @@ final routerProvider = Provider<GoRouter>((ref) {
             return '/sign-in';
           }
           return null;
+        },
+      ),
+      GoRoute(
+        path: centralManagementRoute,
+        name: 'central-management',
+        redirect: (context, state) {
+          final authState = ref.read(authNotifierProvider);
+          if (!authState.isAuthenticated) return '/sign-in';
+          return centralManagementHomeRoute(
+                authState.user?.permissions ?? const <String>[],
+              ) ??
+              _homeRouteForUser(authState.user);
+        },
+      ),
+      GoRoute(
+        path: centralModerationRoute,
+        name: 'central-moderation-queue',
+        builder: (context, state) => const ModeratorQueuePage(),
+        redirect: (context, state) {
+          final authState = ref.read(authNotifierProvider);
+          if (!authState.isAuthenticated) return '/sign-in';
+          if (!canAccessCentralManagementRoute(
+            authState.user?.permissions ?? const <String>[],
+            state.matchedLocation,
+          )) {
+            return _homeRouteForUser(authState.user);
+          }
+          return null;
+        },
+      ),
+      GoRoute(
+        path: '$centralModerationRoute/listings/:listingId',
+        name: 'central-moderation-detail',
+        builder: (context, state) =>
+            ModeratorDetailPage(listingId: state.pathParameters['listingId']!),
+        redirect: (context, state) {
+          final authState = ref.read(authNotifierProvider);
+          if (!authState.isAuthenticated) return '/sign-in';
+          if (!canAccessCentralManagementRoute(
+            authState.user?.permissions ?? const <String>[],
+            state.matchedLocation,
+          )) {
+            return _homeRouteForUser(authState.user);
+          }
+          return null;
+        },
+      ),
+      GoRoute(
+        path: '/moderator',
+        redirect: (context, state) {
+          final authState = ref.read(authNotifierProvider);
+          if (!authState.isAuthenticated) return '/sign-in';
+          if (!canAccessCentralManagementRoute(
+            authState.user?.permissions ?? const <String>[],
+            centralModerationRoute,
+          )) {
+            return _homeRouteForUser(authState.user);
+          }
+          return centralModerationRoute;
+        },
+      ),
+      GoRoute(
+        path: '/moderator/dashboard',
+        redirect: (context, state) {
+          final authState = ref.read(authNotifierProvider);
+          if (!authState.isAuthenticated) return '/sign-in';
+          if (!canAccessCentralManagementRoute(
+            authState.user?.permissions ?? const <String>[],
+            centralModerationRoute,
+          )) {
+            return _homeRouteForUser(authState.user);
+          }
+          return centralModerationRoute;
+        },
+      ),
+      GoRoute(
+        path: '/moderator/listings/:listingId',
+        redirect: (context, state) {
+          final authState = ref.read(authNotifierProvider);
+          if (!authState.isAuthenticated) return '/sign-in';
+          final target =
+              '$centralModerationRoute/listings/${state.pathParameters['listingId']}';
+          if (!canAccessCentralManagementRoute(
+            authState.user?.permissions ?? const <String>[],
+            target,
+          )) {
+            return _homeRouteForUser(authState.user);
+          }
+          return target;
         },
       ),
       GoRoute(
@@ -318,10 +501,18 @@ final routerProvider = Provider<GoRouter>((ref) {
         },
       ),
       GoRoute(
+        path: '/messages',
+        name: 'messages-inbox',
+        builder: (context, state) => const MessagingInboxPage(),
+        redirect: (context, state) =>
+            ref.read(authNotifierProvider).isAuthenticated ? null : '/sign-in',
+      ),
+      GoRoute(
         path: '/messaging/conversations/:conversationId',
         name: 'messaging-conversation',
         builder: (context, state) => ConversationPage(
           conversationId: state.pathParameters['conversationId']!,
+          subject: state.extra as String?,
         ),
         redirect: (context, state) {
           final authState = ref.read(authNotifierProvider);
@@ -334,21 +525,15 @@ final routerProvider = Provider<GoRouter>((ref) {
       GoRoute(
         path: '/notifications/preferences',
         name: 'notification-preferences',
-        builder: (context, state) => const NotificationPreferencesPage(),
-        redirect: (context, state) {
-          final authState = ref.read(authNotifierProvider);
-          if (!authState.isAuthenticated) {
-            return '/sign-in';
-          }
-          return null;
-        },
+        redirect: (context, state) => '/account/preferences/notifications',
       ),
       GoRoute(
         path: '/home-maintenance/jobs',
         name: 'home-maintenance-jobs',
         builder: (context, state) => const CustomerHomeMaintenanceJobsPage(),
         redirect: (context, state) {
-          if (!ref.read(authNotifierProvider).isAuthenticated) return '/sign-in';
+          if (!ref.read(authNotifierProvider).isAuthenticated)
+            return '/sign-in';
           return null;
         },
       ),
@@ -359,7 +544,8 @@ final routerProvider = Provider<GoRouter>((ref) {
           jobId: state.pathParameters['jobId']!,
         ),
         redirect: (context, state) {
-          if (!ref.read(authNotifierProvider).isAuthenticated) return '/sign-in';
+          if (!ref.read(authNotifierProvider).isAuthenticated)
+            return '/sign-in';
           return null;
         },
       ),
@@ -368,7 +554,8 @@ final routerProvider = Provider<GoRouter>((ref) {
         name: 'provider-home-maintenance-jobs',
         builder: (context, state) => const ProviderHomeMaintenanceJobsPage(),
         redirect: (context, state) {
-          if (!ref.read(authNotifierProvider).isAuthenticated) return '/sign-in';
+          if (!ref.read(authNotifierProvider).isAuthenticated)
+            return '/sign-in';
           return null;
         },
       ),
@@ -379,7 +566,8 @@ final routerProvider = Provider<GoRouter>((ref) {
           jobId: state.pathParameters['jobId']!,
         ),
         redirect: (context, state) {
-          if (!ref.read(authNotifierProvider).isAuthenticated) return '/sign-in';
+          if (!ref.read(authNotifierProvider).isAuthenticated)
+            return '/sign-in';
           return null;
         },
       ),
@@ -388,7 +576,8 @@ final routerProvider = Provider<GoRouter>((ref) {
         name: 'cleaning-operations-jobs',
         builder: (context, state) => const CustomerCleaningJobsPage(),
         redirect: (context, state) {
-          if (!ref.read(authNotifierProvider).isAuthenticated) return '/sign-in';
+          if (!ref.read(authNotifierProvider).isAuthenticated)
+            return '/sign-in';
           return null;
         },
       ),
@@ -399,7 +588,8 @@ final routerProvider = Provider<GoRouter>((ref) {
           jobId: state.pathParameters['jobId']!,
         ),
         redirect: (context, state) {
-          if (!ref.read(authNotifierProvider).isAuthenticated) return '/sign-in';
+          if (!ref.read(authNotifierProvider).isAuthenticated)
+            return '/sign-in';
           return null;
         },
       ),
@@ -408,7 +598,8 @@ final routerProvider = Provider<GoRouter>((ref) {
         name: 'provider-cleaning-operations-jobs',
         builder: (context, state) => const ProviderCleaningJobsPage(),
         redirect: (context, state) {
-          if (!ref.read(authNotifierProvider).isAuthenticated) return '/sign-in';
+          if (!ref.read(authNotifierProvider).isAuthenticated)
+            return '/sign-in';
           return null;
         },
       ),
@@ -419,7 +610,8 @@ final routerProvider = Provider<GoRouter>((ref) {
           jobId: state.pathParameters['jobId']!,
         ),
         redirect: (context, state) {
-          if (!ref.read(authNotifierProvider).isAuthenticated) return '/sign-in';
+          if (!ref.read(authNotifierProvider).isAuthenticated)
+            return '/sign-in';
           return null;
         },
       ),
@@ -428,7 +620,8 @@ final routerProvider = Provider<GoRouter>((ref) {
         name: 'installation-operations-jobs',
         builder: (context, state) => const CustomerInstallationJobsPage(),
         redirect: (context, state) {
-          if (!ref.read(authNotifierProvider).isAuthenticated) return '/sign-in';
+          if (!ref.read(authNotifierProvider).isAuthenticated)
+            return '/sign-in';
           return null;
         },
       ),
@@ -439,7 +632,8 @@ final routerProvider = Provider<GoRouter>((ref) {
           jobId: state.pathParameters['jobId']!,
         ),
         redirect: (context, state) {
-          if (!ref.read(authNotifierProvider).isAuthenticated) return '/sign-in';
+          if (!ref.read(authNotifierProvider).isAuthenticated)
+            return '/sign-in';
           return null;
         },
       ),
@@ -448,7 +642,8 @@ final routerProvider = Provider<GoRouter>((ref) {
         name: 'provider-installation-operations-jobs',
         builder: (context, state) => const ProviderInstallationJobsPage(),
         redirect: (context, state) {
-          if (!ref.read(authNotifierProvider).isAuthenticated) return '/sign-in';
+          if (!ref.read(authNotifierProvider).isAuthenticated)
+            return '/sign-in';
           return null;
         },
       ),
@@ -459,7 +654,8 @@ final routerProvider = Provider<GoRouter>((ref) {
           jobId: state.pathParameters['jobId']!,
         ),
         redirect: (context, state) {
-          if (!ref.read(authNotifierProvider).isAuthenticated) return '/sign-in';
+          if (!ref.read(authNotifierProvider).isAuthenticated)
+            return '/sign-in';
           return null;
         },
       ),
@@ -468,7 +664,8 @@ final routerProvider = Provider<GoRouter>((ref) {
         name: 'finishing-operations-jobs',
         builder: (context, state) => const CustomerFinishingJobsPage(),
         redirect: (context, state) {
-          if (!ref.read(authNotifierProvider).isAuthenticated) return '/sign-in';
+          if (!ref.read(authNotifierProvider).isAuthenticated)
+            return '/sign-in';
           return null;
         },
       ),
@@ -479,7 +676,8 @@ final routerProvider = Provider<GoRouter>((ref) {
           jobId: state.pathParameters['jobId']!,
         ),
         redirect: (context, state) {
-          if (!ref.read(authNotifierProvider).isAuthenticated) return '/sign-in';
+          if (!ref.read(authNotifierProvider).isAuthenticated)
+            return '/sign-in';
           return null;
         },
       ),
@@ -488,7 +686,8 @@ final routerProvider = Provider<GoRouter>((ref) {
         name: 'provider-finishing-operations-jobs',
         builder: (context, state) => const ProviderFinishingJobsPage(),
         redirect: (context, state) {
-          if (!ref.read(authNotifierProvider).isAuthenticated) return '/sign-in';
+          if (!ref.read(authNotifierProvider).isAuthenticated)
+            return '/sign-in';
           return null;
         },
       ),
@@ -499,45 +698,46 @@ final routerProvider = Provider<GoRouter>((ref) {
           jobId: state.pathParameters['jobId']!,
         ),
         redirect: (context, state) {
-          if (!ref.read(authNotifierProvider).isAuthenticated) return '/sign-in';
+          if (!ref.read(authNotifierProvider).isAuthenticated)
+            return '/sign-in';
           return null;
         },
       ),
       GoRoute(
         path: '/profile',
         name: 'profile',
-        builder: (context, state) => const ProfilePage(),
-        redirect: (context, state) {
-          final authState = ref.read(authNotifierProvider);
-          if (!authState.isAuthenticated) {
-            return '/sign-in';
-          }
-          return null;
-        },
+        redirect: (context, state) => '/account/profile',
       ),
       GoRoute(
         path: '/profile/manage',
         name: 'profile-manage',
-        builder: (context, state) => const ProfileManagementPage(),
-        redirect: (context, state) {
-          final authState = ref.read(authNotifierProvider);
-          if (!authState.isAuthenticated) return '/sign-in';
-          return null;
-        },
+        redirect: (context, state) => '/account/profile/manage',
       ),
       GoRoute(
         path: '/profile/personal/edit',
         name: 'profile-personal-edit',
-        builder: (context, state) => const PersonalProfileEditorPage(),
-        redirect: (context, state) {
-          final authState = ref.read(authNotifierProvider);
-          if (!authState.isAuthenticated) return '/sign-in';
-          return null;
-        },
+        redirect: (context, state) => '/account/profile/personal/edit',
       ),
       GoRoute(
         path: '/profile/manage/edit',
         name: 'profile-edit',
+        builder: (context, state) {
+          final extra = state.extra as Map<String, Object?>? ?? const {};
+          final profile = extra['profile'];
+          return ProfileEditorPage(
+            category: extra['category'] as String?,
+            profile: profile is Map<String, Object?> ? profile : null,
+          );
+        },
+        redirect: (context, state) {
+          if (!ref.read(authNotifierProvider).isAuthenticated)
+            return '/sign-in';
+          return null;
+        },
+      ),
+      GoRoute(
+        path: '/account/profile/manage/edit',
+        name: 'account-profile-edit',
         builder: (context, state) {
           final extra = state.extra as Map<String, Object?>? ?? const {};
           final profile = extra['profile'];
@@ -575,26 +775,12 @@ final routerProvider = Provider<GoRouter>((ref) {
       GoRoute(
         path: '/devices',
         name: 'devices',
-        builder: (context, state) => const DevicesPage(),
-        redirect: (context, state) {
-          final authState = ref.read(authNotifierProvider);
-          if (!authState.isAuthenticated) {
-            return '/sign-in';
-          }
-          return null;
-        },
+        redirect: (context, state) => '/account/security/devices',
       ),
       GoRoute(
         path: '/sessions',
         name: 'sessions',
-        builder: (context, state) => const SessionsPage(),
-        redirect: (context, state) {
-          final authState = ref.read(authNotifierProvider);
-          if (!authState.isAuthenticated) {
-            return '/sign-in';
-          }
-          return null;
-        },
+        redirect: (context, state) => '/account/security/sessions',
       ),
       // Account routes
       GoRoute(
@@ -606,6 +792,76 @@ final routerProvider = Provider<GoRouter>((ref) {
           if (!authState.isAuthenticated) {
             return '/sign-in';
           }
+          return null;
+        },
+      ),
+      GoRoute(
+        path: '/account/profile',
+        name: 'account-profile',
+        builder: (context, state) => const ProfilePage(),
+        redirect: (context, state) {
+          if (!ref.read(authNotifierProvider).isAuthenticated)
+            return '/sign-in';
+          return null;
+        },
+      ),
+      GoRoute(
+        path: '/account/profile/manage',
+        name: 'account-profile-management',
+        builder: (context, state) => const ProfileManagementPage(),
+        redirect: (context, state) {
+          if (!ref.read(authNotifierProvider).isAuthenticated)
+            return '/sign-in';
+          return null;
+        },
+      ),
+      GoRoute(
+        path: '/account/profile/personal/edit',
+        name: 'account-profile-personal-edit',
+        builder: (context, state) => const PersonalProfileEditorPage(),
+        redirect: (context, state) {
+          if (!ref.read(authNotifierProvider).isAuthenticated)
+            return '/sign-in';
+          return null;
+        },
+      ),
+      GoRoute(
+        path: '/account/security/mfa',
+        name: 'account-mfa-management',
+        builder: (context, state) => const MfaManagementPage(),
+        redirect: (context, state) {
+          if (!ref.read(authNotifierProvider).isAuthenticated)
+            return '/sign-in';
+          return null;
+        },
+      ),
+      GoRoute(
+        path: '/account/security/devices',
+        name: 'account-devices',
+        builder: (context, state) => const DevicesPage(),
+        redirect: (context, state) {
+          if (!ref.read(authNotifierProvider).isAuthenticated)
+            return '/sign-in';
+          return null;
+        },
+      ),
+      GoRoute(
+        path: '/account/security/sessions',
+        name: 'account-sessions',
+        builder: (context, state) => const SessionsPage(),
+        redirect: (context, state) {
+          if (!ref.read(authNotifierProvider).isAuthenticated)
+            return '/sign-in';
+          return null;
+        },
+      ),
+      GoRoute(
+        path: '/account/preferences/notifications',
+        name: 'account-notification-preferences',
+        builder: (context, state) => const NotificationPreferencesPage(),
+        redirect: (context, state) {
+          if (!ref.read(authNotifierProvider).isAuthenticated)
+            return '/sign-in';
           return null;
         },
       ),
@@ -705,6 +961,80 @@ final routerProvider = Provider<GoRouter>((ref) {
           return null;
         },
       ),
+      GoRoute(
+        path: '/account/roles',
+        name: 'account-roles',
+        builder: (context, state) => const RolesAndProfilesPage(),
+        redirect: (context, state) {
+          final authState = ref.read(authNotifierProvider);
+          if (!authState.isAuthenticated) return '/sign-in';
+          return null;
+        },
+      ),
+      GoRoute(
+        path: '/account/support',
+        name: 'account-support',
+        builder: (context, state) => const HelpSupportPage(),
+        redirect: (context, state) {
+          final authState = ref.read(authNotifierProvider);
+          if (!authState.isAuthenticated) return '/sign-in';
+          return null;
+        },
+      ),
+      GoRoute(
+        path: '/wallet',
+        name: 'wallet',
+        builder: (context, state) => const WalletPage(),
+        redirect: (context, state) {
+          final authState = ref.read(authNotifierProvider);
+          if (!authState.isAuthenticated) return '/sign-in';
+          return null;
+        },
+      ),
+      GoRoute(
+        path: '/wallet/transactions',
+        name: 'wallet-transactions',
+        builder: (context, state) => const WalletTransactionsPage(),
+        redirect: (context, state) =>
+            ref.read(authNotifierProvider).isAuthenticated ? null : '/sign-in',
+      ),
+      GoRoute(
+        path: '/wallet/transactions/detail',
+        name: 'wallet-transaction-detail',
+        builder: (context, state) => WalletTransactionDetailPage(
+          transaction: state.extra is Map<String, dynamic>
+              ? state.extra as Map<String, dynamic>
+              : null,
+        ),
+        redirect: (context, state) =>
+            ref.read(authNotifierProvider).isAuthenticated ? null : '/sign-in',
+      ),
+      GoRoute(
+        path: '/wallet/add-money',
+        name: 'wallet-add-money',
+        builder: (context, state) => const AddMoneyPage(),
+        redirect: (context, state) =>
+            ref.read(authNotifierProvider).isAuthenticated ? null : '/sign-in',
+      ),
+      GoRoute(
+        path: '/wallet/invoices',
+        name: 'wallet-invoices',
+        builder: (context, state) => const WalletInvoicesPage(),
+        redirect: (context, state) =>
+            ref.read(authNotifierProvider).isAuthenticated ? null : '/sign-in',
+      ),
+      GoRoute(
+        path: '/wallet/invoices/pay/:invoiceId',
+        name: 'wallet-invoice-payment',
+        builder: (context, state) => WalletInvoicePaymentPage(
+          invoiceId: state.pathParameters['invoiceId'],
+          invoice: state.extra is Map<String, dynamic>
+              ? state.extra as Map<String, dynamic>
+              : null,
+        ),
+        redirect: (context, state) =>
+            ref.read(authNotifierProvider).isAuthenticated ? null : '/sign-in',
+      ),
       // Organisations routes
       GoRoute(
         path: '/organisations',
@@ -739,6 +1069,17 @@ final routerProvider = Provider<GoRouter>((ref) {
         builder: (context, state) => OrganizationProfilePage(
           organizationId: state.pathParameters['organisationId']!,
         ),
+        redirect: (context, state) {
+          final authState = ref.read(authNotifierProvider);
+          if (!authState.isAuthenticated) return '/sign-in';
+          return null;
+        },
+      ),
+      GoRoute(
+        path: '/landlord/properties/:propertyId/media',
+        name: 'landlord-property-media',
+        builder: (context, state) =>
+            PropertyMediaPage(propertyId: state.pathParameters['propertyId']!),
         redirect: (context, state) {
           final authState = ref.read(authNotifierProvider);
           if (!authState.isAuthenticated) return '/sign-in';
@@ -795,6 +1136,23 @@ final routerProvider = Provider<GoRouter>((ref) {
         },
       ),
       GoRoute(
+        path: '/landlord/properties/:propertyId/edit',
+        name: 'landlord-property-edit',
+        builder: (context, state) => PropertyEditPage(
+          propertyId: state.pathParameters['propertyId']!,
+          section: propertySectionFromName(
+            state.uri.queryParameters['section'],
+          ),
+        ),
+        redirect: (context, state) {
+          final authState = ref.read(authNotifierProvider);
+          if (!authState.isAuthenticated) {
+            return '/sign-in';
+          }
+          return null;
+        },
+      ),
+      GoRoute(
         path: '/landlord/properties/:propertyId',
         name: 'landlord-property-detail',
         builder: (context, state) =>
@@ -805,6 +1163,112 @@ final routerProvider = Provider<GoRouter>((ref) {
             return '/sign-in';
           }
           return null;
+        },
+      ),
+      GoRoute(
+        path: '/landlord/properties/:propertyId/inventory',
+        name: 'landlord-property-inventory',
+        builder: (context, state) => PropertyInventoryPage(
+          propertyId: state.pathParameters['propertyId']!,
+        ),
+        redirect: (context, state) {
+          final authState = ref.read(authNotifierProvider);
+          if (!authState.isAuthenticated) {
+            return '/sign-in';
+          }
+          return null;
+        },
+      ),
+      GoRoute(
+        path: '/landlord/properties/:propertyId/pricing',
+        name: 'landlord-property-pricing',
+        builder: (context, state) => PropertyPricingPage(
+          propertyId: state.pathParameters['propertyId']!,
+          category: state.uri.queryParameters['category'] ?? 'residential',
+        ),
+        redirect: (context, state) {
+          final authState = ref.read(authNotifierProvider);
+          if (!authState.isAuthenticated) {
+            return '/sign-in';
+          }
+          return null;
+        },
+      ),
+      GoRoute(
+        path: '/landlord/properties/:propertyId/tenancies',
+        name: 'landlord-property-tenancies',
+        builder: (context, state) => LandlordPropertyTenanciesPage(
+          propertyId: state.pathParameters['propertyId']!,
+        ),
+        redirect: (context, state) {
+          final authState = ref.read(authNotifierProvider);
+          return authState.isAuthenticated ? null : '/sign-in';
+        },
+      ),
+      GoRoute(
+        path: '/landlord/properties/:propertyId/tenancies/:tenancyId',
+        name: 'landlord-property-tenancy-detail',
+        builder: (context, state) => TenancyDetailPage(
+          tenancyId: state.pathParameters['tenancyId']!,
+          propertyId: state.pathParameters['propertyId']!,
+        ),
+        redirect: (context, state) {
+          final authState = ref.read(authNotifierProvider);
+          return authState.isAuthenticated ? null : '/sign-in';
+        },
+      ),
+      GoRoute(
+        path: '/landlord/maintenance',
+        name: 'landlord-maintenance',
+        builder: (context, state) => const LandlordMaintenancePage(),
+        redirect: (context, state) {
+          final authState = ref.read(authNotifierProvider);
+          return authState.isAuthenticated ? null : '/sign-in';
+        },
+      ),
+      GoRoute(
+        path: '/landlord/properties/:propertyId/maintenance',
+        name: 'landlord-property-maintenance',
+        builder: (context, state) => LandlordMaintenancePage(
+          propertyId: state.pathParameters['propertyId']!,
+        ),
+        redirect: (context, state) {
+          final authState = ref.read(authNotifierProvider);
+          return authState.isAuthenticated ? null : '/sign-in';
+        },
+      ),
+      GoRoute(
+        path: '/landlord/maintenance/:issueId',
+        name: 'landlord-maintenance-detail',
+        builder: (context, state) => LandlordMaintenanceDetailPage(
+          issueId: state.pathParameters['issueId']!,
+        ),
+        redirect: (context, state) {
+          final authState = ref.read(authNotifierProvider);
+          return authState.isAuthenticated ? null : '/sign-in';
+        },
+      ),
+      GoRoute(
+        path: '/landlord/properties/:propertyId/documents',
+        name: 'landlord-property-documents',
+        builder: (context, state) => PropertyDocumentsPage(
+          propertyId: state.pathParameters['propertyId']!,
+        ),
+        redirect: (context, state) {
+          final authState = ref.read(authNotifierProvider);
+          return authState.isAuthenticated ? null : '/sign-in';
+        },
+      ),
+      GoRoute(
+        path: '/landlord/properties/:propertyId/tenancies/:tenancyId/documents',
+        name: 'landlord-tenancy-documents',
+        builder: (context, state) => PropertyDocumentsPage(
+          propertyId: state.pathParameters['propertyId']!,
+          tenancyId: state.pathParameters['tenancyId']!,
+        ),
+        redirect: (context, state) {
+          final authState = ref.read(authNotifierProvider);
+          return authState.isAuthenticated ? null : '/sign-in';
         },
       ),
       GoRoute(
@@ -823,6 +1287,19 @@ final routerProvider = Provider<GoRouter>((ref) {
         path: '/landlord/listings/new',
         name: 'landlord-listing-create',
         builder: (context, state) => const CreateListingPage(),
+        redirect: (context, state) {
+          final authState = ref.read(authNotifierProvider);
+          if (!authState.isAuthenticated) {
+            return '/sign-in';
+          }
+          return null;
+        },
+      ),
+      GoRoute(
+        path: '/landlord/listings/:listingId/edit',
+        name: 'landlord-listing-edit',
+        builder: (context, state) =>
+            EditListingPage(listingId: state.pathParameters['listingId']!),
         redirect: (context, state) {
           final authState = ref.read(authNotifierProvider);
           if (!authState.isAuthenticated) {
@@ -894,6 +1371,83 @@ final routerProvider = Provider<GoRouter>((ref) {
         },
       ),
       GoRoute(
+        path: '/landlord/leasing-dashboard',
+        name: 'landlord-leasing-dashboard',
+        builder: (context, state) => const LeasingDashboardPage(),
+        redirect: (context, state) {
+          final authState = ref.read(authNotifierProvider);
+          if (!authState.isAuthenticated) {
+            return '/sign-in';
+          }
+          return null;
+        },
+      ),
+      GoRoute(
+        path: '/agent/dashboard',
+        name: 'property-agent-dashboard',
+        builder: (context, state) => const pm_agent.AgentDashboardPage(),
+        redirect: (context, state) {
+          final authState = ref.read(authNotifierProvider);
+          if (!authState.isAuthenticated) {
+            return '/sign-in';
+          }
+          return null;
+        },
+      ),
+      GoRoute(
+        path: '/agent/viewings/:visitId',
+        name: 'agent-viewing-detail',
+        builder: (context, state) => pm_agent_detail.AgentViewingDetailPage(
+          visitId: state.pathParameters['visitId']!,
+        ),
+        redirect: (context, state) {
+          final authState = ref.read(authNotifierProvider);
+          if (!authState.isAuthenticated) {
+            return '/sign-in';
+          }
+          return null;
+        },
+      ),
+      GoRoute(
+        path: '/caretaker/dashboard',
+        name: 'caretaker-dashboard',
+        builder: (context, state) =>
+            const pm_caretaker.CaretakerDashboardPage(),
+        redirect: (context, state) {
+          final authState = ref.read(authNotifierProvider);
+          if (!authState.isAuthenticated) {
+            return '/sign-in';
+          }
+          return null;
+        },
+      ),
+      GoRoute(
+        path: '/caretaker/maintenance/:requestId',
+        name: 'caretaker-maintenance-detail',
+        builder: (context, state) => CaretakerMaintenanceDetailPage(
+          requestId: state.pathParameters['requestId']!,
+        ),
+        redirect: (context, state) {
+          final authState = ref.read(authNotifierProvider);
+          return authState.isAuthenticated ? null : '/sign-in';
+        },
+      ),
+      GoRoute(
+        path: '/caretaker/viewings/:visitId/coordinate',
+        name: 'caretaker-viewing-coordinate',
+        builder: (context, state) =>
+            pm_caretaker_coord.CaretakerViewingCoordinationPage(
+              visitId: state.pathParameters['visitId']!,
+            ),
+        redirect: (context, state) {
+          final authState = ref.read(authNotifierProvider);
+          if (!authState.isAuthenticated) {
+            return '/sign-in';
+          }
+          return null;
+        },
+      ),
+      GoRoute(
         path: '/landlord/site-visits/:visitId/reschedule',
         name: 'landlord-site-visit-reschedule',
         builder: (context, state) => const LandlordSiteVisitDetailPage(
@@ -913,6 +1467,33 @@ final routerProvider = Provider<GoRouter>((ref) {
         path: '/landlord/billing',
         name: 'landlord-billing',
         builder: (context, state) => const LandlordBillingDashboardPage(),
+        redirect: (context, state) {
+          final authState = ref.read(authNotifierProvider);
+          if (!authState.isAuthenticated) {
+            return '/sign-in';
+          }
+          return null;
+        },
+      ),
+      GoRoute(
+        path: '/landlord/billing/deposits',
+        name: 'landlord-deposits',
+        builder: (context, state) => const DepositManagementDashboardPage(),
+        redirect: (context, state) {
+          final authState = ref.read(authNotifierProvider);
+          if (!authState.isAuthenticated) {
+            return '/sign-in';
+          }
+          return null;
+        },
+      ),
+      GoRoute(
+        path: '/landlord/billing/deposits/:depositId',
+        name: 'landlord-deposit-detail',
+        builder: (context, state) => DepositManagementDetailPage(
+          depositId: state.pathParameters['depositId']!,
+          isManager: true,
+        ),
         redirect: (context, state) {
           final authState = ref.read(authNotifierProvider);
           if (!authState.isAuthenticated) {
@@ -971,6 +1552,297 @@ final routerProvider = Provider<GoRouter>((ref) {
           return null;
         },
       ),
+      GoRoute(
+        path: '/landlord/billing/finance',
+        name: 'landlord-billing-finance',
+        builder: (context, state) => const LandlordFinancePage(),
+        redirect: (context, state) {
+          final authState = ref.read(authNotifierProvider);
+          if (!authState.isAuthenticated) {
+            return '/sign-in';
+          }
+          return null;
+        },
+      ),
+      GoRoute(
+        path: '/landlord/billing/invoices/:invoiceId',
+        name: 'landlord-billing-invoice-detail',
+        builder: (context, state) => InvoiceLedgerDetailPage(
+          invoiceId: state.pathParameters['invoiceId']!,
+        ),
+        redirect: (context, state) {
+          final authState = ref.read(authNotifierProvider);
+          if (!authState.isAuthenticated) {
+            return '/sign-in';
+          }
+          return null;
+        },
+      ),
+      GoRoute(
+        path: '/reconciliation',
+        name: 'reconciliation-admin',
+        builder: (context, state) => const ReconciliationAdminPage(),
+        redirect: (context, state) {
+          final authState = ref.read(authNotifierProvider);
+          if (!authState.isAuthenticated) {
+            return '/sign-in';
+          }
+          return null;
+        },
+      ),
+      GoRoute(
+        path: '/receipts',
+        name: 'receipts',
+        builder: (context, state) => const ReceiptsListPage(),
+        redirect: (context, state) {
+          final authState = ref.read(authNotifierProvider);
+          if (!authState.isAuthenticated) {
+            return '/sign-in';
+          }
+          return null;
+        },
+      ),
+      GoRoute(
+        path: '/receipts/:receiptId',
+        name: 'receipt-detail',
+        builder: (context, state) =>
+            ReceiptDetailPage(receiptId: state.pathParameters['receiptId']!),
+        redirect: (context, state) {
+          final authState = ref.read(authNotifierProvider);
+          if (!authState.isAuthenticated) {
+            return '/sign-in';
+          }
+          return null;
+        },
+      ),
+      GoRoute(
+        path: '/landlord/receipts/:propertyId',
+        name: 'landlord-property-receipts',
+        builder: (context, state) =>
+            ReceiptsListPage(propertyId: state.pathParameters['propertyId']),
+        redirect: (context, state) {
+          final authState = ref.read(authNotifierProvider);
+          if (!authState.isAuthenticated) {
+            return '/sign-in';
+          }
+          return null;
+        },
+      ),
+      GoRoute(
+        path: '/arrears',
+        name: 'arrears-dashboard',
+        builder: (context, state) => const ArrearsDashboardPage(),
+        redirect: (context, state) {
+          final authState = ref.read(authNotifierProvider);
+          if (!authState.isAuthenticated) {
+            return '/sign-in';
+          }
+          return null;
+        },
+      ),
+      GoRoute(
+        path: '/landlord/arrears/:propertyId',
+        name: 'landlord-property-arrears',
+        builder: (context, state) => ArrearsDashboardPage(
+          propertyId: state.pathParameters['propertyId'],
+        ),
+        redirect: (context, state) {
+          final authState = ref.read(authNotifierProvider);
+          if (!authState.isAuthenticated) {
+            return '/sign-in';
+          }
+          return null;
+        },
+      ),
+      GoRoute(
+        path: '/my-arrears',
+        name: 'my-arrears',
+        builder: (context, state) => const MyArrearsPage(),
+        redirect: (context, state) {
+          final authState = ref.read(authNotifierProvider);
+          if (!authState.isAuthenticated) {
+            return '/sign-in';
+          }
+          return null;
+        },
+      ),
+      GoRoute(
+        path: '/arrears/invoices/:invoiceId',
+        name: 'arrears-invoice-detail',
+        builder: (context, state) => ArrearsInvoiceDetailPage(
+          invoiceId: state.pathParameters['invoiceId']!,
+        ),
+        redirect: (context, state) {
+          final authState = ref.read(authNotifierProvider);
+          if (!authState.isAuthenticated) {
+            return '/sign-in';
+          }
+          return null;
+        },
+      ),
+      GoRoute(
+        path: '/landlord/billing/expenses',
+        name: 'landlord-expenses',
+        builder: (context, state) => ExpensesDashboardPage(
+          propertyId: state.uri.queryParameters['propertyId'],
+        ),
+        redirect: (context, state) {
+          final authState = ref.read(authNotifierProvider);
+          if (!authState.isAuthenticated) {
+            return '/sign-in';
+          }
+          return null;
+        },
+      ),
+      GoRoute(
+        path: '/landlord/billing/expenses/new',
+        name: 'landlord-expense-new',
+        builder: (context, state) => CreateExpensePage(
+          propertyId: state.uri.queryParameters['propertyId'] ?? '',
+        ),
+        redirect: (context, state) {
+          final authState = ref.read(authNotifierProvider);
+          if (!authState.isAuthenticated) {
+            return '/sign-in';
+          }
+          return null;
+        },
+      ),
+      GoRoute(
+        path: '/landlord/billing/expenses/:id',
+        name: 'landlord-expense-detail',
+        builder: (context, state) =>
+            ExpenseDetailPage(id: state.pathParameters['id']!),
+        redirect: (context, state) {
+          final authState = ref.read(authNotifierProvider);
+          if (!authState.isAuthenticated) {
+            return '/sign-in';
+          }
+          return null;
+        },
+      ),
+      // Landlord financial statements (Task 14.6)
+      GoRoute(
+        path: '/landlord/financials',
+        name: 'landlord-financials',
+        builder: (context, state) => StatementsDashboardPage(
+          propertyId: state.uri.queryParameters['propertyId'],
+        ),
+        redirect: (context, state) =>
+            ref.read(authNotifierProvider).isAuthenticated ? null : '/sign-in',
+      ),
+      GoRoute(
+        path: '/landlord/financials/period',
+        name: 'landlord-financials-period',
+        builder: (context, state) => StatementPeriodPage(
+          propertyId: state.uri.queryParameters['propertyId'],
+        ),
+        redirect: (context, state) =>
+            ref.read(authNotifierProvider).isAuthenticated ? null : '/sign-in',
+      ),
+      GoRoute(
+        path: '/landlord/financials/history',
+        name: 'landlord-financials-history',
+        builder: (context, state) => StatementHistoryPage(
+          propertyId: state.uri.queryParameters['propertyId'],
+        ),
+        redirect: (context, state) =>
+            ref.read(authNotifierProvider).isAuthenticated ? null : '/sign-in',
+      ),
+      GoRoute(
+        path: '/landlord/financials/:id/transactions',
+        name: 'landlord-financials-transactions',
+        builder: (context, state) =>
+            StatementTransactionsPage(id: state.pathParameters['id']!),
+        redirect: (context, state) =>
+            ref.read(authNotifierProvider).isAuthenticated ? null : '/sign-in',
+      ),
+      GoRoute(
+        path: '/landlord/financials/:id',
+        name: 'landlord-financials-detail',
+        builder: (context, state) =>
+            StatementDetailPage(id: state.pathParameters['id']!),
+        redirect: (context, state) =>
+            ref.read(authNotifierProvider).isAuthenticated ? null : '/sign-in',
+      ),
+      // Landlord utilities configuration (Task 14.7.1)
+      GoRoute(
+        path: '/landlord/utilities',
+        name: 'landlord-utilities',
+        builder: (context, state) => UtilitiesDashboardPage(
+          propertyId: state.uri.queryParameters['propertyId'] ?? '',
+        ),
+        redirect: (context, state) =>
+            ref.read(authNotifierProvider).isAuthenticated ? null : '/sign-in',
+      ),
+      GoRoute(
+        path: '/landlord/utilities/new',
+        name: 'landlord-utility-new',
+        builder: (context, state) => UtilityConfigFormPage(
+          propertyId: state.uri.queryParameters['propertyId'] ?? '',
+        ),
+        redirect: (context, state) =>
+            ref.read(authNotifierProvider).isAuthenticated ? null : '/sign-in',
+      ),
+      GoRoute(
+        path: '/landlord/utilities/:id/edit',
+        name: 'landlord-utility-edit',
+        builder: (context, state) => UtilityConfigFormPage(
+          propertyId: state.uri.queryParameters['propertyId'] ?? '',
+          configId: state.pathParameters['id'],
+        ),
+        redirect: (context, state) =>
+            ref.read(authNotifierProvider).isAuthenticated ? null : '/sign-in',
+      ),
+      GoRoute(
+        path: '/landlord/utilities/providers',
+        name: 'landlord-utilities-providers',
+        builder: (context, state) => const ProvidersPage(),
+        redirect: (context, state) =>
+            ref.read(authNotifierProvider).isAuthenticated ? null : '/sign-in',
+      ),
+      GoRoute(
+        path: '/landlord/utilities/accounts',
+        name: 'landlord-utilities-accounts',
+        builder: (context, state) => AccountsPage(
+          propertyId: state.uri.queryParameters['propertyId'] ?? '',
+        ),
+        redirect: (context, state) =>
+            ref.read(authNotifierProvider).isAuthenticated ? null : '/sign-in',
+      ),
+      GoRoute(
+        path: '/landlord/utilities/tariffs',
+        name: 'landlord-utilities-tariffs',
+        builder: (context, state) => const TariffsPage(),
+        redirect: (context, state) =>
+            ref.read(authNotifierProvider).isAuthenticated ? null : '/sign-in',
+      ),
+      GoRoute(
+        path: '/landlord/utilities/meters',
+        name: 'landlord-utilities-meters',
+        builder: (context, state) => MetersPage(
+          propertyId: state.uri.queryParameters['propertyId'] ?? '',
+        ),
+        redirect: (context, state) =>
+            ref.read(authNotifierProvider).isAuthenticated ? null : '/sign-in',
+      ),
+      GoRoute(
+        path: '/landlord/utilities/groups',
+        name: 'landlord-utilities-groups',
+        builder: (context, state) => GroupsPage(
+          propertyId: state.uri.queryParameters['propertyId'] ?? '',
+        ),
+        redirect: (context, state) =>
+            ref.read(authNotifierProvider).isAuthenticated ? null : '/sign-in',
+      ),
+      GoRoute(
+        path: '/landlord/utilities/meters/:meterId/readings',
+        name: 'landlord-utilities-meter-readings',
+        builder: (context, state) =>
+            MeterReadingsPage(meterId: state.pathParameters['meterId']!),
+        redirect: (context, state) =>
+            ref.read(authNotifierProvider).isAuthenticated ? null : '/sign-in',
+      ),
       // House seeker routes
       GoRoute(
         path: '/house-seeker',
@@ -988,6 +1860,18 @@ final routerProvider = Provider<GoRouter>((ref) {
         path: '/house-seeker/search',
         name: 'house-seeker-search',
         builder: (context, state) => const HouseSeekerSearchPage(),
+        redirect: (context, state) {
+          final authState = ref.read(authNotifierProvider);
+          if (!authState.isAuthenticated) {
+            return '/sign-in';
+          }
+          return null;
+        },
+      ),
+      GoRoute(
+        path: '/house-seeker/map',
+        name: 'house-seeker-map',
+        builder: (context, state) => const HouseSeekerMapPage(),
         redirect: (context, state) {
           final authState = ref.read(authNotifierProvider);
           if (!authState.isAuthenticated) {
@@ -1188,7 +2072,7 @@ final routerProvider = Provider<GoRouter>((ref) {
       GoRoute(
         path: '/tenant/dashboard',
         name: 'tenant-dashboard',
-        builder: (context, state) => const DashboardPage(),
+        builder: (context, state) => const TenantHomePage(),
         redirect: (context, state) {
           final authState = ref.read(authNotifierProvider);
           if (!authState.isAuthenticated) {
@@ -1212,15 +2096,67 @@ final routerProvider = Provider<GoRouter>((ref) {
       GoRoute(
         path: '/tenant/tenancies/:tenancyId',
         name: 'tenant-tenancy-detail',
-        builder: (context, state) => TenancyDetailPage(
-          tenancyId: state.pathParameters['tenancyId']!,
-        ),
+        builder: (context, state) =>
+            TenancyDetailPage(tenancyId: state.pathParameters['tenancyId']!),
         redirect: (context, state) {
           final authState = ref.read(authNotifierProvider);
           if (!authState.isAuthenticated) {
             return '/sign-in';
           }
           return null;
+        },
+      ),
+      GoRoute(
+        path: '/tenant/tenancies/:tenancyId/documents',
+        name: 'tenant-tenancy-documents',
+        builder: (context, state) => PropertyDocumentsPage(
+          propertyId: '',
+          tenancyId: state.pathParameters['tenancyId']!,
+          allowManagement: false,
+        ),
+        redirect: (context, state) {
+          final authState = ref.read(authNotifierProvider);
+          return authState.isAuthenticated ? null : '/sign-in';
+        },
+      ),
+      GoRoute(
+        path: '/tenant/lifecycle-requests',
+        name: 'tenant-lifecycle-requests',
+        builder: (context, state) => const LifecycleRequestsPage(),
+        redirect: (context, state) {
+          final authState = ref.read(authNotifierProvider);
+          return authState.isAuthenticated ? null : '/sign-in';
+        },
+      ),
+      GoRoute(
+        path: '/tenant/utilities',
+        name: 'tenant-utilities',
+        builder: (context, state) => const TenantUtilitiesPage(),
+        redirect: (context, state) {
+          final authState = ref.read(authNotifierProvider);
+          return authState.isAuthenticated ? null : '/sign-in';
+        },
+      ),
+      GoRoute(
+        path: '/tenant/tenancies/:tenancyId/participants',
+        name: 'tenant-tenancy-participants',
+        builder: (context, state) => TenantParticipantsPage(
+          tenancyId: state.pathParameters['tenancyId']!,
+        ),
+        redirect: (context, state) {
+          final authState = ref.read(authNotifierProvider);
+          return authState.isAuthenticated ? null : '/sign-in';
+        },
+      ),
+      GoRoute(
+        path: '/tenant/maintenance/:requestId',
+        name: 'tenant-maintenance-detail',
+        builder: (context, state) => TenantMaintenanceDetailPage(
+          requestId: state.pathParameters['requestId']!,
+        ),
+        redirect: (context, state) {
+          final authState = ref.read(authNotifierProvider);
+          return authState.isAuthenticated ? null : '/sign-in';
         },
       ),
       GoRoute(
@@ -1272,11 +2208,26 @@ final routerProvider = Provider<GoRouter>((ref) {
         },
       ),
       GoRoute(
+        path: '/agent',
+        name: 'agent-dashboard',
+        builder: (context, state) => const AgentDashboardPage(),
+        redirect: (context, state) =>
+            ref.read(authNotifierProvider).isAuthenticated ? null : '/sign-in',
+      ),
+      GoRoute(
+        path: '/caretaker',
+        name: 'caretaker-home',
+        builder: (context, state) => const CaretakerDashboardPage(),
+        redirect: (context, state) =>
+            ref.read(authNotifierProvider).isAuthenticated ? null : '/sign-in',
+      ),
+      GoRoute(
         path: '/provider/reports',
         name: 'provider-reports',
         builder: (context, state) => const ProviderReportsPage(),
         redirect: (context, state) {
-          if (!ref.read(authNotifierProvider).isAuthenticated) return '/sign-in';
+          if (!ref.read(authNotifierProvider).isAuthenticated)
+            return '/sign-in';
           return null;
         },
       ),
@@ -1285,7 +2236,8 @@ final routerProvider = Provider<GoRouter>((ref) {
         name: 'provider-reviews',
         builder: (context, state) => const ProviderReviewsPage(),
         redirect: (context, state) {
-          if (!ref.read(authNotifierProvider).isAuthenticated) return '/sign-in';
+          if (!ref.read(authNotifierProvider).isAuthenticated)
+            return '/sign-in';
           return null;
         },
       ),
@@ -1294,7 +2246,8 @@ final routerProvider = Provider<GoRouter>((ref) {
         name: 'provider-complaints',
         builder: (context, state) => const ProviderComplaintsPage(),
         redirect: (context, state) {
-          if (!ref.read(authNotifierProvider).isAuthenticated) return '/sign-in';
+          if (!ref.read(authNotifierProvider).isAuthenticated)
+            return '/sign-in';
           return null;
         },
       ),
@@ -1303,7 +2256,8 @@ final routerProvider = Provider<GoRouter>((ref) {
         name: 'provider-staff-workload',
         builder: (context, state) => const StaffWorkloadPage(),
         redirect: (context, state) {
-          if (!ref.read(authNotifierProvider).isAuthenticated) return '/sign-in';
+          if (!ref.read(authNotifierProvider).isAuthenticated)
+            return '/sign-in';
           return null;
         },
       ),
@@ -1315,7 +2269,8 @@ final routerProvider = Provider<GoRouter>((ref) {
           resourceId: state.uri.queryParameters['resourceId'],
         ),
         redirect: (context, state) {
-          if (!ref.read(authNotifierProvider).isAuthenticated) return '/sign-in';
+          if (!ref.read(authNotifierProvider).isAuthenticated)
+            return '/sign-in';
           return null;
         },
       ),
@@ -1324,7 +2279,8 @@ final routerProvider = Provider<GoRouter>((ref) {
         name: 'my-complaints',
         builder: (context, state) => const CustomerComplaintsPage(),
         redirect: (context, state) {
-          if (!ref.read(authNotifierProvider).isAuthenticated) return '/sign-in';
+          if (!ref.read(authNotifierProvider).isAuthenticated)
+            return '/sign-in';
           return null;
         },
       ),
@@ -1333,23 +2289,29 @@ final routerProvider = Provider<GoRouter>((ref) {
         name: 'admin-complaints',
         builder: (context, state) => const AdminComplaintsPage(),
         redirect: (context, state) {
-          if (!ref.read(authNotifierProvider).isAuthenticated) return '/sign-in';
+          if (!ref.read(authNotifierProvider).isAuthenticated)
+            return '/sign-in';
           return null;
         },
       ),
       GoRoute(
         path: '/complaints/:complaintId',
         name: 'complaint-detail',
-        builder: (context, state) => ComplaintDetailPage(complaintId: state.pathParameters['complaintId']!),
+        builder: (context, state) => ComplaintDetailPage(
+          complaintId: state.pathParameters['complaintId']!,
+        ),
         redirect: (context, state) {
-          if (!ref.read(authNotifierProvider).isAuthenticated) return '/sign-in';
+          if (!ref.read(authNotifierProvider).isAuthenticated)
+            return '/sign-in';
           return null;
         },
       ),
       GoRoute(
         path: '/provider/onboarding',
         name: 'provider-onboarding',
-        builder: (context, state) => const ProviderOnboardingPage(),
+        builder: (context, state) => ProviderOnboardingPage(
+          profileId: state.uri.queryParameters['profileId'],
+        ),
         redirect: (context, state) {
           final authState = ref.read(authNotifierProvider);
           if (!authState.isAuthenticated) {
@@ -1438,9 +2400,108 @@ final routerProvider = Provider<GoRouter>((ref) {
       ),
       // Marketplace (Task 13.5) — customer requests + provider quotations.
       GoRoute(
+        path: '/services/providers',
+        name: 'service-provider-discovery',
+        builder: (context, state) {
+          final extra = state.extra as Map<String, dynamic>?;
+          return ProviderDiscoveryPage(
+            initialCategory:
+                extra?['category'] as String? ?? 'moving_service_provider',
+            categoryId: extra?['categoryId'] as String?,
+            domain: extra?['domain'] as String?,
+            categoryName: extra?['categoryName'] as String?,
+          );
+        },
+        redirect: (context, state) {
+          final authState = ref.read(authNotifierProvider);
+          if (!authState.isAuthenticated) return '/sign-in';
+          return null;
+        },
+      ),
+      GoRoute(
+        path: '/services/providers/profile',
+        builder: (context, state) {
+          final extra = state.extra as Map<String, dynamic>? ?? const {};
+          final provider = extra['provider'];
+          if (provider is! Map<String, dynamic>) {
+            return Scaffold(
+              appBar: AppBar(
+                title: Text(
+                  AppLocalizations.of(context)!.providerDiscoveryTitle,
+                ),
+              ),
+              body: Center(
+                child: Text(
+                  AppLocalizations.of(context)!.providerProfileUnavailable,
+                ),
+              ),
+            );
+          }
+          return ProviderPublicProfilePage(
+            provider: provider,
+            categoryName: extra['categoryName'] as String? ?? '',
+            categoryId: extra['categoryId'] as String?,
+            domain: extra['domain'] as String?,
+          );
+        },
+        redirect: (context, state) {
+          final authState = ref.read(authNotifierProvider);
+          if (!authState.isAuthenticated) return '/sign-in';
+          return null;
+        },
+      ),
+      GoRoute(
+        path: '/services/providers/video',
+        builder: (context, state) {
+          final extra = state.extra as Map<String, dynamic>? ?? const {};
+          final url = extra['url'] as String?;
+          if (url == null || url.isEmpty) {
+            return const Scaffold(
+              body: Center(child: Text('Portfolio video unavailable')),
+            );
+          }
+          return ProviderPortfolioVideoPage(
+            url: url,
+            caption: extra['caption'] as String?,
+          );
+        },
+        redirect: (context, state) {
+          final authState = ref.read(authNotifierProvider);
+          if (!authState.isAuthenticated) return '/sign-in';
+          return null;
+        },
+      ),
+      GoRoute(
+        path: '/services/providers/portfolio/image',
+        builder: (context, state) {
+          final extra = state.extra as Map<String, dynamic>? ?? const {};
+          final url = extra['url'] as String? ?? '';
+          return ProviderPortfolioImagePage(
+            url: url,
+            caption: extra['caption'] as String?,
+          );
+        },
+        redirect: (context, state) {
+          final authState = ref.read(authNotifierProvider);
+          if (!authState.isAuthenticated) return '/sign-in';
+          return null;
+        },
+      ),
+      GoRoute(
         path: '/marketplace',
         name: 'marketplace-browse',
         builder: (context, state) => const MarketplaceBrowsePage(),
+        redirect: (context, state) {
+          final authState = ref.read(authNotifierProvider);
+          if (!authState.isAuthenticated) return '/sign-in';
+          return null;
+        },
+      ),
+      GoRoute(
+        path: '/marketplace/family/:familyId',
+        name: 'marketplace-family',
+        builder: (context, state) =>
+            MarketplaceFamilyPage(familyId: state.pathParameters['familyId']!),
         redirect: (context, state) {
           final authState = ref.read(authNotifierProvider);
           if (!authState.isAuthenticated) return '/sign-in';
@@ -1456,6 +2517,8 @@ final routerProvider = Provider<GoRouter>((ref) {
             categoryId: extra['categoryId'] as String? ?? '',
             categoryName: extra['categoryName'] as String? ?? 'New request',
             domain: extra['domain'] as String?,
+            targetProviderProfileId:
+                extra['targetProviderProfileId'] as String?,
           );
         },
         redirect: (context, state) {
@@ -1522,7 +2585,8 @@ final routerProvider = Provider<GoRouter>((ref) {
       GoRoute(
         path: '/moving/jobs/:jobId',
         name: 'moving-job-detail',
-        builder: (context, state) => MovingJobDetailPage(jobId: state.pathParameters['jobId']!),
+        builder: (context, state) =>
+            MovingJobDetailPage(jobId: state.pathParameters['jobId']!),
         redirect: (context, state) {
           final authState = ref.read(authNotifierProvider);
           if (!authState.isAuthenticated) return '/sign-in';
@@ -1542,7 +2606,186 @@ final routerProvider = Provider<GoRouter>((ref) {
       GoRoute(
         path: '/provider/moving/jobs/:jobId',
         name: 'provider-moving-job-detail',
-        builder: (context, state) => ProviderMovingJobDetailPage(jobId: state.pathParameters['jobId']!),
+        builder: (context, state) =>
+            ProviderMovingJobDetailPage(jobId: state.pathParameters['jobId']!),
+        redirect: (context, state) {
+          final authState = ref.read(authNotifierProvider);
+          if (!authState.isAuthenticated) return '/sign-in';
+          return null;
+        },
+      ),
+      GoRoute(
+        path: '/provider/moving/fleet',
+        name: 'provider-moving-fleet',
+        builder: (context, state) => ProviderFleetPage(
+          profileId: state.uri.queryParameters['profileId'],
+        ),
+        redirect: (context, state) {
+          final authState = ref.read(authNotifierProvider);
+          if (!authState.isAuthenticated) return '/sign-in';
+          return null;
+        },
+      ),
+      // Garbage collection operations (Task 13.7).
+      GoRoute(
+        path: '/driver',
+        name: 'driver-dashboard',
+        builder: (context, state) => const DriverDashboardPage(),
+        redirect: (context, state) {
+          final authState = ref.read(authNotifierProvider);
+          if (!authState.isAuthenticated) return '/sign-in';
+          return null;
+        },
+      ),
+      GoRoute(
+        path: '/driver/change-password',
+        name: 'driver-change-password',
+        builder: (context, state) => const DriverChangePasswordPage(),
+        redirect: (context, state) {
+          final authState = ref.read(authNotifierProvider);
+          if (!authState.isAuthenticated) return '/sign-in';
+          return null;
+        },
+      ),
+      GoRoute(
+        path: '/driver/jobs/:jobId',
+        name: 'driver-job-detail',
+        builder: (context, state) =>
+            DriverJobDetailPage(jobId: state.pathParameters['jobId']!),
+        redirect: (context, state) {
+          final authState = ref.read(authNotifierProvider);
+          if (!authState.isAuthenticated) return '/sign-in';
+          return null;
+        },
+      ),
+      GoRoute(
+        path: '/driver/compliance',
+        name: 'driver-compliance',
+        builder: (context, state) => const DriverCompliancePage(),
+        redirect: (context, state) {
+          final authState = ref.read(authNotifierProvider);
+          if (!authState.isAuthenticated) return '/sign-in';
+          return null;
+        },
+      ),
+      GoRoute(
+        path: '/provider/drivers/:driverId/compliance',
+        name: 'provider-driver-compliance',
+        builder: (context, state) => ProviderDriverCompliancePage(
+          driverId: state.pathParameters['driverId']!,
+          profileId: state.uri.queryParameters['profileId'],
+        ),
+        redirect: (context, state) {
+          final authState = ref.read(authNotifierProvider);
+          if (!authState.isAuthenticated) return '/sign-in';
+          return null;
+        },
+      ),
+      GoRoute(
+        path: '/moving/marketplace',
+        name: 'moving-marketplace-search',
+        builder: (context, state) => const MovingMarketplaceSearchPage(),
+        redirect: (context, state) {
+          final authState = ref.read(authNotifierProvider);
+          if (!authState.isAuthenticated) return '/sign-in';
+          return null;
+        },
+      ),
+      GoRoute(
+        path: '/moving/request/new',
+        name: 'moving-request-wizard',
+        builder: (context, state) => const MovingRequestWizardPage(),
+        redirect: (context, state) {
+          final authState = ref.read(authNotifierProvider);
+          if (!authState.isAuthenticated) return '/sign-in';
+          return null;
+        },
+      ),
+      GoRoute(
+        path: '/moving/quotations',
+        name: 'moving-quotations',
+        builder: (context, state) => const MovingQuotationInboxPage(),
+        redirect: (context, state) {
+          final authState = ref.read(authNotifierProvider);
+          if (!authState.isAuthenticated) return '/sign-in';
+          return null;
+        },
+      ),
+      GoRoute(
+        path: '/moving/quotations/:quotationId',
+        name: 'moving-quotation-detail',
+        builder: (context, state) => MovingQuotationDetailPage(
+          quotationId: state.pathParameters['quotationId']!,
+          requestId: state.uri.queryParameters['requestId'],
+        ),
+        redirect: (context, state) {
+          final authState = ref.read(authNotifierProvider);
+          if (!authState.isAuthenticated) return '/sign-in';
+          return null;
+        },
+      ),
+      GoRoute(
+        path: '/moving/quotations/:quotationId/history',
+        name: 'moving-quotation-history',
+        builder: (context, state) => MovingQuotationHistoryPage(
+          quotationId: state.pathParameters['quotationId']!,
+        ),
+        redirect: (context, state) {
+          final authState = ref.read(authNotifierProvider);
+          if (!authState.isAuthenticated) return '/sign-in';
+          return null;
+        },
+      ),
+      GoRoute(
+        path: '/moving/requests/:requestId/compare',
+        name: 'moving-quotation-comparison',
+        builder: (context, state) => MovingQuotationComparisonPage(
+          requestId: state.pathParameters['requestId']!,
+        ),
+        redirect: (context, state) {
+          final authState = ref.read(authNotifierProvider);
+          if (!authState.isAuthenticated) return '/sign-in';
+          return null;
+        },
+      ),
+      GoRoute(
+        path: '/provider/moving/marketplace',
+        name: 'provider-moving-marketplace',
+        builder: (context, state) => ProviderMarketplacePage(
+          profileId: state.uri.queryParameters['profileId']!,
+        ),
+        redirect: (context, state) {
+          final authState = ref.read(authNotifierProvider);
+          if (!authState.isAuthenticated) return '/sign-in';
+          return null;
+        },
+      ),
+      GoRoute(
+        path: '/moving/invoices',
+        name: 'moving-invoices',
+        builder: (context, state) => const MovingInvoicesPage(),
+        redirect: (context, state) {
+          final authState = ref.read(authNotifierProvider);
+          if (!authState.isAuthenticated) return '/sign-in';
+          return null;
+        },
+      ),
+      GoRoute(
+        path: '/moving/invoices/:invoiceId',
+        name: 'moving-invoice-detail',
+        builder: (context, state) => MovingInvoiceDetailPage(
+          invoiceId: state.pathParameters['invoiceId']!,
+        ),
+        redirect: (context, state) {
+          final authState = ref.read(authNotifierProvider);
+          if (!authState.isAuthenticated) return '/sign-in';
+          return null;
+        },
+      ),
+      GoRoute(
+        path: '/provider/accepted-quotations',
+        name: 'provider-accepted-quotations',
+        builder: (context, state) => const ProviderAcceptedQuotationsPage(),
         redirect: (context, state) {
           final authState = ref.read(authNotifierProvider);
           if (!authState.isAuthenticated) return '/sign-in';
@@ -1563,7 +2806,8 @@ final routerProvider = Provider<GoRouter>((ref) {
       GoRoute(
         path: '/garbage/jobs/:jobId',
         name: 'garbage-job-detail',
-        builder: (context, state) => GarbageJobDetailPage(jobId: state.pathParameters['jobId']!),
+        builder: (context, state) =>
+            GarbageJobDetailPage(jobId: state.pathParameters['jobId']!),
         redirect: (context, state) {
           final authState = ref.read(authNotifierProvider);
           if (!authState.isAuthenticated) return '/sign-in';
@@ -1583,7 +2827,8 @@ final routerProvider = Provider<GoRouter>((ref) {
       GoRoute(
         path: '/garbage/provider/jobs/:jobId',
         name: 'provider-garbage-job-detail',
-        builder: (context, state) => ProviderGarbageJobDetailPage(jobId: state.pathParameters['jobId']!),
+        builder: (context, state) =>
+            ProviderGarbageJobDetailPage(jobId: state.pathParameters['jobId']!),
         redirect: (context, state) {
           final authState = ref.read(authNotifierProvider);
           if (!authState.isAuthenticated) return '/sign-in';
@@ -1604,7 +2849,8 @@ final routerProvider = Provider<GoRouter>((ref) {
       GoRoute(
         path: '/laundry/orders/:orderId',
         name: 'laundry-order-detail',
-        builder: (context, state) => LaundryOrderDetailPage(orderId: state.pathParameters['orderId']!),
+        builder: (context, state) =>
+            LaundryOrderDetailPage(orderId: state.pathParameters['orderId']!),
         redirect: (context, state) {
           final authState = ref.read(authNotifierProvider);
           if (!authState.isAuthenticated) return '/sign-in';
@@ -1624,7 +2870,9 @@ final routerProvider = Provider<GoRouter>((ref) {
       GoRoute(
         path: '/laundry/provider/orders/:orderId',
         name: 'provider-laundry-order-detail',
-        builder: (context, state) => ProviderLaundryOrderDetailPage(orderId: state.pathParameters['orderId']!),
+        builder: (context, state) => ProviderLaundryOrderDetailPage(
+          orderId: state.pathParameters['orderId']!,
+        ),
         redirect: (context, state) {
           final authState = ref.read(authNotifierProvider);
           if (!authState.isAuthenticated) return '/sign-in';
@@ -1680,9 +2928,8 @@ final routerProvider = Provider<GoRouter>((ref) {
       GoRoute(
         path: '/tenant/payments/invoices/:invoiceId',
         name: 'tenant-invoice-detail',
-        builder: (context, state) => InvoiceDetailPage(
-          invoiceId: state.pathParameters['invoiceId']!,
-        ),
+        builder: (context, state) =>
+            InvoiceDetailPage(invoiceId: state.pathParameters['invoiceId']!),
         redirect: (context, state) {
           final authState = ref.read(authNotifierProvider);
           if (!authState.isAuthenticated) {
@@ -1740,6 +2987,21 @@ final routerProvider = Provider<GoRouter>((ref) {
         },
       ),
       GoRoute(
+        path: '/tenant/payments/deposits/:depositId',
+        name: 'tenant-deposit-detail',
+        builder: (context, state) => DepositManagementDetailPage(
+          depositId: state.pathParameters['depositId']!,
+          isManager: false,
+        ),
+        redirect: (context, state) {
+          final authState = ref.read(authNotifierProvider);
+          if (!authState.isAuthenticated) {
+            return '/sign-in';
+          }
+          return null;
+        },
+      ),
+      GoRoute(
         path: '/tenant/notifications',
         name: 'tenant-notifications',
         builder: (context, state) => const NotificationsPage(),
@@ -1777,14 +3039,42 @@ final routerProvider = Provider<GoRouter>((ref) {
       // Allow splash and welcome always
       if (isSplashOrWelcome) return null;
 
-      // If authenticated and trying to access auth routes, redirect to dashboard
+      // If authenticated and trying to access auth routes, redirect to role home.
       if (authState.isAuthenticated && isAuthRoute) {
-        return '/dashboard';
+        final user = authState.user;
+        return _homeRouteForUser(user);
+      }
+
+      // Role-based guard for role-specific dashboards (prevents direct navigation
+      // into a dashboard the account's authoritative roles do not permit).
+      if (authState.isAuthenticated) {
+        final roles = authState.user?.roles ?? const <String>[];
+        final loc = state.matchedLocation;
+        final isRoleDashboard =
+            loc.startsWith('/landlord') ||
+            loc.startsWith('/house-seeker') ||
+            loc.startsWith('/tenant') ||
+            loc.startsWith('/provider') ||
+            loc.startsWith('/agent') ||
+            loc.startsWith('/caretaker');
+        if (isRoleDashboard &&
+            loc != '/provider/onboarding' &&
+            loc != '/provider/dashboard' &&
+            !canAccessDashboardRoute(roles, loc)) {
+          return _homeRouteForUser(authState.user);
+        }
+        // Root / generic dashboard: send to the role home.
+        if (loc == '/' || loc == '/dashboard') {
+          final home = _homeRouteForUser(authState.user);
+          if (home != loc) return home;
+        }
       }
 
       // If not authenticated and trying to access protected routes, redirect to sign-in
       final isProtectedRoute = [
         '/dashboard',
+        '/management',
+        '/moderator',
         '/properties/nearby',
         '/location-sharing',
         '/profile',
@@ -1818,6 +3108,12 @@ final routerProvider = Provider<GoRouter>((ref) {
         if (state.matchedLocation != '/mfa/enroll') {
           return '/mfa/enroll';
         }
+      }
+
+      if (state.matchedLocation == '/mfa/enroll' &&
+          !authState.isMfaEnrollmentRequired &&
+          !authState.isAuthenticated) {
+        return '/sign-in';
       }
 
       if (authState.isVerificationRequired) {

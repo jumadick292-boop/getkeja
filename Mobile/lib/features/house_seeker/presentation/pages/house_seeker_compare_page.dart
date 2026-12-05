@@ -689,8 +689,9 @@ class _DifferenceToggle extends ConsumerWidget {
       children: <Widget>[
         Checkbox(
           value: differenceOnly,
-          onChanged: (value) =>
-              ref.read(differenceOnlyProvider.notifier).state = value ?? false,
+          onChanged: (value) => ref
+              .read(differenceOnlyProvider.notifier)
+              .setDifferenceOnly(value ?? false),
           activeColor: AppColors.brand,
         ),
         Text(
@@ -705,6 +706,10 @@ class _DifferenceToggle extends ConsumerWidget {
 class DifferenceOnlyNotifier extends Notifier<bool> {
   @override
   bool build() => false;
+
+  void setDifferenceOnly(bool value) {
+    state = value;
+  }
 }
 
 final differenceOnlyProvider = NotifierProvider<DifferenceOnlyNotifier, bool>(

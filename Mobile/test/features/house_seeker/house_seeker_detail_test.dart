@@ -8,7 +8,6 @@ import 'package:get_keja_mobile/features/house_seeker/domain/entities/house_seek
 import 'package:get_keja_mobile/features/house_seeker/domain/repositories/house_seeker_repository.dart';
 import 'package:get_keja_mobile/features/house_seeker/presentation/pages/house_seeker_listing_detail_page.dart';
 import 'package:get_keja_mobile/features/house_seeker/presentation/state/house_seeker_state.dart';
-import 'package:get_keja_mobile/l10n/generated/app_localizations.dart';
 import 'house_seeker_test_utils.dart';
 
 final _detailListing = ListingDetailModel(
@@ -24,6 +23,15 @@ final _detailListing = ListingDetailModel(
     'https://example.com/img2.jpg',
   ],
   amenities: const <String>['wifi', 'parking'],
+  videos: <ListingVideo>[
+    ListingVideo(
+      url: 'https://cloudinary.com/tour.mp4',
+      mimeType: 'video/mp4',
+      durationSeconds: 30,
+      width: 1920,
+      height: 1080,
+    ),
+  ],
   bedrooms: 1,
   bathrooms: 1,
   furnished: true,
@@ -38,11 +46,12 @@ class _DetailFakeRepository implements HouseSeekerRepository {
   _DetailFakeRepository(this._detail);
 
   final ListingDetailModel? _detail;
+  Map<String, Object?>? submittedApplication;
 
   @override
   Future<ListingDetailModel> getListingDetail(String listingId) async {
     if (_detail == null) throw Exception('Listing not found');
-    return _detail!;
+    return _detail;
   }
 
   @override
@@ -54,6 +63,7 @@ class _DetailFakeRepository implements HouseSeekerRepository {
     String? q,
     String? city,
     String? county,
+    String? neighbourhood,
     String? propertyType,
     num? rentMin,
     num? rentMax,
@@ -61,6 +71,20 @@ class _DetailFakeRepository implements HouseSeekerRepository {
     int? bathrooms,
     String? furnished,
     String? amenities,
+    String? intent,
+    String? marketCategory,
+    String? intendedAudience,
+    num? floorAreaMin,
+    num? landAreaMin,
+    num? landAreaMax,
+    String? landAreaUnit,
+    num? floorAreaMax,
+    int? maxGuestsMin,
+    int? maxGuestsMax,
+    int? minAvailableBeds,
+    String? studentPriceBasis,
+    String? shortStayPriceBasis,
+    String? facilities,
     String sort = 'relevance',
     int limit = 20,
     int offset = 0,
@@ -89,6 +113,21 @@ class _DetailFakeRepository implements HouseSeekerRepository {
     num? rentMin,
     num? rentMax,
     int? bedrooms,
+    String? intent,
+    String? marketCategory,
+    String? intendedAudience,
+    String? furnished,
+    num? floorAreaMin,
+    num? landAreaMin,
+    num? landAreaMax,
+    String? landAreaUnit,
+    num? floorAreaMax,
+    int? maxGuestsMin,
+    int? maxGuestsMax,
+    int? minAvailableBeds,
+    String? studentPriceBasis,
+    String? shortStayPriceBasis,
+    String? facilities,
     int limit = 100,
   }) async => <ListingCardModel>[];
 
@@ -139,7 +178,7 @@ class _DetailFakeRepository implements HouseSeekerRepository {
   }) async => throw UnimplementedError();
 
   @override
-  Future<SavedSearchModel> runSavedSearch(String searchId) async =>
+  Future<SearchResultModel> runSavedSearch(String searchId) async =>
       throw UnimplementedError();
 
   @override
@@ -228,6 +267,7 @@ class _DetailFakeRepository implements HouseSeekerRepository {
   Future<MessageModel> sendMessage({
     required String conversationId,
     required String content,
+    String? clientMessageId,
   }) async => throw UnimplementedError();
 
   @override
@@ -244,7 +284,18 @@ class _DetailFakeRepository implements HouseSeekerRepository {
     String? employerName,
     String? employerContact,
     num? monthlyIncome,
-  }) async => throw UnimplementedError();
+  }) async {
+    submittedApplication = <String, Object?>{
+      'propertyId': propertyId,
+      'listingId': listingId,
+      'unitId': unitId,
+    };
+    return RentalApplicationModel(
+      id: 'application-1',
+      propertyId: propertyId,
+      status: 'submitted',
+    );
+  }
 
   @override
   Future<List<RentalApplicationModel>> getApplications({
@@ -279,11 +330,11 @@ class _DetailFakeRepository implements HouseSeekerRepository {
     int limit = 20,
     int offset = 0,
   }) async => ComparisonListModel(
-        items: <ComparisonListingModel>[],
-        total: 0,
-        limit: limit,
-        offset: offset,
-      );
+    items: <ComparisonListingModel>[],
+    total: 0,
+    limit: limit,
+    offset: offset,
+  );
 
   @override
   Future<ComparisonAddResult> addToComparison(String listingId) async =>
@@ -307,12 +358,13 @@ void _setViewport(WidgetTester tester, double width, double height) {
 
 Widget _detailApp({
   required ListingDetailModel? detail,
+  _DetailFakeRepository? repository,
   Locale locale = const Locale('en'),
 }) {
   return ProviderScope(
     overrides: [
       houseSeekerRepositoryProvider.overrideWithValue(
-        _DetailFakeRepository(detail),
+        repository ?? _DetailFakeRepository(detail),
       ),
     ],
     child: houseSeekerApp(
@@ -431,6 +483,32 @@ void main() {
       expect(model.longitude, isNull);
       expect(model.features, isEmpty);
     });
+
+    test('parses the selected student room and bed from listing details', () {
+      final model = ListingDetailModel.fromJson(<String, dynamic>{
+        'listingId': 'bed-listing-1',
+        'propertyId': 'property-1',
+        'title': 'Student bed',
+        'propertyType': 'student_accommodation',
+        'city': 'Nairobi',
+        'county': 'Nairobi',
+        'rentAmount': 12000,
+        'images': <String>[],
+        'amenities': <String>[],
+        'videos': <dynamic>[],
+        'listingScope': 'student_bed',
+        'studentRoomId': 'room-1',
+        'studentBedId': 'bed-1',
+        'roomLabel': 'Room 4',
+        'bedLabel': 'Bed B1',
+      });
+
+      expect(model.listingScope, 'student_bed');
+      expect(model.studentRoomId, 'room-1');
+      expect(model.studentBedId, 'bed-1');
+      expect(model.roomLabel, 'Room 4');
+      expect(model.bedLabel, 'Bed B1');
+    });
   });
 
   group('Detail page widget tests', () {
@@ -445,6 +523,51 @@ void main() {
       expect(find.text('123 Riverside Drive, Nairobi'), findsOneWidget);
       expect(find.text('Property owner'), findsOneWidget);
       expect(find.text('John'), findsOneWidget);
+    });
+
+    testWidgets('shows selected bed and submits its listing identity', (
+      tester,
+    ) async {
+      _setViewport(tester, 390, 844);
+      final listing = ListingDetailModel(
+        listingId: 'bed-listing-1',
+        propertyId: 'property-1',
+        title: 'Student bed',
+        propertyType: 'student_accommodation',
+        city: 'Nairobi',
+        county: 'Nairobi',
+        rentAmount: 12000,
+        images: const <String>[],
+        amenities: const <String>[],
+        videos: const <ListingVideo>[],
+        listingScope: 'student_bed',
+        studentRoomId: 'room-1',
+        studentBedId: 'bed-1',
+        roomLabel: 'Room 4',
+        bedLabel: 'Bed B1',
+        availableBeds: 1,
+        studentDetails: const <String, dynamic>{'name': 'Campus Residence'},
+      );
+      final repository = _DetailFakeRepository(listing);
+      await tester.pumpWidget(
+        _detailApp(detail: listing, repository: repository),
+      );
+      await tester.pumpAndSettle();
+
+      expect(find.text('Room'), findsOneWidget);
+      expect(find.text('Room 4'), findsOneWidget);
+      expect(find.text('Bed'), findsOneWidget);
+      expect(find.text('Bed B1'), findsOneWidget);
+
+      await tester.ensureVisible(find.text('Apply Now'));
+      await tester.tap(find.text('Apply Now'));
+      await tester.pumpAndSettle();
+      expect(find.text('Selected room/bed: Room 4 · Bed B1'), findsOneWidget);
+      await tester.tap(find.text('Submit application'));
+      await tester.pumpAndSettle();
+
+      expect(repository.submittedApplication?['listingId'], 'bed-listing-1');
+      expect(repository.submittedApplication?['propertyId'], 'property-1');
     });
 
     testWidgets('loaded state shows Swahili localization', (tester) async {
@@ -498,6 +621,172 @@ void main() {
         findsOneWidget,
       );
     });
+
+    testWidgets('video section renders with play icon', (tester) async {
+      _setViewport(tester, 390, 844);
+      await tester.pumpWidget(_detailApp(detail: _detailListing));
+      await tester.pumpAndSettle();
+      expect(find.text('video/mp4'), findsWidgets);
+      expect(find.byIcon(Icons.play_circle_fill), findsWidgets);
+    });
+
+    testWidgets('no video section when videos is empty', (tester) async {
+      _setViewport(tester, 390, 844);
+      final listing = _detailListing.copyWith(null);
+      final noVideo = ListingDetailModel(
+        listingId: listing.listingId,
+        propertyId: listing.propertyId,
+        title: listing.title,
+        propertyType: listing.propertyType,
+        city: listing.city,
+        county: listing.county,
+        rentAmount: listing.rentAmount,
+        images: listing.images,
+        amenities: listing.amenities,
+        videos: const <ListingVideo>[],
+        bedrooms: listing.bedrooms,
+        bathrooms: listing.bathrooms,
+        furnished: listing.furnished,
+        landlordFirstName: listing.landlordFirstName,
+        address: listing.address,
+        description: listing.description,
+        features: listing.features,
+        pricingFrequency: listing.pricingFrequency,
+      );
+      await tester.pumpWidget(_detailApp(detail: noVideo));
+      await tester.pumpAndSettle();
+      expect(find.text('Video'), findsNothing);
+    });
+  });
+
+  group('ListingVideo parsing', () {
+    test('parses video with all fields', () {
+      final video = ListingVideo.fromJson(<String, dynamic>{
+        'url': 'https://cloudinary.com/tour.mp4',
+        'mime_type': 'video/mp4',
+        'duration_seconds': 30,
+        'width': 1920,
+        'height': 1080,
+      });
+      expect(video.url, 'https://cloudinary.com/tour.mp4');
+      expect(video.mimeType, 'video/mp4');
+      expect(video.durationSeconds, 30);
+      expect(video.width, 1920);
+      expect(video.height, 1080);
+      expect(video.isMp4, isTrue);
+    });
+
+    test('parses video with missing optional fields', () {
+      final video = ListingVideo.fromJson(<String, dynamic>{
+        'url': 'https://cloudinary.com/clip.mov',
+      });
+      expect(video.url, 'https://cloudinary.com/clip.mov');
+      expect(video.mimeType, isNull);
+      expect(video.durationSeconds, isNull);
+      expect(video.isMp4, isFalse);
+    });
+
+    test('ListingVideo.listFromJson parses list of videos', () {
+      final list = ListingVideo.listFromJson(<dynamic>[
+        <String, dynamic>{
+          'url': 'https://cloudinary.com/tour.mp4',
+          'mime_type': 'video/mp4',
+        },
+        <String, dynamic>{
+          'url': 'https://cloudinary.com/clip.mov',
+          'mime_type': 'video/quicktime',
+        },
+      ]);
+      expect(list.length, 2);
+      expect(list[0].url, 'https://cloudinary.com/tour.mp4');
+      expect(list[1].url, 'https://cloudinary.com/clip.mov');
+      expect(list[1].isMp4, isFalse);
+    });
+
+    test('ListingVideo.listFromJson handles null and non-list', () {
+      expect(ListingVideo.listFromJson(null), isEmpty);
+      expect(ListingVideo.listFromJson('not a list'), isEmpty);
+    });
+  });
+
+  group('ListingCardModel video parsing', () {
+    test('fromJson parses videos array', () {
+      final json = <String, dynamic>{
+        'listingId': '00000000-0000-0000-0000-000000000001',
+        'propertyId': '00000000-0000-0000-0000-000000000002',
+        'title': 'Test Listing',
+        'propertyType': 'apartment',
+        'city': 'Nairobi',
+        'county': 'Nairobi',
+        'rentAmount': 45000,
+        'images': <String>['https://example.com/img1.jpg'],
+        'amenities': <String>['wifi'],
+        'videos': <dynamic>[
+          <String, dynamic>{
+            'url': 'https://cloudinary.com/tour.mp4',
+            'mime_type': 'video/mp4',
+            'duration_seconds': 30,
+          },
+        ],
+        'listingStatus': 'published',
+      };
+      final model = ListingCardModel.fromJson(json);
+      expect(model.hasVideo, isTrue);
+      expect(model.primaryVideo, 'https://cloudinary.com/tour.mp4');
+      expect(model.videos.length, 1);
+      expect(model.videos.first.mimeType, 'video/mp4');
+      expect(model.videos.first.durationSeconds, 30);
+    });
+
+    test('fromJson handles missing videos field', () {
+      final json = <String, dynamic>{
+        'listingId': '00000000-0000-0000-0000-000000000001',
+        'propertyId': '00000000-0000-0000-0000-000000000002',
+        'title': 'Test Listing',
+        'propertyType': 'apartment',
+        'city': 'Nairobi',
+        'county': 'Nairobi',
+        'rentAmount': 45000,
+        'images': <String>['https://example.com/img1.jpg'],
+        'amenities': <String>[],
+        'listingStatus': 'published',
+      };
+      final model = ListingCardModel.fromJson(json);
+      expect(model.hasVideo, isFalse);
+      expect(model.videos, isEmpty);
+    });
+  });
+
+  group('ListingDetailModel video parsing', () {
+    test('fromJson parses videos array', () {
+      final json = <String, dynamic>{
+        'listingId': '00000000-0000-0000-0000-000000000001',
+        'propertyId': '00000000-0000-0000-0000-000000000002',
+        'title': 'Test Listing',
+        'propertyType': 'apartment',
+        'city': 'Nairobi',
+        'county': 'Nairobi',
+        'rentAmount': 45000,
+        'images': <String>['https://example.com/img1.jpg'],
+        'amenities': <String>[],
+        'videos': <dynamic>[
+          <String, dynamic>{
+            'url': 'https://cloudinary.com/tour.mp4',
+            'mime_type': 'video/mp4',
+            'duration_seconds': 30,
+            'width': 1920,
+            'height': 1080,
+          },
+        ],
+        'listingStatus': 'published',
+      };
+      final model = ListingDetailModel.fromJson(json);
+      expect(model.hasVideo, isTrue);
+      expect(model.primaryVideo, 'https://cloudinary.com/tour.mp4');
+      expect(model.videos.length, 1);
+      expect(model.videos.first.width, 1920);
+      expect(model.videos.first.height, 1080);
+    });
   });
 }
 
@@ -521,6 +810,7 @@ extension on ListingDetailModel {
       description: description,
       features: features,
       pricingFrequency: pricingFrequency,
+      videos: videos,
     );
   }
 }

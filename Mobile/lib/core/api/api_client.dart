@@ -14,9 +14,13 @@ import '../storage/secure_storage.dart';
 export '../config/api_config.dart' show ApiConfig;
 
 class AuthInterceptor extends Interceptor {
-  AuthInterceptor(this._tokenStorage);
+  AuthInterceptor(this._tokenStorage, {Dio? refreshDio, Dio? retryDio})
+    : _refreshDio = refreshDio,
+      _retryDio = retryDio;
 
   final AuthTokenStorage _tokenStorage;
+  final Dio? _refreshDio;
+  final Dio? _retryDio;
   bool _isRefreshing = false;
   Future<void>? _refreshFuture;
   final List<Completer<void>> _pendingRequests = [];
@@ -27,9 +31,22 @@ class AuthInterceptor extends Interceptor {
     RequestInterceptorHandler handler,
   ) async {
     final accessToken = await _tokenStorage.getAccessToken();
-    if (accessToken != null &&
-        accessToken.isNotEmpty &&
-        !options.headers.containsKey('Authorization')) {
+    String? enrollmentAuthorization;
+    for (final entry in options.headers.entries) {
+      final value = entry.value;
+      if (entry.key.toLowerCase() == 'authorization' &&
+          value is String &&
+          value.startsWith('MFA-Enrollment ')) {
+        enrollmentAuthorization = value;
+        break;
+      }
+    }
+    options.headers.removeWhere(
+      (key, _) => key.toLowerCase() == 'authorization',
+    );
+    if (enrollmentAuthorization != null) {
+      options.headers['Authorization'] = enrollmentAuthorization;
+    } else if (accessToken != null && accessToken.trim().isNotEmpty) {
       options.headers['Authorization'] = 'Bearer $accessToken';
     }
     options.headers['X-Client-Platform'] = 'mobile';
@@ -95,23 +112,61 @@ class AuthInterceptor extends Interceptor {
           code == 'UNAUTHORIZED') {
         final requestOptions = error.requestOptions;
         if (_shouldRetry(requestOptions)) {
+          final requestAccessToken = _requestAccessToken(
+            requestOptions.headers,
+          );
+          String? newAccessToken;
+          Future<void>? refreshFuture;
           try {
-            final refreshFuture = _refreshFuture ??= _refreshToken();
-            await refreshFuture;
-            if (identical(_refreshFuture, refreshFuture)) _refreshFuture = null;
-            // Retry the original request with new token
-            final newAccessToken = await _tokenStorage.getAccessToken();
-            if (newAccessToken != null) {
-              requestOptions.extra['retried'] = true;
-              requestOptions.headers['Authorization'] =
-                  'Bearer $newAccessToken';
-              final response = await Dio().fetch(requestOptions);
-              handler.resolve(response);
-              return;
+            final currentAccessToken = await _tokenStorage.getAccessToken();
+            if (currentAccessToken != null &&
+                currentAccessToken.trim().isNotEmpty &&
+                currentAccessToken != requestAccessToken) {
+              newAccessToken = currentAccessToken;
+            } else {
+              refreshFuture = _refreshFuture ??= _refreshToken();
+              await refreshFuture;
+              if (identical(_refreshFuture, refreshFuture)) {
+                _refreshFuture = null;
+              }
+              newAccessToken = await _tokenStorage.getAccessToken();
             }
-          } catch (_) {
-            _refreshFuture = null;
+          } on DioException {
             await _tokenStorage.clearAllTokens();
+            if (refreshFuture != null &&
+                identical(_refreshFuture, refreshFuture)) {
+              _refreshFuture = null;
+            }
+            handler.next(error);
+            return;
+          } on AppException {
+            await _tokenStorage.clearAllTokens();
+            if (refreshFuture != null &&
+                identical(_refreshFuture, refreshFuture)) {
+              _refreshFuture = null;
+            }
+            handler.next(error);
+            return;
+          }
+
+          if (newAccessToken == null || newAccessToken.trim().isEmpty) {
+            await _tokenStorage.clearAllTokens();
+            handler.next(error);
+            return;
+          }
+
+          requestOptions.extra['retried'] = true;
+          requestOptions.headers.removeWhere(
+            (key, _) => key.toLowerCase() == 'authorization',
+          );
+          requestOptions.headers['Authorization'] = 'Bearer $newAccessToken';
+          try {
+            final response = await (_retryDio ?? Dio()).fetch(requestOptions);
+            handler.resolve(response);
+            return;
+          } on DioException catch (retryError) {
+            handler.next(retryError);
+            return;
           }
         } else {
           await _tokenStorage.clearAllTokens();
@@ -149,6 +204,16 @@ class AuthInterceptor extends Interceptor {
     return true;
   }
 
+  String? _requestAccessToken(Map<String, dynamic> headers) {
+    for (final entry in headers.entries) {
+      if (entry.key.toLowerCase() == 'authorization' && entry.value is String) {
+        final value = entry.value as String;
+        if (value.startsWith('Bearer ')) return value.substring(7);
+      }
+    }
+    return null;
+  }
+
   Future<void> _refreshToken() async {
     // Wait if already refreshing
     if (_isRefreshing) {
@@ -166,13 +231,15 @@ class AuthInterceptor extends Interceptor {
         throw const TokenRevokedException();
       }
 
-      final dio = Dio(
-        BaseOptions(
-          baseUrl: ApiConfig.authBaseUrl,
-          connectTimeout: AppConstants.connectTimeout,
-          receiveTimeout: AppConstants.receiveTimeout,
-        ),
-      );
+      final dio =
+          _refreshDio ??
+          Dio(
+            BaseOptions(
+              baseUrl: ApiConfig.authBaseUrl,
+              connectTimeout: AppConstants.connectTimeout,
+              receiveTimeout: AppConstants.receiveTimeout,
+            ),
+          );
 
       final response = await dio.post<Map<String, dynamic>>(
         '/refresh',
@@ -183,18 +250,22 @@ class AuthInterceptor extends Interceptor {
       final data = response.data;
       final payload = data is Map<String, dynamic> ? data['data'] : null;
       final accessToken = payload is Map<String, dynamic>
-          ? payload['accessToken'] as String?
+          ? payload['accessToken']
           : null;
       final newRefreshToken = payload is Map<String, dynamic>
-          ? payload['refreshToken'] as String?
+          ? payload['refreshToken']
           : null;
 
-      if (accessToken is String && accessToken.isNotEmpty) {
-        await _tokenStorage.saveTokens(
-          accessToken: accessToken,
-          refreshToken: newRefreshToken ?? refreshToken,
-        );
+      if (accessToken is! String || accessToken.trim().isEmpty) {
+        throw const TokenRevokedException();
       }
+
+      await _tokenStorage.saveTokens(
+        accessToken: accessToken,
+        refreshToken: newRefreshToken is String && newRefreshToken.isNotEmpty
+            ? newRefreshToken
+            : refreshToken,
+      );
     } finally {
       _isRefreshing = false;
       // Resolve all pending requests
@@ -259,10 +330,10 @@ class LoggingInterceptor extends Interceptor {
   }
 
   dynamic _sanitizeBody(dynamic body) {
-    if (body is Map<String, dynamic>) {
-      final sanitized = <String, dynamic>{};
+    if (body is Map) {
+      final sanitized = <dynamic, dynamic>{};
       body.forEach((key, value) {
-        final lowerKey = key.toLowerCase();
+        final lowerKey = key.toString().toLowerCase();
         if (lowerKey.contains('password') ||
             lowerKey.contains('token') ||
             lowerKey.contains('secret') ||
@@ -270,10 +341,13 @@ class LoggingInterceptor extends Interceptor {
             lowerKey.contains('otp')) {
           sanitized[key] = '***REDACTED***';
         } else {
-          sanitized[key] = value;
+          sanitized[key] = _sanitizeBody(value);
         }
       });
       return sanitized;
+    }
+    if (body is Iterable) {
+      return body.map(_sanitizeBody).toList(growable: false);
     }
     return body;
   }
@@ -370,6 +444,119 @@ class ApiClient {
     return payload['secureUrl'] as String;
   }
 
+  Future<List<Map<String, dynamic>>> getProviderMedia(String path) async {
+    final response = await get<Map<String, dynamic>>(path);
+    final payload = response.data?['data'];
+    if (payload is! List) return <Map<String, dynamic>>[];
+    return payload.whereType<Map<String, dynamic>>().toList();
+  }
+
+  Future<Map<String, dynamic>> uploadProviderCover({
+    required String path,
+    required String filePath,
+    required String fileName,
+  }) async {
+    final form = FormData.fromMap(<String, dynamic>{
+      'file': await MultipartFile.fromFile(
+        filePath,
+        filename: fileName,
+        contentType: DioMediaType.parse(_profileImageMimeType(fileName)),
+      ),
+    });
+    final response = await post<Map<String, dynamic>>(path, data: form);
+    final payload = response.data?['data'];
+    if (payload is! Map<String, dynamic>) {
+      throw const FormatException('Cover upload response was invalid.');
+    }
+    return payload;
+  }
+
+  Future<List<Map<String, dynamic>>> uploadProviderPhotos({
+    required String path,
+    required List<String> filePaths,
+    String? caption,
+    String? categoryId,
+  }) async {
+    final form = FormData();
+    form.fields.addAll(<MapEntry<String, String>>[
+      if (caption != null) MapEntry<String, String>('caption', caption),
+      if (categoryId != null)
+        MapEntry<String, String>('categoryId', categoryId),
+    ]);
+    for (final filePath in filePaths) {
+      final fileName = filePath.split('/').last;
+      form.files.add(
+        MapEntry<String, MultipartFile>(
+          'files',
+          await MultipartFile.fromFile(
+            filePath,
+            filename: fileName,
+            contentType: DioMediaType.parse(_profileImageMimeType(fileName)),
+          ),
+        ),
+      );
+    }
+    final response = await post<Map<String, dynamic>>(path, data: form);
+    final payload = response.data?['data'];
+    if (payload is! List) return <Map<String, dynamic>>[];
+    return payload.whereType<Map<String, dynamic>>().toList();
+  }
+
+  Future<Map<String, dynamic>> uploadProviderVideo({
+    required String path,
+    required String filePath,
+    required String fileName,
+    String? caption,
+    String? categoryId,
+  }) async {
+    final form = FormData.fromMap(<String, dynamic>{
+      if (caption != null) 'caption': caption,
+      if (categoryId != null) 'categoryId': categoryId,
+      'file': await MultipartFile.fromFile(
+        filePath,
+        filename: fileName,
+        contentType: DioMediaType.parse(_videoMimeType(fileName)),
+      ),
+    });
+    final response = await post<Map<String, dynamic>>(path, data: form);
+    final payload = response.data?['data'];
+    if (payload is! Map<String, dynamic>) {
+      throw const FormatException('Video upload response was invalid.');
+    }
+    return payload;
+  }
+
+  Future<Map<String, dynamic>> updateProviderMedia({
+    required String path,
+    required Map<String, dynamic> data,
+  }) async {
+    final response = await patch<Map<String, dynamic>>(path, data: data);
+    final payload = response.data?['data'];
+    if (payload is! Map<String, dynamic>) {
+      throw const FormatException('Media update response was invalid.');
+    }
+    return payload;
+  }
+
+  Future<void> deleteProviderMedia(String path) async {
+    await delete<Map<String, dynamic>>(path);
+  }
+
+  Future<Map<String, dynamic>> reorderProviderMedia({
+    required String path,
+    required List<String> mediaIds,
+  }) async {
+    final response = await put<Map<String, dynamic>>(
+      path,
+      data: <String, dynamic>{'mediaIds': mediaIds},
+    );
+    final payload = response.data?['data'];
+    if (payload is! Map<String, dynamic>) {
+      throw const FormatException('Media reorder response was invalid.');
+    }
+    return payload;
+  }
+
   Future<Map<String, Object?>> uploadVerificationDocument({
     required String filePath,
     required String fileName,
@@ -451,6 +638,16 @@ String _profileImageMimeType(String fileName) {
     'jpg' || 'jpeg' => 'image/jpeg',
     'png' => 'image/png',
     'webp' => 'image/webp',
+    _ => 'application/octet-stream',
+  };
+}
+
+String _videoMimeType(String fileName) {
+  final extension = fileName.split('.').last.toLowerCase();
+  return switch (extension) {
+    'mp4' => 'video/mp4',
+    'mov' || 'quicktime' => 'video/quicktime',
+    'webm' => 'video/webm',
     _ => 'application/octet-stream',
   };
 }

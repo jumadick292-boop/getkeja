@@ -10,6 +10,8 @@ export async function findNearbyListings(query: NearbyListingsQuery) {
   const where = [
     "p.status = 'published'",
     "EXISTS (SELECT 1 FROM units available_units WHERE available_units.property_id = p.id AND available_units.status = 'vacant')",
+    // Task 16.8 — only surface properties with a publicly published listing.
+    "EXISTS (SELECT 1 FROM property_listings published_listing WHERE published_listing.property_id = p.id AND published_listing.status = 'published')",
   ];
   const bind = (value: unknown) => {
     values.push(value);

@@ -327,6 +327,7 @@ class _MessagingFakeRepository implements HouseSeekerRepository {
   Future<MessageModel> sendMessage({
     required String conversationId,
     required String content,
+    String? clientMessageId,
   }) async {
     if (sendError) {
       throw Exception('send failed');

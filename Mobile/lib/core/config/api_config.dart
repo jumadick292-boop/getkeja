@@ -5,14 +5,8 @@ abstract final class ApiConfig {
 
   static String get baseUrl {
     if (_configuredBaseUrl.trim().isEmpty) {
-      // In non-release modes, default to localhost so Flutter tests and local
-      // development work without explicitly passing --dart-define. Release
-      // builds still require an explicit HTTPS backend URL.
-      if (!kReleaseMode) {
-        return 'http://localhost:4000';
-      }
       throw StateError(
-        'Set API_BASE_URL to the running backend URL when building the app.',
+        'Set API_BASE_URL to the running backend URL for every app build.',
       );
     }
     final value = _configuredBaseUrl.trim();

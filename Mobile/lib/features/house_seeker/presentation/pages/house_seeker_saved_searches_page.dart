@@ -266,12 +266,18 @@ class HouseSeekerSavedSearchesPage extends ConsumerWidget {
     AppLocalizations l10n,
   ) async {
     try {
-      await ref.read(houseSeekerRepositoryProvider).runSavedSearch(search.id);
+      final result = await ref
+          .read(houseSeekerRepositoryProvider)
+          .runSavedSearch(search.id);
+      ref
+          .read(houseSeekerSearchProvider.notifier)
+          .showSavedSearchResult(
+            filter: HouseSeekerFilter.fromCriteria(search.criteria),
+            result: result,
+          );
       ref.invalidate(houseSeekerSavedSearchesProvider);
       if (context.mounted) {
-        ScaffoldMessenger.of(
-          context,
-        ).showSnackBar(SnackBar(content: Text(l10n.searchMatched)));
+        context.pushNamed('house-seeker-search');
       }
     } catch (_) {
       if (context.mounted) {

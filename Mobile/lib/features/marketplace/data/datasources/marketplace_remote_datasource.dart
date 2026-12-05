@@ -21,10 +21,18 @@ class MarketplaceRemoteDataSource {
       message = error.message!;
     }
     if (statusCode == 401) {
-      return UnauthorizedException(message, statusCode: statusCode, originalError: error);
+      return UnauthorizedException(
+        message,
+        statusCode: statusCode,
+        originalError: error,
+      );
     }
     if (statusCode == 403) {
-      return ForbiddenException(message, statusCode: statusCode, originalError: error);
+      return ForbiddenException(
+        message,
+        statusCode: statusCode,
+        originalError: error,
+      );
     }
     return ServerException(
       message: message,
@@ -37,7 +45,9 @@ class MarketplaceRemoteDataSource {
     try {
       final response = await _dio.get<Map<String, dynamic>>(
         '$_basePath/categories',
-        queryParameters: <String, dynamic>{if (domain != null) 'domain': domain},
+        queryParameters: <String, dynamic>{
+          if (domain != null) 'domain': domain,
+        },
       );
       final data = response.data?['data'];
       if (data is Map && data['categories'] is List) {
@@ -53,14 +63,58 @@ class MarketplaceRemoteDataSource {
 
   Future<Map<String, dynamic>> createRequest(Map<String, dynamic> body) async {
     try {
-      final response = await _dio.post<Map<String, dynamic>>('$_basePath/requests', data: body);
+      final response = await _dio.post<Map<String, dynamic>>(
+        '$_basePath/requests',
+        data: body,
+      );
       return _unwrapMap(response);
     } on DioException catch (error) {
       throw _mapError(error);
     }
   }
 
-  Future<Map<String, dynamic>> listRequests({String? status, int limit = 20, int offset = 0}) async {
+  Future<Map<String, dynamic>> uploadRequestAttachment(
+    String requestId, {
+    required List<int> bytes,
+    required String fileName,
+    required String mimeType,
+  }) async {
+    try {
+      final form = FormData.fromMap(<String, dynamic>{
+        'file': MultipartFile.fromBytes(
+          bytes,
+          filename: fileName,
+          contentType: DioMediaType.parse(mimeType),
+        ),
+      });
+      final response = await _dio.post<Map<String, dynamic>>(
+        '$_basePath/requests/$requestId/attachments',
+        data: form,
+      );
+      return _unwrapMap(response);
+    } on DioException catch (error) {
+      throw _mapError(error);
+    }
+  }
+
+  Future<Map<String, dynamic>> getAttachmentDownloadUrl(
+    String attachmentId,
+  ) async {
+    try {
+      final response = await _dio.get<Map<String, dynamic>>(
+        '$_basePath/attachments/$attachmentId/download',
+      );
+      return _unwrapMap(response);
+    } on DioException catch (error) {
+      throw _mapError(error);
+    }
+  }
+
+  Future<Map<String, dynamic>> listRequests({
+    String? status,
+    int limit = 20,
+    int offset = 0,
+  }) async {
     try {
       final response = await _dio.get<Map<String, dynamic>>(
         '$_basePath/requests',
@@ -74,8 +128,12 @@ class MarketplaceRemoteDataSource {
       final rows = data?['data'];
       final pagination = data?['pagination'];
       return <String, dynamic>{
-        'rows': rows is List ? rows.whereType<Map<String, dynamic>>().toList() : <Map<String, dynamic>>[],
-        'total': (pagination is Map && pagination['total'] is int) ? pagination['total'] as int : 0,
+        'rows': rows is List
+            ? rows.whereType<Map<String, dynamic>>().toList()
+            : <Map<String, dynamic>>[],
+        'total': (pagination is Map && pagination['total'] is int)
+            ? pagination['total'] as int
+            : 0,
       };
     } on DioException catch (error) {
       throw _mapError(error);
@@ -84,14 +142,19 @@ class MarketplaceRemoteDataSource {
 
   Future<Map<String, dynamic>> getRequest(String requestId) async {
     try {
-      final response = await _dio.get<Map<String, dynamic>>('$_basePath/requests/$requestId');
+      final response = await _dio.get<Map<String, dynamic>>(
+        '$_basePath/requests/$requestId',
+      );
       return _unwrapMap(response);
     } on DioException catch (error) {
       throw _mapError(error);
     }
   }
 
-  Future<Map<String, dynamic>> cancelRequest(String requestId, {String? reason}) async {
+  Future<Map<String, dynamic>> cancelRequest(
+    String requestId, {
+    String? reason,
+  }) async {
     try {
       final response = await _dio.post<Map<String, dynamic>>(
         '$_basePath/requests/$requestId/cancel',
@@ -103,11 +166,17 @@ class MarketplaceRemoteDataSource {
     }
   }
 
-  Future<Map<String, dynamic>> acceptQuotation(String requestId, String quotationId, {int? expectedVersion}) async {
+  Future<Map<String, dynamic>> acceptQuotation(
+    String requestId,
+    String quotationId, {
+    int? expectedVersion,
+  }) async {
     try {
       final response = await _dio.post<Map<String, dynamic>>(
         '$_basePath/requests/$requestId/quotations/$quotationId/accept',
-        data: <String, dynamic>{if (expectedVersion != null) 'expectedVersion': expectedVersion},
+        data: <String, dynamic>{
+          if (expectedVersion != null) 'expectedVersion': expectedVersion,
+        },
       );
       return _unwrapMap(response);
     } on DioException catch (error) {
@@ -116,7 +185,11 @@ class MarketplaceRemoteDataSource {
   }
 
   // ---- Provider ----
-  Future<Map<String, dynamic>> providerInbox({String? domain, int limit = 20, int offset = 0}) async {
+  Future<Map<String, dynamic>> providerInbox({
+    String? domain,
+    int limit = 20,
+    int offset = 0,
+  }) async {
     try {
       final response = await _dio.get<Map<String, dynamic>>(
         '$_basePath/provider/inbox',
@@ -130,8 +203,12 @@ class MarketplaceRemoteDataSource {
       final rows = data?['data'];
       final pagination = data?['pagination'];
       return <String, dynamic>{
-        'rows': rows is List ? rows.whereType<Map<String, dynamic>>().toList() : <Map<String, dynamic>>[],
-        'total': (pagination is Map && pagination['total'] is int) ? pagination['total'] as int : 0,
+        'rows': rows is List
+            ? rows.whereType<Map<String, dynamic>>().toList()
+            : <Map<String, dynamic>>[],
+        'total': (pagination is Map && pagination['total'] is int)
+            ? pagination['total'] as int
+            : 0,
       };
     } on DioException catch (error) {
       throw _mapError(error);
@@ -140,14 +217,19 @@ class MarketplaceRemoteDataSource {
 
   Future<Map<String, dynamic>> providerRequest(String requestId) async {
     try {
-      final response = await _dio.get<Map<String, dynamic>>('$_basePath/provider/requests/$requestId');
+      final response = await _dio.get<Map<String, dynamic>>(
+        '$_basePath/provider/requests/$requestId',
+      );
       return _unwrapMap(response);
     } on DioException catch (error) {
       throw _mapError(error);
     }
   }
 
-  Future<Map<String, dynamic>> submitQuotation(String requestId, Map<String, dynamic> body) async {
+  Future<Map<String, dynamic>> submitQuotation(
+    String requestId,
+    Map<String, dynamic> body,
+  ) async {
     try {
       final response = await _dio.post<Map<String, dynamic>>(
         '$_basePath/provider/requests/$requestId/quotations',
@@ -170,9 +252,11 @@ class MarketplaceRemoteDataSource {
     }
   }
 
-  Future<Map<String, dynamic>> advanceJob(String requestId, String action) async {
+  Future<Map<String, dynamic>> createOperationsJob(String requestId) async {
     try {
-      final response = await _dio.post<Map<String, dynamic>>('$_basePath/provider/requests/$requestId/advance/$action');
+      final response = await _dio.post<Map<String, dynamic>>(
+        '$_basePath/provider/requests/$requestId/operations-job',
+      );
       return _unwrapMap(response);
     } on DioException catch (error) {
       throw _mapError(error);

@@ -30,6 +30,7 @@ import type {
   Session,
   RefreshToken,
   Device,
+  AuthorizationAuditEvent,
 } from './auth.types.js';
 
 interface UserRow extends AuthUser {
@@ -55,6 +56,7 @@ interface UserRow extends AuthUser {
 function mapUserRow(row: UserRow): AuthUser {
   return {
     id: row.id,
+    registrationType: row.registrationType,
     email: row.email,
     name: row.name,
     firstName: row.first_name,
@@ -80,7 +82,7 @@ function mapUserRow(row: UserRow): AuthUser {
 export async function findUserByEmail(email: string): Promise<UserRow | undefined> {
   const result = await pool.query<UserRow>(
     `SELECT
-       id, email, name, first_name, last_name, password_hash,
+       id, registration_type AS "registrationType", email, name, first_name, last_name, password_hash,
        is_active, is_suspended, is_locked, is_deactivated,
        email_verified, phone_verified, mfa_enabled,
        mfa_enrolled_at, last_mfa_verified_at, mfa_enrollment_required,
@@ -95,7 +97,7 @@ export async function findUserByEmail(email: string): Promise<UserRow | undefine
 export async function findUserById(id: string): Promise<AuthUser | undefined> {
   const result = await pool.query<UserRow>(
     `SELECT
-       id, email, name, first_name, last_name,
+       id, registration_type AS "registrationType", email, name, first_name, last_name,
        is_active, is_suspended, is_locked, is_deactivated,
        email_verified, phone_verified, mfa_enabled,
        mfa_enrolled_at, last_mfa_verified_at, mfa_enrollment_required,
@@ -110,7 +112,7 @@ export async function findUserById(id: string): Promise<AuthUser | undefined> {
 export async function findUserByPhone(phone: string): Promise<UserRow | undefined> {
   const result = await pool.query<UserRow>(
     `SELECT
-       u.id, u.email, u.name, u.first_name, u.last_name, u.password_hash,
+       u.id, u.registration_type AS "registrationType", u.email, u.name, u.first_name, u.last_name, u.password_hash,
        u.is_active, u.is_suspended, u.is_locked, u.is_deactivated,
        u.email_verified, u.phone_verified, u.mfa_enabled,
        u.account_status, u.deleted_at,
@@ -127,7 +129,7 @@ export async function findUserByPhone(phone: string): Promise<UserRow | undefine
 export async function findUserWithRolesById(id: string): Promise<AuthUser | undefined> {
   const result = await pool.query<UserRow>(
     `SELECT
-       u.id, u.email, u.name, u.first_name, u.last_name,
+       u.id, u.registration_type AS "registrationType", u.email, u.name, u.first_name, u.last_name,
        u.is_active, u.is_suspended, u.is_locked, u.is_deactivated,
        u.email_verified, u.phone_verified, u.mfa_enabled,
        u.mfa_enrolled_at, u.last_mfa_verified_at, u.mfa_enrollment_required,
@@ -150,9 +152,13 @@ export async function findUserWithRolesById(id: string): Promise<AuthUser | unde
 export async function hasSystemRole(userId: string): Promise<boolean> {
   const result = await pool.query<{ count: string }>(
     `SELECT COUNT(*) as count
-     FROM user_roles ur
-     JOIN roles r ON r.id = ur.role_id
-     WHERE ur.user_id = $1 AND r.is_system = true`,
+     FROM role_assignments ra
+     JOIN roles r ON r.id = ra.role_id
+     WHERE ra.user_id = $1
+       AND ra.scope = 'global'
+       AND ra.revoked_at IS NULL
+       AND (ra.expires_at IS NULL OR ra.expires_at > NOW())
+       AND r.is_system = true`,
     [userId],
   );
   return parseInt(result.rows[0]?.count || '0', 10) > 0;
@@ -171,7 +177,7 @@ export async function createUser(
     `INSERT INTO users (id, email, password_hash, name, first_name, last_name)
      VALUES ($1, $2, $3, $4, $5, $6)
      RETURNING
-       id, email, name, first_name, last_name,
+       id, registration_type AS "registrationType", email, name, first_name, last_name,
        is_active, is_suspended, is_locked, is_deactivated,
        email_verified, phone_verified, mfa_enabled,
        mfa_enrolled_at, last_mfa_verified_at, mfa_enrollment_required,
@@ -299,6 +305,125 @@ export async function getUserRoles(userId: string): Promise<string[]> {
 
 export async function removeRoleFromUser(userId: string, roleId: string): Promise<void> {
   await pool.query('DELETE FROM user_roles WHERE user_id = $1 AND role_id = $2', [userId, roleId]);
+}
+
+type Queryable = Pick<typeof pool, 'query'>;
+
+export interface AdminRoleMutationAudit {
+  actorId: string;
+  sessionId: string | null;
+  action: string;
+  metadata: Record<string, unknown>;
+}
+
+const PLATFORM_ADMIN_ASSIGNMENT_LOCK_KEY = 21020412;
+
+export async function lockPlatformAdminAssignments(exec: Queryable): Promise<void> {
+  await exec.query('SELECT pg_advisory_xact_lock($1)', [PLATFORM_ADMIN_ASSIGNMENT_LOCK_KEY]);
+}
+
+export async function countActivePlatformAdministrators(
+  exclusions: { assignmentId?: string; userId?: string } = {},
+  exec: Queryable = pool,
+): Promise<number> {
+  const result = await exec.query<{ count: number }>(
+    `SELECT COUNT(DISTINCT ra.user_id)::int AS count
+     FROM role_assignments ra
+     JOIN users u ON u.id = ra.user_id
+     WHERE ra.role_id = 'super_admin'
+       AND ra.scope = 'global'
+       AND ra.revoked_at IS NULL
+       AND (ra.expires_at IS NULL OR ra.expires_at > NOW())
+       AND u.account_status = 'active'
+       AND u.deleted_at IS NULL
+       AND u.is_active = TRUE
+       AND u.is_suspended = FALSE
+       AND u.is_locked = FALSE
+       AND u.is_deactivated = FALSE
+       AND ($1::uuid IS NULL OR ra.id <> $1::uuid)
+       AND ($2::uuid IS NULL OR ra.user_id <> $2::uuid)`,
+    [exclusions.assignmentId ?? null, exclusions.userId ?? null],
+  );
+  return result.rows[0]?.count ?? 0;
+}
+
+export async function hasActiveGlobalPlatformAdminAssignment(
+  userId: string,
+  exec: Queryable = pool,
+): Promise<boolean> {
+  const result = await exec.query<{ exists: boolean }>(
+    `SELECT EXISTS (
+       SELECT 1
+       FROM role_assignments
+       WHERE user_id = $1
+         AND role_id = 'super_admin'
+         AND scope = 'global'
+         AND revoked_at IS NULL
+         AND (expires_at IS NULL OR expires_at > NOW())
+     ) AS exists`,
+    [userId],
+  );
+  return result.rows[0]?.exists ?? false;
+}
+
+export async function getUserIdsWithActiveRoleAssignments(roleId: string): Promise<string[]> {
+  const result = await pool.query<{ user_id: string }>(
+    `SELECT DISTINCT user_id
+     FROM role_assignments
+     WHERE role_id = $1
+       AND revoked_at IS NULL
+       AND (expires_at IS NULL OR expires_at > NOW())`,
+    [roleId],
+  );
+  return result.rows.map((row) => row.user_id);
+}
+
+export async function ensureGlobalRoleAssignment(
+  userId: string,
+  roleId: string,
+  assignedBy: string | null,
+  exec: Queryable = pool,
+): Promise<void> {
+  await exec.query(
+    `INSERT INTO role_assignments (id, role_id, user_id, scope, assigned_by)
+     SELECT gen_random_uuid(), $2::varchar, $1::uuid, 'global', $3::uuid
+     WHERE NOT EXISTS (
+       SELECT 1 FROM role_assignments
+       WHERE user_id = $1::uuid AND role_id = $2::varchar AND scope = 'global'
+         AND revoked_at IS NULL AND (expires_at IS NULL OR expires_at > NOW())
+     )`,
+    [userId, roleId, assignedBy],
+  );
+}
+
+export async function mirrorUserRole(
+  userId: string,
+  roleId: string,
+  assignedBy: string | null,
+  exec: Queryable = pool,
+): Promise<void> {
+  await exec.query(
+    `INSERT INTO user_roles (user_id, role_id, assigned_by)
+     VALUES ($1, $2, $3) ON CONFLICT (user_id, role_id) DO NOTHING`,
+    [userId, roleId, assignedBy],
+  );
+}
+
+export async function removeUserRoleMirrorIfUnused(
+  userId: string,
+  roleId: string,
+  exec: Queryable = pool,
+): Promise<void> {
+  await exec.query(
+    `DELETE FROM user_roles ur
+     WHERE ur.user_id = $1 AND ur.role_id = $2
+       AND NOT EXISTS (
+         SELECT 1 FROM role_assignments ra
+         WHERE ra.user_id = $1 AND ra.role_id = $2 AND ra.scope = 'global'
+           AND ra.revoked_at IS NULL AND (ra.expires_at IS NULL OR ra.expires_at > NOW())
+       )`,
+    [userId, roleId],
+  );
 }
 
 export async function createEmailVerificationToken(
@@ -580,7 +705,7 @@ export async function createSession(userId: string, tokenHash: string, expiresAt
 export async function findAuthSessionUser(tokenHash: string): Promise<AuthUser | undefined> {
   const result = await pool.query<UserRow>(
     `SELECT
-       u.id, u.email, u.name, u.first_name, u.last_name,
+       u.id, u.registration_type AS "registrationType", u.email, u.name, u.first_name, u.last_name,
        u.is_active, u.is_suspended, u.is_locked, u.is_deactivated,
        u.email_verified, u.phone_verified, u.mfa_enabled,
        u.mfa_enrolled_at, u.last_mfa_verified_at, u.mfa_enrollment_required,
@@ -727,6 +852,10 @@ export async function markPasswordResetTokenUsed(tokenHash: string): Promise<voi
     'UPDATE password_reset_tokens SET used_at = NOW() WHERE token_hash = $1',
     [tokenHash],
   );
+}
+
+export async function invalidatePasswordResetToken(tokenHash: string): Promise<void> {
+  await markPasswordResetTokenUsed(tokenHash);
 }
 
 export async function updateUserPasswordHash(userId: string, passwordHash: string): Promise<void> {
@@ -1864,14 +1993,18 @@ export async function findUnusedRecoveryCodes(userId: string): Promise<MfaRecove
   return result.rows;
 }
 
-export async function consumeRecoveryCode(userId: string, codeHash: string): Promise<MfaRecoveryCode | undefined> {
+export async function consumeRecoveryCode(
+  userId: string,
+  mfaMethodId: string,
+  recoveryCodeId: string,
+): Promise<MfaRecoveryCode | undefined> {
   const result = await pool.query<MfaRecoveryCode>(
     `UPDATE mfa_recovery_codes
      SET used_at = NOW()
-     WHERE user_id = $1 AND code_hash = $2 AND used_at IS NULL
+     WHERE user_id = $1 AND mfa_method_id = $2 AND id = $3 AND used_at IS NULL
      RETURNING id, user_id as "userId", mfa_method_id as "mfaMethodId", code_hash as "codeHash",
        used_at as "usedAt", created_at as "createdAt"`,
-    [userId, codeHash],
+    [userId, mfaMethodId, recoveryCodeId],
   );
   return result.rows[0];
 }
@@ -1883,12 +2016,97 @@ export async function invalidateAllRecoveryCodes(userId: string): Promise<void> 
   );
 }
 
-export async function countUnusedRecoveryCodes(userId: string): Promise<number> {
+export async function countUnusedRecoveryCodes(
+  userId: string,
+  mfaMethodId?: string,
+): Promise<number> {
   const result = await pool.query<{ count: string }>(
-    `SELECT COUNT(*) as count FROM mfa_recovery_codes WHERE user_id = $1 AND used_at IS NULL`,
+    `SELECT COUNT(*) as count
+       FROM mfa_recovery_codes
+      WHERE user_id = $1 AND used_at IS NULL
+        AND ($2::uuid IS NULL OR mfa_method_id = $2)`,
+    [userId, mfaMethodId ?? null],
+  );
+  return parseInt(result.rows[0]?.count || '0', 10);
+}
+
+export async function countUnusedLegacyRecoveryCodes(userId: string): Promise<number> {
+  const result = await pool.query<{ count: string }>(
+    `SELECT COUNT(*) as count
+       FROM mfa_recovery_codes
+      WHERE user_id = $1 AND used_at IS NULL AND length(code_hash) = 64`,
     [userId],
   );
   return parseInt(result.rows[0]?.count || '0', 10);
+}
+
+export async function replaceMfaRecoveryCodes(
+  userId: string,
+  mfaMethodId: string,
+  codeHashes: string[],
+  verificationCodeId?: string,
+  methodMetadata?: Record<string, unknown>,
+): Promise<void> {
+  if (codeHashes.length === 0) {
+    throw new Error('At least one MFA recovery code is required');
+  }
+
+  const client = await pool.connect();
+  try {
+    await client.query('BEGIN');
+    const method = await client.query(
+      `SELECT id FROM mfa_methods
+        WHERE id = $1 AND user_id = $2 AND method_type = 'recovery_codes'
+          AND is_active = TRUE AND deleted_at IS NULL
+        FOR UPDATE`,
+      [mfaMethodId, userId],
+    );
+    if (!method.rowCount) {
+      throw new Error('Recovery codes method not found');
+    }
+
+    if (verificationCodeId) {
+      const consumed = await client.query(
+        `UPDATE mfa_recovery_codes
+            SET used_at = NOW()
+          WHERE id = $1 AND user_id = $2 AND mfa_method_id = $3
+            AND used_at IS NULL
+          RETURNING id`,
+        [verificationCodeId, userId, mfaMethodId],
+      );
+      if (!consumed.rowCount) {
+        throw new ConflictError('Recovery code is no longer available');
+      }
+    }
+
+    await client.query(
+      `UPDATE mfa_recovery_codes
+          SET used_at = NOW()
+        WHERE user_id = $1 AND mfa_method_id = $2 AND used_at IS NULL`,
+      [userId, mfaMethodId],
+    );
+    for (const codeHash of codeHashes) {
+      await client.query(
+        `INSERT INTO mfa_recovery_codes (user_id, mfa_method_id, code_hash)
+         VALUES ($1, $2, $3)`,
+        [userId, mfaMethodId, codeHash],
+      );
+    }
+
+    if (methodMetadata) {
+      await client.query(
+        `UPDATE mfa_methods SET metadata = $3, updated_at = NOW()
+          WHERE id = $1 AND user_id = $2`,
+        [mfaMethodId, userId, JSON.stringify(methodMetadata)],
+      );
+    }
+    await client.query('COMMIT');
+  } catch (error) {
+    await client.query('ROLLBACK');
+    throw error;
+  } finally {
+    client.release();
+  }
 }
 
 // Security Events
@@ -2057,6 +2275,9 @@ export async function createNotification(data: {
   const result = await pool.query<Notification>(
     `INSERT INTO notifications (id, user_id, organisation_id, event_type, category, title, body, metadata, priority, expires_at)
      VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10)
+     ON CONFLICT (user_id, event_type, (metadata ->> 'outboxEventId'))
+       WHERE metadata ? 'outboxEventId'
+       DO UPDATE SET metadata = notifications.metadata
      RETURNING id, user_id as "userId", organisation_id as "organisationId", event_type as "eventType", category, title, body, metadata, priority, is_read as "isRead", read_at as "readAt", expires_at as "expiresAt", created_at as "createdAt"`,
     [id, data.userId, data.organisationId, data.eventType, data.category, data.title, data.body, JSON.stringify(data.metadata), data.priority, data.expiresAt],
   );
@@ -2110,6 +2331,8 @@ export async function createNotificationRecipient(data: {
   const result = await pool.query<NotificationRecipient>(
     `INSERT INTO notification_recipients (id, notification_id, user_id)
      VALUES ($1, $2, $3)
+     ON CONFLICT (notification_id, user_id) DO UPDATE
+       SET user_id = EXCLUDED.user_id
      RETURNING id, notification_id as "notificationId", user_id as "userId", is_read as "isRead", read_at as "readAt", delivered_channels as "deliveredChannels", created_at as "createdAt"`,
     [id, data.notificationId, data.userId],
   );
@@ -2186,6 +2409,7 @@ const SESSION_COLUMNS = `id, user_id AS "userId", device_id AS "deviceId",
   country_code AS "countryCode", city, is_current AS "isCurrent",
   idle_expires_at AS "idleExpiresAt", absolute_expires_at AS "absoluteExpiresAt",
   revoked_at AS "revokedAt", revoked_reason AS "revokedReason",
+  mfa_verified_at AS "mfaVerifiedAt",
   created_at AS "createdAt", updated_at AS "updatedAt"`;
 const REFRESH_TOKEN_COLUMNS = `id, user_id AS "userId", session_id AS "sessionId",
   token_hash AS "tokenHash", family_id AS "familyId",
@@ -2214,6 +2438,7 @@ export async function createManagedSession(input: {
   idleTimeoutMinutes: number;
   absoluteTimeoutHours: number;
   refreshExpiresAt: Date;
+  mfaVerifiedAt: Date;
 }): Promise<Session> {
   const client = await pool.connect();
   try {
@@ -2225,14 +2450,14 @@ export async function createManagedSession(input: {
     const result = await client.query<Session>(
       `INSERT INTO sessions
          (id, user_id, device_id, token_hash, refresh_token_hash, user_agent,
-          ip_address, is_current, idle_expires_at, absolute_expires_at)
+          ip_address, is_current, idle_expires_at, absolute_expires_at, mfa_verified_at)
        VALUES ($1, $2, $3, $4, $5, $6, $7, TRUE,
-          NOW() + ($8 * INTERVAL '1 minute'), NOW() + ($9 * INTERVAL '1 hour'))
+          NOW() + ($8 * INTERVAL '1 minute'), NOW() + ($9 * INTERVAL '1 hour'), $10)
        RETURNING ${SESSION_COLUMNS}`,
       [
         input.sessionId, input.userId, input.deviceId, input.tokenHash,
         input.refreshTokenHash, input.userAgent, input.ipAddress,
-        input.idleTimeoutMinutes, input.absoluteTimeoutHours,
+        input.idleTimeoutMinutes, input.absoluteTimeoutHours, input.mfaVerifiedAt,
       ],
     );
     await client.query(
@@ -2741,10 +2966,66 @@ export async function createDeliveryAttempt(data: {
   const result = await pool.query<NotificationDeliveryAttempt>(
     `INSERT INTO notification_delivery_attempts (id, notification_id, recipient_id, channel, provider, attempt_number)
      VALUES ($1, $2, $3, $4, $5, $6)
+     ON CONFLICT (notification_id, recipient_id, channel)
+       WHERE recipient_id IS NOT NULL AND attempt_number = 1
+       DO UPDATE SET notification_id = EXCLUDED.notification_id
      RETURNING id, notification_id as "notificationId", recipient_id as "recipientId", channel, provider, attempt_number as "attemptNumber", status, provider_message_id as "providerMessageId", provider_response as "providerResponse", error_code as "errorCode", error_message as "errorMessage", sent_at as "sentAt", delivered_at as "deliveredAt", failed_at as "failedAt", next_retry_at as "nextRetryAt", created_at as "createdAt", updated_at as "updatedAt"`,
     [id, data.notificationId, data.recipientId, data.channel, data.provider, data.attemptNumber ?? 1],
   );
   return result.rows[0]!;
+}
+
+export async function claimDeliveryAttempt(attemptId: string): Promise<number | null> {
+  const result = await pool.query<{ attemptNumber: number; status: string }>(
+    `UPDATE notification_delivery_attempts
+        SET status = CASE
+              WHEN status = 'sent'
+                AND sent_at <= NOW() - INTERVAL '2 minutes'
+                AND attempt_number >= 3
+                THEN 'failed'::delivery_status
+              ELSE 'sent'::delivery_status
+            END,
+            sent_at = CASE
+              WHEN status = 'sent'
+                AND sent_at <= NOW() - INTERVAL '2 minutes'
+                AND attempt_number >= 3
+                THEN sent_at
+              ELSE NOW()
+            END,
+            failed_at = CASE
+              WHEN status = 'sent'
+                AND sent_at <= NOW() - INTERVAL '2 minutes'
+                AND attempt_number >= 3
+                THEN NOW()
+              ELSE failed_at
+            END,
+            error_code = CASE
+              WHEN status = 'sent'
+                AND sent_at <= NOW() - INTERVAL '2 minutes'
+                AND attempt_number >= 3
+                THEN 'DELIVERY_CLAIM_EXPIRED'
+              ELSE error_code
+            END,
+            error_message = CASE
+              WHEN status = 'sent'
+                AND sent_at <= NOW() - INTERVAL '2 minutes'
+                AND attempt_number >= 3
+                THEN 'Delivery claim expired after the maximum attempts'
+              ELSE error_message
+            END,
+            next_retry_at = NULL,
+            updated_at = NOW()
+      WHERE id = $1
+        AND (
+          (status = 'pending' AND (next_retry_at IS NULL OR next_retry_at <= NOW()))
+          OR (status = 'sent' AND sent_at <= NOW() - INTERVAL '2 minutes')
+        )
+      RETURNING attempt_number AS "attemptNumber", status`,
+    [attemptId],
+  );
+  const claimed = result.rows[0];
+  if (!claimed) return null;
+  return claimed.status === 'failed' ? -1 : claimed.attemptNumber;
 }
 
 export async function updateDeliveryAttempt(
@@ -3172,15 +3453,53 @@ export async function createRoleAssignment(data: {
   resourceId: string | null;
   assignedBy: string | null;
   expiresAt: Date | null;
-}): Promise<RoleAssignment> {
+}, audit?: AdminRoleMutationAudit): Promise<RoleAssignment> {
   const id = randomUUID();
-  const result = await pool.query<RoleAssignment>(
+  const insert = (exec: Queryable) => exec.query<RoleAssignment>(
     `INSERT INTO role_assignments (id, role_id, user_id, scope, organization_id, resource_type, resource_id, assigned_by, expires_at)
      VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9)
      RETURNING id, role_id as "roleId", user_id as "userId", scope, organization_id as "organizationId", resource_type as "resourceType", resource_id as "resourceId", assigned_by as "assignedBy", assigned_at as "assignedAt", expires_at as "expiresAt", revoked_at as "revokedAt", revoked_by as "revokedBy", revoked_reason as "revokedReason", created_at as "createdAt", updated_at as "updatedAt"`,
     [id, data.roleId, data.userId, data.scope, data.organizationId, data.resourceType, data.resourceId, data.assignedBy, data.expiresAt],
   );
-  return result.rows[0]!;
+
+  const client = await pool.connect();
+  try {
+    await client.query('BEGIN');
+    if (data.roleId === 'super_admin' && data.scope === 'global') {
+      await lockPlatformAdminAssignments(client);
+    }
+    const result = await insert(client);
+    if (data.scope === 'global') {
+      await client.query(
+        `INSERT INTO user_roles (user_id, role_id, assigned_by)
+         VALUES ($1, $2, $3)
+         ON CONFLICT (user_id, role_id) DO NOTHING`,
+        [data.userId, data.roleId, data.assignedBy],
+      );
+    }
+    if (audit) {
+      await createAuthorizationAuditEvent({
+        userId: audit.actorId,
+        sessionId: audit.sessionId,
+        action: audit.action,
+        resourceType: 'role_assignment',
+        resourceId: id,
+        permission: 'admin.roles.manage',
+        allowed: true,
+        ipAddress: null,
+        userAgent: null,
+        organizationId: data.organizationId,
+        metadata: audit.metadata,
+      }, client);
+    }
+    await client.query('COMMIT');
+    return result.rows[0]!;
+  } catch (error) {
+    await client.query('ROLLBACK');
+    throw error;
+  } finally {
+    client.release();
+  }
 }
 
 export async function getRoleAssignmentById(assignmentId: string): Promise<RoleAssignment | undefined> {
@@ -3192,12 +3511,79 @@ export async function getRoleAssignmentById(assignmentId: string): Promise<RoleA
   return result.rows[0];
 }
 
-export async function revokeRoleAssignment(assignmentId: string, revokedBy: string, reason?: string | null): Promise<boolean> {
-  const result = await pool.query(
-    `UPDATE role_assignments SET revoked_at = NOW(), revoked_by = $2, revoked_reason = $3, updated_at = NOW() WHERE id = $1`,
-    [assignmentId, revokedBy, reason ?? 'revoked'],
-  );
-  return (result.rowCount ?? 0) > 0;
+export async function revokeRoleAssignment(
+  assignmentId: string,
+  revokedBy: string,
+  reason?: string | null,
+  audit?: AdminRoleMutationAudit,
+): Promise<boolean> {
+  const client = await pool.connect();
+  try {
+    await client.query('BEGIN');
+    const assignmentResult = await client.query<{
+      role_id: string;
+      user_id: string;
+      scope: string;
+      revoked_at: Date | null;
+      expires_at: Date | null;
+    }>(
+      `SELECT role_id, user_id, scope, revoked_at, expires_at
+       FROM role_assignments
+       WHERE id = $1
+       FOR UPDATE`,
+      [assignmentId],
+    );
+    const assignment = assignmentResult.rows[0];
+    if (!assignment || assignment.revoked_at) {
+      await client.query('COMMIT');
+      return false;
+    }
+
+    const isActiveGlobalPlatformAdmin =
+      assignment.role_id === 'super_admin' &&
+      assignment.scope === 'global' &&
+      (!assignment.expires_at || assignment.expires_at > new Date());
+    if (isActiveGlobalPlatformAdmin) {
+      await lockPlatformAdminAssignments(client);
+      if (await countActivePlatformAdministrators({ assignmentId }, client) === 0) {
+        throw new ConflictError('Cannot revoke the final active Platform Administrator assignment');
+      }
+    }
+
+    const result = await client.query(
+      `UPDATE role_assignments
+       SET revoked_at = NOW(), revoked_by = $2, revoked_reason = $3, updated_at = NOW()
+       WHERE id = $1 AND revoked_at IS NULL`,
+      [assignmentId, revokedBy, reason ?? 'revoked'],
+    );
+    if ((result.rowCount ?? 0) > 0) {
+      if (assignment.scope === 'global') {
+        await removeUserRoleMirrorIfUnused(assignment.user_id, assignment.role_id, client);
+      }
+      if (audit) {
+        await createAuthorizationAuditEvent({
+          userId: audit.actorId,
+          sessionId: audit.sessionId,
+          action: audit.action,
+          resourceType: 'role_assignment',
+          resourceId: assignmentId,
+          permission: 'admin.roles.manage',
+          allowed: true,
+          ipAddress: null,
+          userAgent: null,
+          organizationId: null,
+          metadata: audit.metadata,
+        }, client);
+      }
+    }
+    await client.query('COMMIT');
+    return (result.rowCount ?? 0) > 0;
+  } catch (error) {
+    await client.query('ROLLBACK');
+    throw error;
+  } finally {
+    client.release();
+  }
 }
 
 export async function getRoleAssignmentsByOrganization(organizationId: string): Promise<RoleAssignment[]> {
@@ -3210,22 +3596,10 @@ export async function getRoleAssignmentsByOrganization(organizationId: string): 
 }
 
 // Authorization Audit
-export interface AuthorizationAuditEvent {
-  id: string;
-  userId: string | null;
-  action: string;
-  resourceType: string | null;
-  resourceId: string | null;
-  permission: string | null;
-  allowed: boolean;
-  ipAddress: string | null;
-  userAgent: string | null;
-  metadata: Record<string, unknown>;
-  createdAt: Date;
-}
-
 export async function createAuthorizationAuditEvent(data: {
   userId: string | null;
+  sessionId?: string | null;
+  organizationId?: string | null;
   action: string;
   resourceType: string | null;
   resourceId: string | null;
@@ -3234,25 +3608,45 @@ export async function createAuthorizationAuditEvent(data: {
   ipAddress: string | null;
   userAgent: string | null;
   metadata: Record<string, unknown>;
-}): Promise<AuthorizationAuditEvent> {
+}, exec: Queryable = pool): Promise<AuthorizationAuditEvent> {
   const id = randomUUID();
-  const result = await pool.query<AuthorizationAuditEvent>(
-    `INSERT INTO authorization_audit (id, user_id, decision, permission_id, resource_type, resource_id, ip_address, user_agent, metadata)
-     VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9)
-     RETURNING id, user_id as "userId", decision, permission_id as "permissionId", resource_type as "resourceType", resource_id as "resourceId", ip_address as "ipAddress", user_agent as "userAgent", metadata, created_at as "createdAt"`,
-    [id, data.userId, data.allowed ? 'allow' : 'deny', data.permission, data.resourceType, data.resourceId, data.ipAddress, data.userAgent, JSON.stringify({ ...data.metadata, action: data.action })],
+  const result = await exec.query<AuthorizationAuditEvent>(
+    `INSERT INTO authorization_audit
+       (id, user_id, session_id, decision, permission_id, resource_type, resource_id, organization_id, ip_address, user_agent, metadata)
+     VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11)
+     RETURNING id, user_id as "userId", session_id as "sessionId", decision,
+       permission_id as "permissionId", resource_type as "resourceType",
+       resource_id as "resourceId", organization_id as "organizationId",
+       ip_address as "ipAddress", user_agent as "userAgent",
+       metadata->>'action' as action, metadata, created_at as "createdAt"`,
+    [
+      id,
+      data.userId,
+      data.sessionId ?? null,
+      data.allowed ? 'allow' : 'deny',
+      data.permission,
+      data.resourceType,
+      data.resourceId,
+      data.organizationId ?? null,
+      data.ipAddress,
+      data.userAgent,
+      JSON.stringify({ ...data.metadata, action: data.action }),
+    ],
   );
   return result.rows[0]!;
 }
 
 export async function getAuthorizationAuditEvents(options: {
   userId?: string;
-  organizationId?: string;
+  sessionId?: string;
   action?: string;
+  decision?: 'allow' | 'deny';
+  permissionId?: string;
+  resourceId?: string;
+  organizationId?: string;
   resourceType?: string;
-  allowed?: boolean;
-  startDate?: Date;
-  endDate?: Date;
+  fromDate?: Date;
+  toDate?: Date;
   limit?: number;
   offset?: number;
 } = {}): Promise<AuthorizationAuditEvent[]> {
@@ -3264,32 +3658,53 @@ export async function getAuthorizationAuditEvents(options: {
     conditions.push(`user_id = $${paramIndex++}`);
     values.push(options.userId);
   }
+  if (options.sessionId) {
+    conditions.push(`session_id = $${paramIndex++}`);
+    values.push(options.sessionId);
+  }
   if (options.action) {
-    conditions.push(`action = $${paramIndex++}`);
+    conditions.push(`metadata->>'action' = $${paramIndex++}`);
     values.push(options.action);
+  }
+  if (options.decision) {
+    conditions.push(`decision = $${paramIndex++}`);
+    values.push(options.decision);
+  }
+  if (options.permissionId) {
+    conditions.push(`permission_id = $${paramIndex++}`);
+    values.push(options.permissionId);
   }
   if (options.resourceType) {
     conditions.push(`resource_type = $${paramIndex++}`);
     values.push(options.resourceType);
   }
-  if (options.allowed !== undefined) {
-    conditions.push(`allowed = $${paramIndex++}`);
-    values.push(options.allowed);
+  if (options.resourceId) {
+    conditions.push(`resource_id = $${paramIndex++}`);
+    values.push(options.resourceId);
   }
-  if (options.startDate) {
+  if (options.organizationId) {
+    conditions.push(`organization_id = $${paramIndex++}`);
+    values.push(options.organizationId);
+  }
+  if (options.fromDate) {
     conditions.push(`created_at >= $${paramIndex++}`);
-    values.push(options.startDate);
+    values.push(options.fromDate);
   }
-  if (options.endDate) {
+  if (options.toDate) {
     conditions.push(`created_at <= $${paramIndex++}`);
-    values.push(options.endDate);
+    values.push(options.toDate);
   }
 
   const whereClause = conditions.length > 0 ? `WHERE ${conditions.join(' AND ')}` : '';
-  values.push(options.limit ?? 100, options.offset ?? 0);
+  values.push(options.limit ?? 50, options.offset ?? 0);
 
   const result = await pool.query<AuthorizationAuditEvent>(
-    `SELECT id, user_id as "userId", action, resource_type as "resourceType", resource_id as "resourceId", permission, allowed, ip_address as "ipAddress", user_agent as "userAgent", metadata, created_at as "createdAt"
+    `SELECT id, user_id as "userId", session_id as "sessionId",
+       decision, permission_id as "permissionId",
+       metadata->>'action' as action, resource_type as "resourceType",
+       resource_id as "resourceId", organization_id as "organizationId",
+       ip_address as "ipAddress", user_agent as "userAgent",
+       metadata, created_at as "createdAt"
      FROM authorization_audit
      ${whereClause}
      ORDER BY created_at DESC
@@ -3302,10 +3717,37 @@ export async function getAuthorizationAuditEvents(options: {
 // Additional functions needed by authorization.service.ts
 export async function getUserGlobalRoleIds(userId: string): Promise<string[]> {
   const result = await pool.query<{ role_id: string }>(
-    `SELECT role_id FROM role_assignments WHERE user_id = $1 AND scope = 'global' AND (expires_at IS NULL OR expires_at > NOW())`,
+    `SELECT DISTINCT role_id
+       FROM role_assignments
+      WHERE user_id = $1 AND scope = 'global' AND revoked_at IS NULL
+        AND (expires_at IS NULL OR expires_at > NOW())`,
     [userId],
   );
   return result.rows.map(r => r.role_id);
+}
+
+export async function listActiveGlobalRoles(userId: string): Promise<string[]> {
+  return getUserGlobalRoleIds(userId);
+}
+
+export async function getActiveRoleContext(userId: string): Promise<string | null> {
+  const result = await pool.query<{ activeRoleContext: string | null }>(
+    `SELECT active_role_context AS "activeRoleContext"
+       FROM user_profiles WHERE user_id = $1`,
+    [userId],
+  );
+  return result.rows[0]?.activeRoleContext ?? null;
+}
+
+export async function setActiveRoleContext(userId: string, role: string): Promise<void> {
+  await pool.query(
+    `INSERT INTO user_profiles (user_id, active_role_context)
+     VALUES ($1, $2)
+     ON CONFLICT (user_id)
+     DO UPDATE SET active_role_context = EXCLUDED.active_role_context,
+                   updated_at = NOW()`,
+    [userId, role],
+  );
 }
 
 export async function getUserOrganisationMemberships(userId: string): Promise<OrganisationMember[]> {
@@ -3457,7 +3899,10 @@ export async function deleteProperty(propertyId: string): Promise<boolean> {
 
 export async function findPropertyOwnerships(propertyId: string): Promise<any[]> {
   const result = await pool.query(
-    `SELECT user_id as "userId", ownership_share as "ownershipShare", status FROM property_ownerships WHERE property_id = $1`,
+    `SELECT user_id as "userId", organisation_id as "organisationId",
+            ownership_share as "ownershipShare", status,
+            effective_from as "effectiveFrom", effective_to as "effectiveTo"
+       FROM property_ownerships WHERE property_id = $1`,
     [propertyId],
   );
   return result.rows;
@@ -3465,7 +3910,24 @@ export async function findPropertyOwnerships(propertyId: string): Promise<any[]>
 
 export async function findPropertyAssignments(propertyId: string): Promise<any[]> {
   const result = await pool.query(
-    `SELECT user_id as "userId", status FROM property_assignments WHERE property_id = $1`,
+    `SELECT user_id as "userId", organisation_id as "organisationId",
+            assignment_type as "assignmentType", status,
+            effective_from as "effectiveFrom", effective_to as "effectiveTo"
+       FROM property_assignments WHERE property_id = $1`,
+    [propertyId],
+  );
+  return result.rows;
+}
+
+export async function findPropertyAssignmentsWithClient(
+  client: PoolClient,
+  propertyId: string,
+): Promise<any[]> {
+  const result = await client.query(
+    `SELECT user_id as "userId", organisation_id as "organisationId",
+            assignment_type as "assignmentType", status,
+            effective_from as "effectiveFrom", effective_to as "effectiveTo"
+       FROM property_assignments WHERE property_id = $1`,
     [propertyId],
   );
   return result.rows;
@@ -3702,6 +4164,15 @@ export async function findPropertyDocumentsByTenancy(tenancyId: string): Promise
     `SELECT id, property_id as "propertyId", unit_id as "unitId", tenancy_id as "tenancyId", title, description, category, visibility, file_path as "filePath", file_name as "fileName", file_size as "fileSize", mime_type as "mimeType", file_hash as "fileHash", allowed_roles as "allowedRoles", allowed_user_ids as "allowedUserIds", allowed_organisation_ids as "allowedOrganisationIds", version, previous_version_id as "previousVersionId", status, uploaded_by as "uploadedBy", uploaded_at as "uploadedAt", expires_at as "expiresAt", created_at as "createdAt", updated_at as "updatedAt"
      FROM property_documents WHERE tenancy_id = $1 ORDER BY created_at DESC`,
     [tenancyId],
+  );
+  return result.rows;
+}
+
+export async function findPropertyDocumentsByUnit(unitId: string): Promise<any[]> {
+  const result = await pool.query(
+    `SELECT id, property_id as "propertyId", unit_id as "unitId", tenancy_id as "tenancyId", title, description, category, visibility, file_path as "filePath", file_name as "fileName", file_size as "fileSize", mime_type as "mimeType", file_hash as "fileHash", allowed_roles as "allowedRoles", allowed_user_ids as "allowedUserIds", allowed_organisation_ids as "allowedOrganisationIds", version, previous_version_id as "previousVersionId", status, uploaded_by as "uploadedBy", uploaded_at as "uploadedAt", expires_at as "expiresAt", created_at as "createdAt", updated_at as "updatedAt"
+     FROM property_documents WHERE unit_id = $1 ORDER BY created_at DESC`,
+    [unitId],
   );
   return result.rows;
 }

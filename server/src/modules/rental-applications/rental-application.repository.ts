@@ -10,6 +10,7 @@ import type { PoolClient } from 'pg';
 import { pool } from '../../db/pool.js';
 
 export const APPLICATION_COLUMNS = `id, property_id as "propertyId", unit_id as "unitId",
+  student_room_id as "studentRoomId", student_bed_id as "studentBedId",
   user_id as "userId", applicant_name as "applicantName", applicant_email as "applicantEmail",
   applicant_phone as "applicantPhone", applicant_id_number as "applicantIdNumber",
   applicant_id_type as "applicantIdType", status,
@@ -28,6 +29,7 @@ export const APPLICATION_COLUMNS = `id, property_id as "propertyId", unit_id as 
 
 // Same projection qualified with the `a` alias for joins against properties.
 const APPLICATION_COLUMNS_A = `a.id, a.property_id as "propertyId", a.unit_id as "unitId",
+  a.student_room_id as "studentRoomId", a.student_bed_id as "studentBedId",
   a.user_id as "userId", a.applicant_name as "applicantName", a.applicant_email as "applicantEmail",
   a.applicant_phone as "applicantPhone", a.applicant_id_number as "applicantIdNumber",
   a.applicant_id_type as "applicantIdType", a.status,
@@ -50,6 +52,8 @@ export interface ApplicationRow {
   id: string;
   propertyId: string;
   unitId: string | null;
+  studentRoomId: string | null;
+  studentBedId: string | null;
   userId: string | null;
   applicantName: string;
   applicantEmail: string;
@@ -105,6 +109,8 @@ export async function findApplication(
 export interface InsertApplicationData {
   propertyId: string;
   unitId: string | null;
+  studentRoomId?: string | null;
+  studentBedId?: string | null;
   userId: string;
   applicantName: string;
   applicantEmail: string;
@@ -131,18 +137,20 @@ export async function insertApplication(
 ): Promise<ApplicationRow> {
   const result = await executor.query<ApplicationRow>(
     `INSERT INTO rental_applications
-       (id, property_id, unit_id, user_id, applicant_name, applicant_email, applicant_phone,
+       (id, property_id, unit_id, student_room_id, student_bed_id, user_id, applicant_name, applicant_email, applicant_phone,
         status, preferred_start_date, preferred_end_date, proposed_rent_amount,
         employer_name, employer_contact, monthly_income,
         previous_landlord_name, previous_landlord_contact,
         guarantor_name, guarantor_email, guarantor_phone, guarantor_relationship,
         documents, updated_by)
-     VALUES ($1,$2,$3,$4,$5,$6,$7,$8::application_status,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18,$19,$20,$21,$4)
+     VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10::application_status,$11,$12,$13,$14,$15,$16,$17,$18,$19,$20,$21,$22,$23,$6)
      RETURNING ${APPLICATION_COLUMNS}`,
     [
       randomUUID(),
       data.propertyId,
       data.unitId,
+      data.studentRoomId ?? null,
+      data.studentBedId ?? null,
       data.userId,
       data.applicantName,
       data.applicantEmail,

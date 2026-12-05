@@ -2,15 +2,20 @@
 // Shows full details of a single tenancy including property and unit info.
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:go_router/go_router.dart';
 import 'package:get_keja_mobile/core/errors/app_exceptions.dart';
 import 'package:get_keja_mobile/features/tenancies/domain/entities/tenancy_model.dart';
-import 'package:get_keja_mobile/features/tenancies/domain/repositories/tenancy_repository.dart';
 import 'package:get_keja_mobile/features/tenancies/presentation/state/tenancy_state.dart';
 
 class TenancyDetailPage extends ConsumerWidget {
   final String tenancyId;
+  final String? propertyId;
 
-  const TenancyDetailPage({super.key, required this.tenancyId});
+  const TenancyDetailPage({
+    super.key,
+    required this.tenancyId,
+    this.propertyId,
+  });
 
   @override
   Widget build(BuildContext context, WidgetRef ref) {
@@ -32,6 +37,11 @@ class TenancyDetailPage extends ConsumerWidget {
           if (d == null) {
             return const Center(
               child: Text('Tenancy not found.'),
+            );
+          }
+          if (propertyId != null && d.tenancy.propertyId != propertyId) {
+            return const Center(
+              child: Text('This tenancy does not belong to the selected property.'),
             );
           }
 
@@ -57,6 +67,26 @@ class TenancyDetailPage extends ConsumerWidget {
                 if (t.paymentMethod != null)
                   _buildDetailRow('Payment Method', t.paymentMethod!),
                 const SizedBox(height: 24),
+                if (propertyId != null)
+                  ListTile(
+                    leading: const Icon(Icons.folder_outlined),
+                    title: const Text('Tenancy Documents'),
+                    subtitle: const Text('View authorized tenancy documents'),
+                    trailing: const Icon(Icons.chevron_right),
+                    onTap: () => context.push(
+                      '/landlord/properties/$propertyId/tenancies/$tenancyId/documents',
+                    ),
+                  ),
+                if (propertyId == null)
+                  ListTile(
+                    leading: const Icon(Icons.folder_outlined),
+                    title: const Text('Tenancy Documents'),
+                    subtitle: const Text('View authorized documents'),
+                    trailing: const Icon(Icons.chevron_right),
+                    onTap: () => context.push(
+                      '/tenant/tenancies/$tenancyId/documents',
+                    ),
+                  ),
                 const Text(
                   'Property',
                   style: TextStyle(fontSize: 18, fontWeight: FontWeight.bold),

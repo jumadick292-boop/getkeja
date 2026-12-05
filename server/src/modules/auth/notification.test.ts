@@ -7,8 +7,12 @@ import { describe, expect, it, beforeEach, afterEach } from 'vitest';
 import request from 'supertest';
 import { createApp } from '../../app.js';
 import { pool } from '../../db/pool.js';
+import { generate } from 'otplib';
+import * as authRepository from './auth.repository.js';
+import { encryptSecret } from './crypto.js';
 
 const app = createApp({ nodeEnv: 'test' });
+const testTotpSecret = 'JBSWY3DPEHPK3PXPJBSWY3DPEHPK3PXP';
 
 let userAId: string;
 let userAToken: string;
@@ -38,9 +42,19 @@ async function registerAndLogin(email: string): Promise<{ id: string; token: str
   const user = await pool.query('SELECT id FROM users WHERE email = $1', [email]);
   const userId = user.rows[0].id;
 
+  const method = await authRepository.createMfaMethod(userId, 'totp', 'Notification test fixture', true, {});
+  await authRepository.updateMfaMethod(method.id, { isVerified: true });
+  await authRepository.createMfaTotpSecret(userId, method.id, encryptSecret(testTotpSecret), 'SHA1', 6, 30);
+  await authRepository.updateUserMfaEnrolled(userId, true);
+
   const login = await request(app).post('/api/auth/login/email').send({ email, password: 'password123' });
   expect(login.status).toBe(200);
-  const token = login.headers['x-access-token'] as string;
+  expect(login.body.data.authenticationStatus).toBe('mfa_required');
+  const code = await generate({ secret: testTotpSecret, period: 30, digits: 6, algorithm: 'sha1' });
+  const verified = await request(app).post('/api/v1/auth/mfa/verify')
+    .send({ challengeId: login.body.data.challengeId, totpCode: code });
+  expect(verified.status).toBe(200);
+  const token = verified.headers['x-access-token'] as string;
   expect(token).toBeDefined();
   return { id: userId, token };
 }

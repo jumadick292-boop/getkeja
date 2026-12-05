@@ -6,6 +6,7 @@ import 'package:get_keja_mobile/core/api/api_client.dart';
 import 'package:get_keja_mobile/core/storage/secure_storage.dart';
 import 'package:get_keja_mobile/features/authentication/presentation/state/auth_state.dart';
 import 'package:get_keja_mobile/features/registration/presentation/pages/register_page.dart';
+import 'package:get_keja_mobile/l10n/generated/app_localizations.dart';
 
 void main() {
   testWidgets('signup starts with clear email, phone, and Google choices', (
@@ -66,6 +67,31 @@ void main() {
     await tester.tap(find.text('Continue with Google'));
     await tester.pumpAndSettle();
     expect(find.text('Google registration setup'), findsOneWidget);
+  });
+
+  testWidgets('registration offers only House Seeker and Service Provider', (
+    tester,
+  ) async {
+    await tester.pumpWidget(
+      ProviderScope(
+        overrides: [
+          authNotifierProvider.overrideWith((ref) => _TestAuthNotifier()),
+        ],
+        child: MaterialApp(
+          localizationsDelegates: AppLocalizations.localizationsDelegates,
+          supportedLocales: AppLocalizations.supportedLocales,
+          home: const RegisterPage(registrationMethod: RegistrationMethod.email),
+        ),
+      ),
+    );
+
+    await tester.tap(find.byType(DropdownButtonFormField<String>));
+    await tester.pumpAndSettle();
+    expect(find.text('House seeker'), findsOneWidget);
+    expect(find.text('Service provider'), findsOneWidget);
+    expect(find.text('Landlord'), findsNothing);
+    expect(find.text('Caretaker'), findsNothing);
+    expect(find.text('Moving company'), findsNothing);
   });
 }
 

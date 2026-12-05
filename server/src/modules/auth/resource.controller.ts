@@ -372,6 +372,10 @@ export async function listPropertyDocuments(req: AuthenticatedRequest, res: Resp
     await assertTenancyAccess(req, tenancyId as string);
     const documents = await repo.findPropertyDocumentsByTenancy(tenancyId as string);
     res.json(documents);
+  } else if (unitId) {
+    await assertUnitAccess(req, unitId as string);
+    const documents = await repo.findPropertyDocumentsByUnit(unitId as string);
+    res.json(documents);
   } else {
     const userId = assertAuth(req);
     const orgIds = await authz.getUserOrganizations(userId);

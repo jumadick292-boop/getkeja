@@ -109,7 +109,9 @@ export function createGoogleOAuthProvider(config: GoogleOAuthConfig) {
   }
 
   async function verifyIdToken(idToken: string): Promise<GoogleTokenPayload> {
-    const allowedAudiences = config.allowedClientIds || [config.clientId];
+    const allowedAudiences = [...new Set([config.clientId, ...(config.allowedClientIds ?? [])]
+      .map((clientId) => clientId.trim())
+      .filter(Boolean))];
     const ticket = await oauthClient.verifyIdToken({
       idToken,
       audience: allowedAudiences,

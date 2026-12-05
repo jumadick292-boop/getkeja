@@ -2,6 +2,7 @@ import { describe, expect, it, beforeEach, afterEach } from 'vitest';
 import request from 'supertest';
 import { createApp } from '../../app.js';
 import { pool } from '../../db/pool.js';
+import { authenticateExistingAccountWithMfa } from '../../test-fixtures/mfa-authenticated-account.js';
 
 const app = createApp({ nodeEnv: 'test' });
 
@@ -51,15 +52,13 @@ async function registerAndLogin(role: string): Promise<{ id: string; token: stri
   );
 
   // Login
-  const login = await request(app)
-    .post('/api/auth/login/email')
-    .send({ email, password: 'password123' });
-  expect(login.status).toBe(200);
-
-  const token = login.headers['x-access-token'] as string;
-  expect(token).toBeDefined();
-
-  return { id: userId, token };
+  const session = await authenticateExistingAccountWithMfa(app, {
+    userId,
+    email,
+    password: 'password123',
+    provisionedRoles: [role],
+  });
+  return { id: userId, token: session.accessToken };
 }
 
 function authHeaders(token: string) {
@@ -68,8 +67,8 @@ function authHeaders(token: string) {
 
 async function createTestProperty(userId: string): Promise<string> {
   const result = await pool.query(
-    `INSERT INTO properties (organisation_id, title, description, property_type, status, address, city, county, country, total_units, created_by)
-     VALUES (NULL, $1, $2, $3, $4, $5, $6, $7, $8, $9, $10)
+    `INSERT INTO properties (organisation_id, title, description, property_type, status, address, city, county, country, total_units, listing_intent, market_category, property_type_key, created_by)
+     VALUES (NULL, $1, $2, $3, $4, $5, $6, $7, $8, $9, 'rent', 'residential', 'one_bedroom_apartment', $10)
      RETURNING id`,
     ['Test Property', 'A test property', 'apartment', 'draft', 'Test Address', 'Nairobi', 'Nairobi', 'KE', 2, userId],
   );
@@ -177,7 +176,9 @@ async function cleanupTestData(): Promise<void> {
   await pool.query('DELETE FROM tenancies');
   await pool.query('DELETE FROM tenants');
   await pool.query('DELETE FROM units');
+  await pool.query('DELETE FROM property_media');
   await pool.query('DELETE FROM property_ownerships');
+  await pool.query('DELETE FROM property_assignments');
   await pool.query('DELETE FROM properties');
   await pool.query('DELETE FROM user_roles WHERE role_id = \'landlord\'');
   await pool.query('DELETE FROM users WHERE email LIKE \'test%@example.com\'');
@@ -409,6 +410,21 @@ describe('Property Listings API', () => {
           rentAmount: 50000,
         });
       listingId = result.body.id;
+      await pool.query(
+        `INSERT INTO property_media
+           (property_id, type, url, public_id, mime_type, sort_order, uploaded_by)
+         VALUES
+           ($1, 'image', $2, $3, 'image/jpeg', 1, $4),
+           ($1, 'image', $5, $6, 'image/jpeg', 2, $4)`,
+        [
+          propertyId,
+          'https://example.test/status-listing-front.jpg',
+          `status-listing-front-${listingId}`,
+          landlordUserId,
+          'https://example.test/status-listing-interior.jpg',
+          `status-listing-interior-${listingId}`,
+        ],
+      );
     });
 
     it('should publish a listing', async () => {
@@ -416,7 +432,7 @@ describe('Property Listings API', () => {
         .post(`/api/v1/landlord/listings/${listingId}/publish`)
         .set(authHeaders(accessToken));
 
-      expect(response.status).toBe(200);
+      expect(response.status, JSON.stringify(response.body)).toBe(200);
       expect(response.body.status).toBe('published');
     });
 
@@ -1156,13 +1172,16 @@ describe('Dashboard API', () => {
     });
 
     it('should list properties', async () => {
+      const otherUser = await registerAndLogin('landlord');
+      const otherPropertyId = await createTestProperty(otherUser.id);
       const response = await request(app)
         .get('/api/v1/landlord/properties')
         .set(authHeaders(accessToken));
 
       expect(response.status).toBe(200);
       expect(Array.isArray(response.body)).toBe(true);
-      expect(response.body.length).toBeGreaterThanOrEqual(1);
+      expect(response.body.some((property: { id: string }) => property.id === propertyId)).toBe(true);
+      expect(response.body.some((property: { id: string }) => property.id === otherPropertyId)).toBe(false);
     });
 
     it('should get a single property', async () => {
@@ -1473,7 +1492,7 @@ describe('Dashboard API', () => {
           proposedRentDueDay: 1,
           expiresAt: new Date(Date.now() + 86400000 * 30).toISOString(),
         });
-      expect(response.status).toBe(201);
+      expect(response.status, JSON.stringify(response.body)).toBe(201);
       testProposalId = response.body.id;
     });
 
@@ -1578,6 +1597,28 @@ describe('Dashboard API', () => {
       expect(response.status).toBe(200);
       expect(Array.isArray(response.body)).toBe(true);
       expect(response.body.length).toBeGreaterThanOrEqual(1);
+    });
+
+    it('denies cross-property maintenance issue access', async () => {
+      const other = await registerAndLogin('landlord');
+      const otherPropertyId = await createTestProperty(other.id);
+      const otherIssue = await pool.query<{ id: string }>(
+        `INSERT INTO property_issues
+          (property_id, reporter_id, reporter_role, title, description, category, priority, status)
+         VALUES ($1,$2,'landlord','Other leak','Other property leak','plumbing','high','new')
+         RETURNING id`,
+        [otherPropertyId, other.id],
+      );
+
+      const crossProperty = await request(app)
+        .get(`/api/v1/landlord/issues?propertyId=${otherPropertyId}`)
+        .set(authHeaders(accessToken));
+      expect(crossProperty.status).toBe(403);
+
+      const crossIssue = await request(app)
+        .get(`/api/v1/landlord/issues/${otherIssue.rows[0]!.id}`)
+        .set(authHeaders(accessToken));
+      expect(crossIssue.status).toBe(403);
     });
 
     it('should update issue status', async () => {
@@ -1879,7 +1920,7 @@ describe('Dashboard API', () => {
           dueDate: due,
           totalAmount: 50000,
         });
-      expect(response.status).toBe(201);
+      expect(response.status, JSON.stringify(response.body)).toBe(201);
       expect(Number(response.body.totalAmount)).toBe(50000);
       expect(Number(response.body.amountOutstanding)).toBe(50000);
       expect(response.body.status).toBe('draft');
@@ -1918,8 +1959,8 @@ describe('Dashboard API', () => {
       const partial = await request(app)
         .post('/api/v1/landlord/payments')
         .set(authHeaders(accessToken))
-        .send({ invoiceId, amount: 20000, provider: 'mpesa', status: 'completed' });
-      expect(partial.status).toBe(201);
+        .send({ invoiceId, amount: 20000, provider: 'mpesa', source: 'manual', status: 'completed' });
+      expect(partial.status, JSON.stringify(partial.body)).toBe(201);
 
       const afterPartial = await request(app)
         .get(`/api/v1/landlord/invoices/${invoiceId}`)
@@ -1931,7 +1972,7 @@ describe('Dashboard API', () => {
       const rest = await request(app)
         .post('/api/v1/landlord/payments')
         .set(authHeaders(accessToken))
-        .send({ invoiceId, amount: 30000, provider: 'mpesa', status: 'completed' });
+        .send({ invoiceId, amount: 30000, provider: 'mpesa', source: 'manual', status: 'completed' });
       expect(rest.status).toBe(201);
 
       const afterFull = await request(app)
@@ -1945,16 +1986,58 @@ describe('Dashboard API', () => {
       const response = await request(app)
         .post('/api/v1/landlord/payments')
         .set(authHeaders(accessToken))
-        .send({ invoiceId: '00000000-0000-0000-0000-000000000000', amount: 1000, provider: 'cash', status: 'completed' });
+        .send({ invoiceId: '00000000-0000-0000-0000-000000000000', amount: 1000, provider: 'cash', source: 'manual', status: 'completed' });
       expect(response.status).toBe(404);
+    });
+
+    it('rejects a provider-confirmed payment through the manual landlord route', async () => {
+      const { start, end, due } = dates();
+      const created = await request(app)
+        .post('/api/v1/landlord/invoices')
+        .set(authHeaders(accessToken))
+        .send({ propertyId, unitId, billingPeriodStart: start, billingPeriodEnd: end, dueDate: due, totalAmount: 50000 });
+
+      const response = await request(app)
+        .post('/api/v1/landlord/payments')
+        .set(authHeaders(accessToken))
+        .send({
+          invoiceId: created.body.id,
+          amount: 1000,
+          provider: 'mpesa',
+          source: 'provider_confirmed',
+          status: 'completed',
+          providerTransactionId: 'forged-provider-ref',
+        });
+      expect(response.status).toBe(400);
+    });
+
+    it('rejects an overpayment and a negative manual payment', async () => {
+      const { start, end, due } = dates();
+      const created = await request(app)
+        .post('/api/v1/landlord/invoices')
+        .set(authHeaders(accessToken))
+        .send({ propertyId, unitId, billingPeriodStart: start, billingPeriodEnd: end, dueDate: due, totalAmount: 50000 });
+
+      const overpayment = await request(app)
+        .post('/api/v1/landlord/payments')
+        .set(authHeaders(accessToken))
+        .send({ invoiceId: created.body.id, amount: 50001, provider: 'cash', source: 'manual', status: 'completed' });
+      expect(overpayment.status, JSON.stringify(overpayment.body)).toBe(400);
+
+      const negative = await request(app)
+        .post('/api/v1/landlord/payments')
+        .set(authHeaders(accessToken))
+        .send({ invoiceId: created.body.id, amount: -1, provider: 'cash', source: 'manual', status: 'completed' });
+      expect(negative.status).toBe(400);
     });
 
     it('lists invoices for a property and the rent ledger', async () => {
       const { start, end, due } = dates();
-      await request(app)
+      const created = await request(app)
         .post('/api/v1/landlord/invoices')
         .set(authHeaders(accessToken))
         .send({ propertyId, unitId, billingPeriodStart: start, billingPeriodEnd: end, dueDate: due, totalAmount: 50000 });
+      expect(created.status, JSON.stringify(created.body)).toBe(201);
 
       const list = await request(app)
         .get('/api/v1/landlord/invoices')
@@ -1970,6 +2053,171 @@ describe('Dashboard API', () => {
         .set(authHeaders(accessToken));
       expect(ledger.status).toBe(200);
       expect(Array.isArray(ledger.body)).toBe(true);
+    });
+  });
+
+  describe('Property Media API', () => {
+    let otherLandlordToken: string;
+    let otherPropertyId: string;
+
+    beforeEach(async () => {
+      const other = await registerAndLogin('landlord');
+      otherLandlordToken = other.token;
+      otherPropertyId = await createTestProperty(other.id);
+    });
+
+    it('lists media on own property (empty initially)', async () => {
+      const response = await request(app)
+        .get(`/api/v1/landlord/properties/${propertyId}/media`)
+        .set(authHeaders(accessToken));
+      expect(response.status, JSON.stringify(response.body)).toBe(200);
+      expect(Array.isArray(response.body)).toBe(true);
+      expect(response.body).toHaveLength(0);
+    });
+
+    it('rejects listing media on another landlord property (IDOR)', async () => {
+      const response = await request(app)
+        .get(`/api/v1/landlord/properties/${otherPropertyId}/media`)
+        .set(authHeaders(accessToken));
+      expect(response.status).toBe(403);
+    });
+
+    it('rejects accessing media on missing property', async () => {
+      const response = await request(app)
+        .get('/api/v1/landlord/properties/00000000-0000-0000-0000-000000000000/media')
+        .set(authHeaders(accessToken));
+      expect(response.status).toBe(404);
+    });
+  });
+
+  // ---------------------------------------------------------------------------
+  // Viewing assignment + staff delegation
+  // ---------------------------------------------------------------------------
+
+  async function registerStaff(role: string): Promise<{ id: string; token: string }> {
+    const email = `staff${Date.now()}_${Math.floor(Math.random() * 900000000 + 100000000)}@example.com`;
+    const reg = await request(app)
+      .post('/api/auth/register/email')
+      .send({ firstName: 'Staff', lastName: role, email, password: 'password123', role, termsAccepted: true });
+    expect(reg.status).toBe(201);
+    await pool.query(`UPDATE user_login_identities SET verified_at = NOW() WHERE identifier = $1 AND provider = 'email'`, [email]);
+    await pool.query(`UPDATE users SET email_verified = TRUE, account_status = 'active', mfa_enrollment_required = FALSE WHERE email = $1`, [email]);
+    const user = await pool.query<{ id: string }>('SELECT id FROM users WHERE email = $1', [email]);
+    const userId = user.rows[0]!.id;
+    await pool.query(`INSERT INTO user_roles (user_id, role_id) VALUES ($1, $2) ON CONFLICT DO NOTHING`, [userId, role]);
+    const session = await authenticateExistingAccountWithMfa(app, {
+      userId,
+      email,
+      password: 'password123',
+      provisionedRoles: [role],
+    });
+    return { id: userId, token: session.accessToken };
+  }
+
+  async function createStaffAssignment(userId: string, assignmentType: string): Promise<void> {
+    await pool.query(
+      `INSERT INTO property_assignments (property_id, assignment_type, user_id, status, assigned_by)
+       VALUES ($1, $2, $3, 'active', $4)`,
+      [propertyId, assignmentType, userId, landlordUserId],
+    );
+  }
+
+  async function createTestSiteVisitForAssignment(): Promise<string> {
+    const result = await pool.query(
+      `INSERT INTO site_visits (property_id, unit_id, user_id, visitor_name, visitor_email, visitor_phone, scheduled_at, duration_minutes, status, hosted_by_user_id, created_by)
+       VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11)
+       RETURNING id`,
+      [propertyId, unitId, landlordUserId, 'Prospective Client', 'client@example.com', '+254712345678', new Date(Date.now() + 86400000).toISOString(), 30, 'scheduled', landlordUserId, landlordUserId],
+    );
+    return result.rows[0].id;
+  }
+
+  describe('Viewing Assignment & Staff Delegation', () => {
+    let agentToken: string;
+    let agentId: string;
+    let caretakerToken: string;
+    let caretakerId: string;
+    let visitIdForAssign: string;
+
+    beforeEach(async () => {
+      const agent = await registerStaff('letting_agent');
+      agentToken = agent.token;
+      agentId = agent.id;
+      await createStaffAssignment(agentId, 'letting_agent');
+
+      const caretaker = await registerStaff('caretaker');
+      caretakerToken = caretaker.token;
+      caretakerId = caretaker.id;
+      await createStaffAssignment(caretakerId, 'caretaker');
+
+      visitIdForAssign = await createTestSiteVisitForAssignment();
+    });
+
+    it('landlord assigns a viewing to an authorized agent', async () => {
+      const response = await request(app)
+        .patch(`/api/v1/landlord/site-visits/${visitIdForAssign}/assign`)
+        .set(authHeaders(accessToken))
+        .send({ assignedToUserId: agentId, assignmentType: 'letting_agent' });
+      expect(response.status).toBe(200);
+      expect(response.body.assignedToUserId).toBe(agentId);
+    });
+
+    it('landlord can unassign a viewing', async () => {
+      await request(app)
+        .patch(`/api/v1/landlord/site-visits/${visitIdForAssign}/assign`)
+        .set(authHeaders(accessToken))
+        .send({ assignedToUserId: agentId, assignmentType: 'letting_agent' });
+
+      const response = await request(app)
+        .patch(`/api/v1/landlord/site-visits/${visitIdForAssign}/assign`)
+        .set(authHeaders(accessToken))
+        .send({ assignedToUserId: null });
+      expect(response.status).toBe(200);
+      expect(response.body.assignedToUserId).toBeNull();
+    });
+
+    it('rejects assigning a viewing to a user not assigned as staff to the property', async () => {
+      const outsider = await registerStaff('letting_agent');
+      const response = await request(app)
+        .patch(`/api/v1/landlord/site-visits/${visitIdForAssign}/assign`)
+        .set(authHeaders(accessToken))
+        .send({ assignedToUserId: outsider.id, assignmentType: 'letting_agent' });
+      expect(response.status).toBe(403);
+    });
+
+    it('rejects assignment with an invalid assignment type', async () => {
+      const response = await request(app)
+        .patch(`/api/v1/landlord/site-visits/${visitIdForAssign}/assign`)
+        .set(authHeaders(accessToken))
+        .send({ assignedToUserId: agentId, assignmentType: 'janitor' });
+      expect(response.status).toBe(400);
+    });
+
+    it('rejects assigning a viewing to a missing visit', async () => {
+      const response = await request(app)
+        .patch('/api/v1/landlord/site-visits/00000000-0000-0000-0000-000000000000/assign')
+        .set(authHeaders(accessToken))
+        .send({ assignedToUserId: agentId, assignmentType: 'letting_agent' });
+      expect(response.status).toBe(404);
+    });
+
+    it('caretaker is not an agent: assigning caretaker to a viewing is allowed with explicit type', async () => {
+      const response = await request(app)
+        .patch(`/api/v1/landlord/site-visits/${visitIdForAssign}/assign`)
+        .set(authHeaders(accessToken))
+        .send({ assignedToUserId: caretakerId, assignmentType: 'caretaker' });
+      expect(response.status).toBe(200);
+      expect(response.body.assignedToUserId).toBe(caretakerId);
+    });
+
+    it('returns leasing dashboard with enquiries, viewings and assignments', async () => {
+      const response = await request(app)
+        .get('/api/v1/landlord/leasing-dashboard')
+        .set(authHeaders(accessToken));
+      expect(response.status).toBe(200);
+      expect(Array.isArray(response.body.enquiries)).toBe(true);
+      expect(Array.isArray(response.body.siteVisits)).toBe(true);
+      expect(Array.isArray(response.body.assignments)).toBe(true);
     });
   });
 });

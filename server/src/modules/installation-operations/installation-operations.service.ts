@@ -145,8 +145,23 @@ export async function createJobFromQuotation(
   const existing = await repo.findJobByRequestId(requestId);
   if (existing) return repo.getJobDetail(existing);
 
-  const reqRow = await pool.query<{ details: Record<string, unknown>; customer_user_id: string; category_id: string; domain: string }>(
-    `SELECT details, customer_user_id AS "customer_user_id", category_id, domain::text AS domain FROM service_requests WHERE id = $1`,
+  const reqRow = await pool.query<{
+    details: Record<string, unknown>;
+    customerUserId: string;
+    categoryId: string;
+    domain: string;
+    serviceAddress: string | null;
+    serviceLatitude: string | null;
+    serviceLongitude: string | null;
+  }>(
+    `SELECT details,
+            customer_user_id AS "customerUserId",
+            category_id AS "categoryId",
+            domain::text AS domain,
+            service_address AS "serviceAddress",
+            service_latitude::text AS "serviceLatitude",
+            service_longitude::text AS "serviceLongitude"
+       FROM service_requests WHERE id = $1`,
     [requestId],
   );
   if (!reqRow.rows[0]) throw new NotFoundError('Service request not found');
@@ -161,15 +176,17 @@ export async function createJobFromQuotation(
       serviceRequestId: requestId,
       quotationId: accepted.id,
       quotationVersion: accepted.versionNumber,
-      customerUserId: req.customer_user_id,
+      customerUserId: req.customerUserId,
       providerProfileId: accepted.providerProfileId,
       providerOrganisationId: context.activeOrganizationId,
-      categoryId: req.category_id,
+      categoryId: req.categoryId,
       domain: req.domain,
       propertyId: input.propertyId ?? null,
       unitId: input.unitId ?? null,
       tenancyId: input.tenancyId ?? null,
-      serviceAddress: input.serviceAddress ?? null,
+      serviceAddress: req.serviceAddress ?? input.serviceAddress ?? null,
+      serviceLatitude: req.serviceLatitude,
+      serviceLongitude: req.serviceLongitude,
       agreedPrice: accepted.totalAmount,
       currency: accepted.currency,
       scope,
@@ -180,7 +197,7 @@ export async function createJobFromQuotation(
       jobId: row.id, action: 'confirmed', changedBy: userId, newStatus: 'confirmed',
       metadata: { quotationId: accepted.id, version: accepted.versionNumber },
     });
-    await emitJobEvent(client, row.id, `${JOB_EVENT_PREFIX}.confirmed`, [req.customer_user_id], context.activeOrganizationId, { quotationId: accepted.id });
+    await emitJobEvent(client, row.id, `${JOB_EVENT_PREFIX}.confirmed`, [req.customerUserId], context.activeOrganizationId, { quotationId: accepted.id });
     return row;
   });
   const job = await repo.findJobById(created.id);
@@ -225,7 +242,8 @@ export async function reportException(userId: string, jobId: string, type: strin
 export async function decideAmendment(userId: string, jobId: string, amendmentId: string, decision: 'approve' | 'reject') {
   const job = await loadJobForCustomer(userId, jobId);
   await transaction(async (client) => {
-    await repo.decideAmendment(jobId, amendmentId, decision === 'approve' ? 'approved' : 'rejected', userId);
+    const resolved = await repo.decideAmendment(jobId, amendmentId, decision === 'approve' ? 'approved' : 'rejected', userId);
+    if (!resolved) throw new ConflictError('Amendment already decided');
     await repo.insertHistory(client, { jobId, action: `amendment_${decision}`, changedBy: userId });
   });
   return toCustomerDetail(await repo.getJobDetail(job));
@@ -234,7 +252,8 @@ export async function decideAmendment(userId: string, jobId: string, amendmentId
 export async function decideEquipment(userId: string, jobId: string, equipmentId: string, decision: 'approve' | 'reject') {
   const job = await loadJobForCustomer(userId, jobId);
   await transaction(async (client) => {
-    await repo.setEquipmentApproval(jobId, equipmentId, decision === 'approve' ? 'approved' : 'rejected');
+    const resolved = await repo.setEquipmentApproval(jobId, equipmentId, decision === 'approve' ? 'approved' : 'rejected');
+    if (!resolved) throw new ConflictError('Equipment proposal already decided');
     await repo.insertHistory(client, { jobId, action: `equipment_${decision}`, changedBy: userId });
   });
   return toCustomerDetail(await repo.getJobDetail(job));
@@ -353,7 +372,8 @@ export async function decideEquipmentProvider(userId: string, organizationId: st
   if (!job) throw new NotFoundError('Installation job not found');
   await assertProviderAccess(context, job, 'provider.installation.propose_changes');
   await transaction(async (client) => {
-    await repo.setEquipmentApproval(jobId, equipmentId, decision === 'approve' ? 'approved' : 'rejected');
+    const resolved = await repo.setEquipmentApproval(jobId, equipmentId, decision === 'approve' ? 'approved' : 'rejected');
+    if (!resolved) throw new ConflictError('Equipment proposal already decided');
     await repo.insertHistory(client, { jobId, action: `equipment_${decision}`, changedBy: userId });
   });
   return repo.getJobDetail(job);

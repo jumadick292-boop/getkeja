@@ -135,6 +135,15 @@ export const cleaningAttachmentSchema = z.object({
   kind: z.enum(['before', 'after', 'evidence', 'other']).optional(),
 });
 
+export const cleaningEvidenceUploadSchema = z.object({
+  kind: z.enum(['before', 'after', 'evidence', 'other']).optional(),
+});
+
+export const cleaningAttachmentIdParamsSchema = z.object({
+  jobId: uuid,
+  attachmentId: uuid,
+});
+
 export type CreateCleaningJobInput = z.infer<typeof createCleaningJobSchema>;
 export type CleaningProgressInput = z.infer<typeof cleaningProgressSchema>;
 export type CleaningAssessmentInput = z.infer<typeof cleaningAssessmentSchema>;

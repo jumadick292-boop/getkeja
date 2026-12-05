@@ -5,7 +5,6 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
-import '../data/datasources/messaging_remote_datasource.dart';
 import 'pages/conversation_page.dart';
 import 'state/messaging_state.dart';
 
@@ -18,18 +17,22 @@ Future<void> startContextualConversation(
   String? garbageJobId,
   String? laundryOrderId,
   String? schedulingActivityId,
+  String? providerProfileId,
   String? subject,
 }) async {
   final messenger = ScaffoldMessenger.of(context);
   final navigator = Navigator.of(context);
   try {
-    final conversation = await ref.read(messagingRemoteDataSourceProvider).startConversation(
+    final conversation = await ref
+        .read(messagingRemoteDataSourceProvider)
+        .startConversation(
           type: type,
           movingJobId: movingJobId,
           marketplaceRequestId: marketplaceRequestId,
           garbageJobId: garbageJobId,
           laundryOrderId: laundryOrderId,
           schedulingActivityId: schedulingActivityId,
+          providerProfileId: providerProfileId,
         );
     final id = conversation['id'] as String?;
     if (id == null) return;

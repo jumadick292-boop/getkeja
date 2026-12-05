@@ -1,6 +1,7 @@
 // Provider complaints repository (Task 13.16).
 import { pool } from '../../db/pool.js';
 import type { PoolClient } from 'pg';
+import { ConflictError } from '../../shared/errors.js';
 import type {
   Complaint,
   ComplaintCorrectiveAction,
@@ -102,12 +103,27 @@ export async function listAdminQueue(status: string | undefined, limit: number, 
   return { rows: rows.rows.map((r) => mapComplaint(r as Record<string, unknown>)), total: count.rows[0].n as number };
 }
 
-export async function updateStatus(id: string, status: ComplaintStatus, extra?: Record<string, unknown>): Promise<void> {
+export async function updateStatus(
+  client: PoolClient,
+  id: string,
+  expectedStatus: ComplaintStatus,
+  status: ComplaintStatus,
+  extra?: Record<string, unknown>,
+): Promise<void> {
   const fields = ['status = $2', 'updated_at = NOW()'];
   const params: unknown[] = [id, status];
   let i = 3;
   for (const [k, v] of Object.entries(extra ?? {})) { fields.push(`${k} = $${i++}`); params.push(v); }
-  await pool.query(`UPDATE complaints SET ${fields.join(', ')} WHERE id = $1`, params);
+  params.push(expectedStatus);
+  const result = await client.query(
+    `UPDATE complaints SET ${fields.join(', ')}
+      WHERE id = $1 AND status = $${params.length}
+      RETURNING id`,
+    params,
+  );
+  if (result.rowCount !== 1) {
+    throw new ConflictError('Complaint status changed concurrently');
+  }
 }
 
 export async function insertHistory(client: PoolClient, row: {

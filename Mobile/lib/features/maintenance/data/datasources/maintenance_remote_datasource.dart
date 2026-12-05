@@ -10,6 +10,7 @@ class MaintenanceRemoteDataSource {
   final Dio _dio;
 
   String get _basePath => '${ApiConfig.baseUrl}/api/v1/tenant/maintenance-requests';
+  String get _landlordBasePath => '${ApiConfig.baseUrl}/api/v1/landlord/issues';
 
   AppException _mapError(DioException error) {
     final response = error.response;
@@ -103,6 +104,72 @@ class MaintenanceRemoteDataSource {
         );
       }
       return MaintenanceServiceModel.fromJson(data);
+    } on DioException catch (error) {
+      throw _mapError(error);
+    }
+  }
+
+  Future<List<Map<String, dynamic>>> getLandlordIssues({
+    String? propertyId,
+    String? unitId,
+    String? status,
+    String? priority,
+    String? dateFrom,
+    String? dateTo,
+  }) async {
+    try {
+      final response = await _dio.get<dynamic>(
+        _landlordBasePath,
+        queryParameters: <String, dynamic>{
+          if (propertyId != null) 'propertyId': propertyId,
+          if (unitId != null) 'unitId': unitId,
+          if (status != null) 'status': status,
+          if (priority != null) 'priority': priority,
+          if (dateFrom != null) 'dateFrom': dateFrom,
+          if (dateTo != null) 'dateTo': dateTo,
+        },
+      );
+      final body = response.data;
+      final raw = body is Map<String, dynamic>
+          ? (body['data'] as List<dynamic>? ?? body['issues'] as List<dynamic>? ?? <dynamic>[])
+          : body is List<dynamic>
+              ? body
+              : <dynamic>[];
+      return raw
+          .whereType<Map<String, dynamic>>()
+          .toList(growable: false);
+    } on DioException catch (error) {
+      throw _mapError(error);
+    }
+  }
+
+  Future<Map<String, dynamic>> getLandlordIssueDetail(String issueId) async {
+    try {
+      final response = await _dio.get<Map<String, dynamic>>(
+        '$_landlordBasePath/$issueId',
+      );
+      return response.data ?? <String, dynamic>{};
+    } on DioException catch (error) {
+      throw _mapError(error);
+    }
+  }
+
+  Future<Map<String, dynamic>> updateLandlordIssue({
+    required String issueId,
+    String? status,
+    String? assignedToUserId,
+    String? resolutionNotes,
+  }) async {
+    try {
+      final response = await _dio.patch<Map<String, dynamic>>(
+        '$_landlordBasePath/$issueId',
+        data: <String, dynamic>{
+          if (status != null) 'status': status,
+          if (assignedToUserId != null) 'assignedToUserId': assignedToUserId,
+          if (resolutionNotes != null) 'resolutionNotes': resolutionNotes,
+        },
+      );
+      return response.data ?? <String, dynamic>{};
     } on DioException catch (error) {
       throw _mapError(error);
     }

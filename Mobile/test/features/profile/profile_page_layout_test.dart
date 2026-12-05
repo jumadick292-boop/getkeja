@@ -6,7 +6,7 @@ import 'package:get_keja_mobile/app/theme/app_theme.dart';
 import 'package:get_keja_mobile/core/api/api_client.dart';
 import 'package:get_keja_mobile/core/storage/secure_storage.dart';
 import 'package:get_keja_mobile/features/authentication/presentation/state/auth_state.dart';
-import 'package:get_keja_mobile/features/profile/presentation/pages/profile_page.dart';
+import 'package:get_keja_mobile/features/account/sections/profile/profile_page.dart';
 import 'package:get_keja_mobile/features/profile/presentation/widgets/profile_photo_avatar.dart';
 import 'package:get_keja_mobile/l10n/generated/app_localizations.dart';
 

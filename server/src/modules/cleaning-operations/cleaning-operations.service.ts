@@ -7,6 +7,7 @@
 // scheduling and outbox.
 import { pool } from '../../db/pool.js';
 import { transaction } from '../../db/tx.js';
+import { randomUUID } from 'node:crypto';
 import { ConflictError, ForbiddenError, NotFoundError, ValidationError } from '../../shared/errors.js';
 import { resolveProviderContext } from '../provider/provider.authorization.js';
 import * as authz from '../auth/authorization.service.js';
@@ -30,8 +31,11 @@ import type {
 } from './cleaning-operations.types.js';
 import { assertCleaningTransition } from './cleaning-operations.lifecycle.js';
 import * as repo from './cleaning-operations.repository.js';
+import { putPrivateDocument, deletePrivateDocument, signedPrivateDocumentUrl } from '../profile/private-document-storage.service.js';
+import { validateVerificationDocument } from '../profile/verification-document-upload.validation.js';
 
 const JOB_EVENT_PREFIX = 'cleaning_job';
+const ORG_MANAGER_ROLES = ['organization_owner', 'organization_admin'];
 
 function actorFor(userId: string, job: CleaningJob): CleaningActor {
   return job.customerUserId === userId ? 'customer' : 'provider';
@@ -43,25 +47,103 @@ async function loadProviderContext(userId: string, organizationId?: string | nul
   return context;
 }
 
-async function assertProviderAccess(context: ProviderContext, job: CleaningJob, permission?: string): Promise<void> {
-  if (context.effectiveProfileIds.includes(job.providerProfileId)) return;
+async function organizationCanPerform(
+  userId: string,
+  organizationId: string,
+  permission: string,
+): Promise<boolean> {
+  if (!(await authz.isOrganizationMember(userId, organizationId))) return false;
+  const roleIds = await authz.getUserOrganizationRoleIds(userId, organizationId);
+  if (roleIds.some((role) => ORG_MANAGER_ROLES.includes(role))) return true;
+  const [scoped, global] = await Promise.all([
+    authz.hasPermissionInOrganization(userId, organizationId, permission),
+    authz.hasPermission(userId, permission),
+  ]);
+  return scoped || global;
+}
+
+async function organizationForProfile(profileId: string): Promise<string | null> {
+  const result = await pool.query<{ organisation_id: string | null }>(
+    'SELECT organisation_id FROM specialized_profiles WHERE id = $1',
+    [profileId],
+  );
+  return result.rows[0]?.organisation_id ?? null;
+}
+
+async function hasProviderProfilePermission(
+  context: ProviderContext,
+  profileId: string,
+  permission: string,
+): Promise<boolean> {
+  if (context.individualProfileIds.includes(profileId)) return true;
+  if (!context.effectiveProfileIds.includes(profileId)) return false;
+  const organizationId = await organizationForProfile(profileId);
+  if (organizationId) {
+    return organizationCanPerform(context.userId, organizationId, permission);
+  }
+  return authz.hasPermission(context.userId, permission);
+}
+
+async function assertProviderProfilePermission(
+  context: ProviderContext,
+  profileId: string,
+  permission: string,
+): Promise<void> {
+  if (!(await hasProviderProfilePermission(context, profileId, permission))) {
+    throw new ForbiddenError(`Missing permission: ${permission}`);
+  }
+}
+
+async function providerAccessGranted(context: ProviderContext, job: CleaningJob, permission: string): Promise<boolean> {
+  const hasProfileAccess = context.effectiveProfileIds.includes(job.providerProfileId);
   const isAssigned = job.assignedStaffUserId === context.userId;
   const isActiveStaff = (await pool.query(
     `SELECT 1 FROM cleaning_staff_assignments WHERE job_id = $1 AND user_id = $2 AND is_active`,
     [job.id, context.userId],
   )).rowCount;
-  if (!isAssigned && !isActiveStaff) {
-    throw new ForbiddenError('You are not authorized for this cleaning job');
+  if (!hasProfileAccess && !isAssigned && !isActiveStaff) {
+    return false;
   }
-  if (permission) {
-    const roleIds = job.providerOrganisationId
-      ? await authz.getUserOrganizationRoleIds(context.userId, job.providerOrganisationId)
-      : [];
-    if (roleIds.some((r) => ['organization_owner', 'organization_admin'].includes(r))) return;
-    if (!(await authz.hasPermission(context.userId, permission))) {
-      throw new ForbiddenError(`Missing permission: ${permission}`);
-    }
+  if (context.individualProfileIds.includes(job.providerProfileId)) return true;
+  const organizationId = job.providerOrganisationId ?? await organizationForProfile(job.providerProfileId);
+  if (organizationId) {
+    return organizationCanPerform(context.userId, organizationId, permission);
   }
+  return authz.hasPermission(context.userId, permission);
+}
+
+async function assertProviderAccess(context: ProviderContext, job: CleaningJob, permission: string): Promise<void> {
+  if (!(await providerAccessGranted(context, job, permission))) {
+    throw new ForbiddenError(`Missing permission: ${permission}`);
+  }
+}
+
+export async function assertCleaningProviderPermission(
+  userId: string,
+  jobId: string,
+  permission: string,
+  organizationId?: string | null,
+): Promise<CleaningJob> {
+  const context = await loadProviderContext(userId, organizationId);
+  const job = await repo.findJobById(jobId);
+  if (!job) throw new NotFoundError('Cleaning job not found');
+  await assertProviderAccess(context, job, permission);
+  return {
+    ...job,
+    providerOrganisationId: job.providerOrganisationId ?? await organizationForProfile(job.providerProfileId),
+  };
+}
+
+export async function canAccessCleaningJob(
+  userId: string,
+  jobId: string,
+  permission: string,
+  organizationId?: string | null,
+): Promise<boolean> {
+  const context = await loadProviderContext(userId, organizationId);
+  const job = await repo.findJobById(jobId);
+  if (!job) throw new NotFoundError('Cleaning job not found');
+  return providerAccessGranted(context, job, permission);
 }
 
 async function loadJobForCustomer(userId: string, jobId: string): Promise<CleaningJob> {
@@ -76,6 +158,16 @@ function toCustomerDetail(detail: CleaningJobDetail): CleaningJobDetail {
   return {
     ...detail,
     assessments: detail.assessments.map((a) => ({ ...a, internalNotes: null })),
+    attachments: detail.attachments.map((a) => ({
+      id: a.id,
+      documentId: a.documentId,
+      kind: a.kind,
+      uploadedBy: a.uploadedBy,
+      createdAt: a.createdAt,
+      fileName: a.fileName,
+      mimeType: a.mimeType,
+      byteSize: a.byteSize,
+    })),
   };
 }
 
@@ -137,9 +229,7 @@ export async function createJobFromQuotation(
   const requestId = await quoteRequestId(input.quotationId);
   const accepted = await repo.findAcceptedQuotation(requestId);
   if (!accepted) throw new ConflictError('Quotation is not accepted');
-  if (!context.effectiveProfileIds.includes(accepted.providerProfileId)) {
-    throw new ForbiddenError('You may not create a job for this quotation');
-  }
+  await assertProviderProfilePermission(context, accepted.providerProfileId, 'provider.cleaning.manage_jobs');
   const existing = await repo.findJobByRequestId(requestId);
   if (existing) return repo.getJobDetail(existing);
 
@@ -149,6 +239,7 @@ export async function createJobFromQuotation(
   );
   if (!reqRow.rows[0]) throw new NotFoundError('Service request not found');
   const req = reqRow.rows[0];
+  const providerOrganisationId = await organizationForProfile(accepted.providerProfileId);
   const scope = { ...(req.details ?? {}), ...(input.scope ?? {}) };
 
   const created = await transaction(async (client) => {
@@ -161,7 +252,7 @@ export async function createJobFromQuotation(
       quotationVersion: accepted.versionNumber,
       customerUserId: req.customer_user_id,
       providerProfileId: accepted.providerProfileId,
-      providerOrganisationId: context.activeOrganizationId,
+      providerOrganisationId,
       categoryId: req.category_id,
       domain: req.domain,
       propertyId: input.propertyId ?? null,
@@ -178,7 +269,7 @@ export async function createJobFromQuotation(
       jobId: row.id, action: 'confirmed', changedBy: userId, newStatus: 'confirmed',
       metadata: { quotationId: accepted.id, version: accepted.versionNumber },
     });
-    await emitJobEvent(client, row.id, `${JOB_EVENT_PREFIX}.confirmed`, [req.customer_user_id], context.activeOrganizationId, { quotationId: accepted.id });
+    await emitJobEvent(client, row.id, `${JOB_EVENT_PREFIX}.confirmed`, [req.customer_user_id], providerOrganisationId, { quotationId: accepted.id });
     return row;
   });
   const job = await repo.findJobById(created.id);
@@ -223,8 +314,14 @@ export async function reportException(userId: string, jobId: string, type: strin
 export async function decideAmendment(userId: string, jobId: string, amendmentId: string, decision: 'approve' | 'reject') {
   const job = await loadJobForCustomer(userId, jobId);
   await transaction(async (client) => {
-    await repo.decideAmendment(jobId, amendmentId, decision === 'approve' ? 'approved' : 'rejected', userId);
-    await repo.insertHistory(client, { jobId, action: `amendment_${decision}`, changedBy: userId });
+    const result = await repo.decideAmendmentTransactional(
+      client,
+      jobId,
+      amendmentId,
+      decision === 'approve' ? 'approved' : 'rejected',
+      userId,
+    );
+    if (!result) throw new ConflictError('This amendment is no longer pending');
   });
   return toCustomerDetail(await repo.getJobDetail(job));
 }
@@ -232,8 +329,14 @@ export async function decideAmendment(userId: string, jobId: string, amendmentId
 export async function decideMaterial(userId: string, jobId: string, materialId: string, decision: 'approve' | 'reject') {
   const job = await loadJobForCustomer(userId, jobId);
   await transaction(async (client) => {
-    await repo.setMaterialApproval(jobId, materialId, decision === 'approve' ? 'approved' : 'rejected');
-    await repo.insertHistory(client, { jobId, action: `material_${decision}`, changedBy: userId });
+    const result = await repo.decideMaterialTransactional(
+      client,
+      jobId,
+      materialId,
+      decision === 'approve' ? 'approved' : 'rejected',
+      userId,
+    );
+    if (!result) throw new ConflictError('This material proposal is no longer pending');
   });
   return toCustomerDetail(await repo.getJobDetail(job));
 }
@@ -243,7 +346,14 @@ export async function decideMaterial(userId: string, jobId: string, materialId: 
 // ---------------------------------------------------------------------------
 export async function listProviderJobs(userId: string, organizationId: string | null | undefined, q: { status?: string; limit: number; offset: number }) {
   const context = await loadProviderContext(userId, organizationId);
-  return repo.listProviderJobs({ profileIds: context.effectiveProfileIds, staffUserId: userId, status: q.status, limit: q.limit, offset: q.offset });
+  const profileIds = context.individualProfileIds.slice();
+  for (const profileId of context.organizationProfileIds) {
+    if (await hasProviderProfilePermission(context, profileId, 'provider.cleaning.view')) {
+      profileIds.push(profileId);
+    }
+  }
+  const staffUserId = await authz.hasPermission(userId, 'provider.cleaning.view') ? userId : null;
+  return repo.listProviderJobs({ profileIds, staffUserId, status: q.status, limit: q.limit, offset: q.offset });
 }
 
 export async function getProviderJob(userId: string, organizationId: string | null | undefined, jobId: string, permission = 'provider.cleaning.view') {
@@ -251,7 +361,20 @@ export async function getProviderJob(userId: string, organizationId: string | nu
   const job = await repo.findJobById(jobId);
   if (!job) throw new NotFoundError('Cleaning job not found');
   await assertProviderAccess(context, job, permission);
-  return repo.getJobDetail(job);
+  const permissions = Object.fromEntries(await Promise.all(
+    [
+      'provider.cleaning.update_progress',
+      'provider.cleaning.manage_assessments',
+      'provider.cleaning.manage_schedule',
+      'provider.cleaning.upload_evidence',
+      'provider.cleaning.assign_staff',
+      'provider.cleaning.propose_changes',
+    ].map(async (permissionId) => [
+      permissionId,
+      await providerAccessGranted(context, job, permissionId),
+    ]),
+  ));
+  return { ...await repo.getJobDetail(job), permissions };
 }
 
 export async function updateProgress(userId: string, organizationId: string | null | undefined, jobId: string, input: CleaningProgressInput) {
@@ -358,6 +481,13 @@ export async function addMaterial(userId: string, organizationId: string | null 
   const job = await repo.findJobById(jobId);
   if (!job) throw new NotFoundError('Cleaning job not found');
   await assertProviderAccess(context, job, 'provider.cleaning.propose_changes');
+  const duplicate = await pool.query(
+    `SELECT 1 FROM cleaning_materials
+      WHERE job_id = $1 AND description = $2
+        AND approval_status = 'pending' LIMIT 1`,
+    [job.id, input.description],
+  );
+  if (duplicate.rowCount) throw new ConflictError('A pending material proposal with this description already exists');
   await transaction(async (client) => {
     await repo.insertMaterial(client, {
       jobId: job.id, description: input.description,
@@ -372,15 +502,12 @@ export async function addMaterial(userId: string, organizationId: string | null 
 }
 
 export async function decideMaterialProvider(userId: string, organizationId: string | null | undefined, jobId: string, materialId: string, decision: 'approve' | 'reject') {
-  const context = await loadProviderContext(userId, organizationId);
-  const job = await repo.findJobById(jobId);
-  if (!job) throw new NotFoundError('Cleaning job not found');
-  await assertProviderAccess(context, job, 'provider.cleaning.propose_changes');
-  await transaction(async (client) => {
-    await repo.setMaterialApproval(jobId, materialId, decision === 'approve' ? 'approved' : 'rejected');
-    await repo.insertHistory(client, { jobId, action: `material_${decision}`, changedBy: userId });
-  });
-  return repo.getJobDetail(job);
+  void userId;
+  void organizationId;
+  void jobId;
+  void materialId;
+  void decision;
+  throw new ForbiddenError('Only the customer may approve or reject a material proposal');
 }
 
 export async function addAttachment(userId: string, organizationId: string | null | undefined, jobId: string, input: CleaningAttachmentInput) {
@@ -395,6 +522,84 @@ export async function addAttachment(userId: string, organizationId: string | nul
   return repo.getJobDetail(job);
 }
 
+export async function uploadEvidence(
+  userId: string,
+  organizationId: string | null | undefined,
+  jobId: string,
+  file: { buffer: Buffer; mimetype: string; size: number; originalname: string },
+  kind: 'before' | 'after' | 'evidence' | 'other',
+) {
+  const context = await loadProviderContext(userId, organizationId);
+  const job = await repo.findJobById(jobId);
+  if (!job) throw new NotFoundError('Cleaning job not found');
+  await assertProviderAccess(context, job, 'provider.cleaning.upload_evidence');
+  if (['completed', 'cancelled', 'failed'].includes(job.status)) {
+    throw new ConflictError('Evidence cannot be uploaded for a terminal Cleaning job');
+  }
+  const { sha256 } = await validateVerificationDocument(file);
+  const duplicate = await repo.findDuplicateAttachment(job.id, sha256, kind);
+  if (duplicate) return repo.getJobDetail(job);
+  const fileName = file.originalname.split(/[\\/]/).pop()?.replace(/[\r\n\0]/g, '_').trim();
+  if (!fileName || fileName.length > 255) throw new ValidationError('Invalid evidence file name');
+  const documentId = randomUUID();
+  const storageKey = `cleaning/jobs/${job.id}/evidence/${documentId}`;
+  await putPrivateDocument(storageKey, file.buffer, file.mimetype);
+  try {
+    await transaction(async (client) => {
+      await repo.insertPrivateAttachment(client, {
+        jobId: job.id,
+        documentId,
+        kind,
+        uploadedBy: userId,
+        storageKey,
+        fileName,
+        mimeType: file.mimetype,
+        byteSize: file.size,
+        sha256,
+      });
+      await repo.insertHistory(client, {
+        jobId: job.id,
+        action: 'evidence_uploaded',
+        changedBy: userId,
+        metadata: { kind, sha256, byteSize: file.size },
+      });
+    });
+  } catch (error) {
+    await deletePrivateDocument(storageKey).catch(() => undefined);
+    throw error;
+  }
+  return repo.getJobDetail(job);
+}
+
+export async function getEvidenceDownloadUrl(
+  userId: string,
+  organizationId: string | null | undefined,
+  jobId: string,
+  attachmentId: string,
+) {
+  const job = await repo.findJobById(jobId);
+  if (!job) throw new NotFoundError('Cleaning job not found');
+  if (job.customerUserId === userId) {
+    await loadJobForCustomer(userId, jobId);
+  } else {
+    const context = await loadProviderContext(userId, organizationId);
+    await assertProviderAccess(context, job, 'provider.cleaning.view');
+  }
+  const attachment = await repo.findAttachment(jobId, attachmentId);
+  if (!attachment) throw new NotFoundError('Evidence attachment not found');
+  if (!attachment.storageKey || !attachment.fileName || !attachment.mimeType) {
+    throw new ForbiddenError('This evidence attachment is not privately stored');
+  }
+  return {
+    url: await signedPrivateDocumentUrl(
+      attachment.storageKey,
+      attachment.fileName,
+      attachment.mimeType,
+    ),
+    expiresInSeconds: 300,
+  };
+}
+
 export async function assignStaff(userId: string, organizationId: string | null | undefined, jobId: string, staffUserId: string, label?: string | null) {
   const context = await loadProviderContext(userId, organizationId);
   const job = await repo.findJobById(jobId);
@@ -406,6 +611,13 @@ export async function assignStaff(userId: string, organizationId: string | null 
       [job.providerOrganisationId, staffUserId]);
     if (!member.rowCount) throw new ValidationError('Staff user is not an active organization member');
   }
+  const account = await pool.query(
+    `SELECT 1 FROM users
+      WHERE id = $1 AND account_status = 'active'
+        AND is_suspended = FALSE AND is_deactivated = FALSE`,
+    [staffUserId],
+  );
+  if (!account.rowCount) throw new ValidationError('Staff user is not active');
   await transaction(async (client) => {
     await repo.insertStaff(client, { jobId: job.id, userId: staffUserId, label: label ?? null, assignedBy: userId });
     await repo.setAssignedStaff(job.id, staffUserId);
@@ -432,6 +644,14 @@ export async function proposeAmendment(userId: string, organizationId: string | 
   const job = await repo.findJobById(jobId);
   if (!job) throw new NotFoundError('Cleaning job not found');
   await assertProviderAccess(context, job, 'provider.cleaning.propose_changes');
+  const duplicate = await pool.query(
+    `SELECT 1 FROM cleaning_amendments
+      WHERE job_id = $1 AND reason = $2
+        AND additional_cost = $3::numeric
+        AND status = 'pending' LIMIT 1`,
+    [job.id, input.reason, input.additionalCost ?? 0],
+  );
+  if (duplicate.rowCount) throw new ConflictError('A pending amendment with this reason and cost already exists');
   const currency = input.currency ?? job.currency;
   const additional = input.additionalCost != null ? String(input.additionalCost) : '0';
   await transaction(async (client) => {

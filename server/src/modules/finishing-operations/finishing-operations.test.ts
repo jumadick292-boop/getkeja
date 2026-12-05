@@ -8,6 +8,7 @@ import { describe, expect, it, afterAll } from 'vitest';
 import request from 'supertest';
 import { createApp } from '../../app.js';
 import { pool } from '../../db/pool.js';
+import { createMfaAuthenticatedAccount } from '../../test-fixtures/mfa-authenticated-account.js';
 
 const app = createApp({ nodeEnv: 'test' });
 const future = new Date(Date.now() + 7 * 24 * 60 * 60 * 1000).toISOString();
@@ -15,33 +16,20 @@ const future = new Date(Date.now() + 7 * 24 * 60 * 60 * 1000).toISOString();
 interface Session { id: string; token: string }
 
 async function registerUser(role: string): Promise<Session> {
-  const email = `fin_${role}_${Date.now()}_${Math.random().toString(36).slice(2)}@example.com`;
-  const password = 'password123';
-  const reg = await request(app).post('/api/auth/register/email').send({
-    firstName: 'Fin', lastName: 'Tester', email, password, role, termsAccepted: true,
+  const account = await createMfaAuthenticatedAccount(app, {
+    legacyRole: role,
+    provisionedRoles: [role],
   });
-  expect(reg.status, `role=${role} ${JSON.stringify(reg.body)}`).toBe(201);
-  await pool.query(`UPDATE user_login_identities SET verified_at = NOW() WHERE identifier = $1 AND provider = 'email'`, [email]);
-  await pool.query(`UPDATE users SET email_verified = TRUE, account_status = 'active', mfa_enrollment_required = FALSE WHERE email = $1`, [email]);
-  const user = await pool.query<{ id: string }>('SELECT id FROM users WHERE email = $1', [email]);
-  const userId = user.rows[0]!.id;
-  await pool.query(`INSERT INTO user_roles (user_id, role_id) VALUES ($1, $2) ON CONFLICT DO NOTHING`, [userId, role]);
-  await pool.query(
-    `INSERT INTO role_assignments (user_id, role_id, scope) VALUES ($1, $2, 'global') ON CONFLICT DO NOTHING`,
-    [userId, role],
-  );
-  const login = await request(app).post('/api/auth/login/email').send({ email, password });
-  expect(login.status).toBe(200);
-  return { id: userId, token: login.headers['x-access-token'] as string };
+  return { id: account.id, token: account.accessToken };
 }
 
 const auth = (token: string) => ({ Authorization: `Bearer ${token}` });
 
-async function createApprovedProfile(userId: string): Promise<string> {
+async function createApprovedProfile(userId: string, category = 'moving_service_provider'): Promise<string> {
   const r = await pool.query<{ id: string }>(
     `INSERT INTO specialized_profiles (user_id, profile_category, business_name, verification_status)
-     VALUES ($1, 'moving_service_provider'::profile_category, $2, 'approved') RETURNING id`,
-    [userId, `Biz ${userId.slice(0, 8)}`],
+     VALUES ($1, $2::profile_category, $3, 'approved') RETURNING id`,
+    [userId, category, `Biz ${userId.slice(0, 8)}`],
   );
   return r.rows[0]!.id;
 }
@@ -61,7 +49,7 @@ afterAll(async () => {
 async function newProvider(categoryId = 'roofing', domain = 'roofing') {
   const { id, token } = await registerUser('service_provider');
   created.users.push(id);
-  const profileId = await createApprovedProfile(id);
+  const profileId = await createApprovedProfile(id, 'finishing_service_provider');
   created.profiles.push(profileId);
   const offering = await request(app).post('/api/v1/provider/services').set(auth(token)).send({
     profileId, domain, categoryId, title: 'Finishing', status: 'active',
@@ -271,5 +259,65 @@ describe('Task 13.15 finishing & building services operations', () => {
 
     const bad = await request(app).post(`/api/v1/finishing-operations/provider/jobs/${jobId}/progress`).set(auth(provider.token)).send({ to: 'completed' });
     expect(bad.status).toBe(409);
+  });
+
+  it('9. Finishing saved locations are owner-scoped', async () => {
+    const customer = await newCustomer();
+    const other = await newCustomer();
+    const provider = await newProvider();
+    const { quotationId } = await acceptedQuotation(customer, provider);
+    const foreignLocation = await pool.query<{ id: string }>(
+      `INSERT INTO saved_locations
+         (user_id, location_type, latitude, longitude, formatted_address, county, city, location_source)
+       VALUES ($1, 'personal_residential', -1.2, 36.8, 'Foreign Finishing Address', 'Nairobi', 'Nairobi', 'text_entry')
+       RETURNING id`,
+      [other.id],
+    );
+    const job = await request(app).post('/api/v1/marketplace/requests').set(auth(customer.token)).send({
+      categoryId: 'roofing',
+      description: 'Repair the roof',
+      details: { roofType: 'pitched', jobType: 'repair', approximateAreaSqM: 40 },
+      savedLocationId: foreignLocation.rows[0]!.id,
+    });
+    expect(job.status).toBe(403);
+
+    const ownLocation = await pool.query<{ id: string }>(
+      `INSERT INTO saved_locations
+         (user_id, location_type, latitude, longitude, formatted_address, county, city, location_source)
+       VALUES ($1, 'personal_residential', -1.3, 36.9, 'Finishing Avenue', 'Kiambu', 'Ruiru', 'text_entry')
+       RETURNING id`,
+      [customer.id],
+    );
+    const own = await request(app).post('/api/v1/marketplace/requests').set(auth(customer.token)).send({
+      categoryId: 'roofing',
+      description: 'Repair the roof',
+      details: { roofType: 'pitched', jobType: 'repair', approximateAreaSqM: 40 },
+      savedLocationId: ownLocation.rows[0]!.id,
+    });
+    expect(own.status).toBe(201);
+    expect(own.body.data.serviceAddress).toBe('Finishing Avenue');
+  });
+
+  it('10. material and amendment decisions are pending-only', async () => {
+    const customer = await newCustomer();
+    const provider = await newProvider();
+    const { quotationId } = await acceptedQuotation(customer, provider);
+    const job = await request(app).post('/api/v1/finishing-operations/provider/jobs').set(auth(provider.token)).send({ quotationId });
+    expect(job.status).toBe(201);
+    const jobId = job.body.data.id as string;
+
+    const material = await request(app).post(`/api/v1/finishing-operations/provider/jobs/${jobId}/materials`).set(auth(provider.token)).send({
+      description: 'Ceramic tiles',
+      category: 'tile',
+      quantity: 20,
+      finishOrSpec: 'Gloss white',
+      proposedCost: 30000,
+    });
+    expect(material.status).toBe(201);
+    const materialId = material.body.data.materials[material.body.data.materials.length - 1].id as string;
+    const approved = await request(app).post(`/api/v1/finishing-operations/jobs/${jobId}/materials/${materialId}/decide`).set(auth(customer.token)).send({ decision: 'approve' });
+    expect(approved.status).toBe(200);
+    const repeated = await request(app).post(`/api/v1/finishing-operations/jobs/${jobId}/materials/${materialId}/decide`).set(auth(customer.token)).send({ decision: 'reject' });
+    expect(repeated.status).toBe(409);
   });
 });

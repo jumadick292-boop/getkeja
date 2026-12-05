@@ -9,6 +9,10 @@ import { ConflictError, ForbiddenError, NotFoundError, ValidationError } from '.
 import { resolveProviderContext } from '../provider/provider.authorization.js';
 import * as authz from '../auth/authorization.service.js';
 import {
+  assertCleaningProviderPermission,
+  canAccessCleaningJob,
+} from '../cleaning-operations/cleaning-operations.service.js';
+import {
   enqueueOutboxEventTransactional,
   classifyEventType,
 } from '../auth/transactional-outbox.service.js';
@@ -34,6 +38,7 @@ interface ResourceInfo {
   startAt: string | null;
   endAt: string | null;
   address: string | null;
+  providerOrganisationId?: string | null;
 }
 
 const TERMINAL: Record<SchedulingDomain, string[]> = {
@@ -97,11 +102,12 @@ async function loadResource(domain: SchedulingDomain, resourceId: string): Promi
     }
     case 'cleaning': {
       const r = await pool.query(
-        `SELECT customer_user_id AS "customerUserId", provider_profile_id AS "providerProfileId", status::text AS status,
+        `SELECT customer_user_id AS "customerUserId", provider_profile_id AS "providerProfileId",
+                provider_organisation_id AS "providerOrganisationId", status::text AS status,
                 created_at AS "startDate", service_address AS "address" FROM cleaning_jobs WHERE id = $1`, [resourceId]);
       if (!r.rows[0]) throw new NotFoundError('Cleaning job not found');
       const x = r.rows[0];
-      return { customerUserId: x.customerUserId, providerProfileId: x.providerProfileId, status: x.status, startAt: x.startDate, endAt: null, address: x.address ?? null };
+      return { customerUserId: x.customerUserId, providerProfileId: x.providerProfileId, providerOrganisationId: x.providerOrganisationId ?? null, status: x.status, startAt: x.startDate, endAt: null, address: x.address ?? null };
     }
     case 'installation': {
       const r = await pool.query(
@@ -146,7 +152,10 @@ function capacityKeyFor(staffUserId: string | null, providerProfileId: string): 
 export async function createSchedule(userId: string, input: CreateScheduleInput, organizationId?: string | null): Promise<SchedulingActivity> {
   const context = await loadProviderContext(userId, organizationId);
   const info = await loadResource(input.domain, input.resourceId);
-  if (!context.effectiveProfileIds.includes(info.providerProfileId)) {
+  const cleaningJob = input.domain === 'cleaning'
+    ? await assertCleaningProviderPermission(userId, input.resourceId, 'provider.cleaning.manage_schedule', organizationId)
+    : null;
+  if (!cleaningJob && !context.effectiveProfileIds.includes(info.providerProfileId)) {
     throw new ForbiddenError('You may not schedule this resource');
   }
   assertEligible(input.domain, info.status);
@@ -155,6 +164,7 @@ export async function createSchedule(userId: string, input: CreateScheduleInput,
   if (existing) throw new ConflictError('A schedule already exists for this resource');
 
   const capacityKey = input.capacityKey ?? capacityKeyFor(input.staffUserId ?? null, info.providerProfileId);
+  const providerOrganisationId = cleaningJob?.providerOrganisationId ?? info.providerOrganisationId ?? context.activeOrganizationId;
 
   // Friendly pre-check; the DB EXCLUDE constraint is the hard guarantee.
   if (await repo.hasOverlap(capacityKey, input.startAt, input.endAt)) {
@@ -184,13 +194,13 @@ export async function createSchedule(userId: string, input: CreateScheduleInput,
         address: input.address ?? info.address,
         customerUserId: info.customerUserId,
         providerProfileId: info.providerProfileId,
-        providerOrganisationId: context.activeOrganizationId,
+        providerOrganisationId,
         assignedStaffUserId: input.staffUserId ?? null,
         capacityKey,
         createdBy: userId,
       });
       if (input.staffUserId) {
-        await repo.insertStaffAssignment(client, { activityId: created.id, userId: input.staffUserId, providerOrganisationId: context.activeOrganizationId, label: null, assignedBy: userId });
+        await repo.insertStaffAssignment(client, { activityId: created.id, userId: input.staffUserId, providerOrganisationId, label: null, assignedBy: userId });
       }
       if (input.reminderMinutesBefore != null) {
         const remindAt = new Date(new Date(input.startAt).getTime() - input.reminderMinutesBefore * 60000).toISOString();
@@ -203,7 +213,7 @@ export async function createSchedule(userId: string, input: CreateScheduleInput,
         category: 'operational',
         priority: 'high',
         recipientUserIds: info.customerUserId ? [info.customerUserId] : [],
-        organisationId: context.activeOrganizationId,
+        organisationId: providerOrganisationId,
         resourceType: 'scheduling_activity',
         resourceId: created.id,
         payload: { activityId: created.id, domain: input.domain, startAt: input.startAt },
@@ -236,9 +246,13 @@ export async function requestReschedule(userId: string, activityId: string, inpu
 
   const isCustomer = info.customerUserId === userId;
   if (!isCustomer) {
-    const context = await loadProviderContext(userId);
-    if (!context.effectiveProfileIds.includes(info.providerProfileId)) {
-      throw new ForbiddenError('You may not reschedule this activity');
+    if (activity.domain === 'cleaning') {
+      await assertCleaningProviderPermission(userId, activity.resourceId, 'provider.cleaning.manage_schedule');
+    } else {
+      const context = await loadProviderContext(userId);
+      if (!context.effectiveProfileIds.includes(info.providerProfileId)) {
+        throw new ForbiddenError('You may not reschedule this activity');
+      }
     }
   }
   const party = isCustomer ? 'customer' : 'provider';
@@ -290,8 +304,12 @@ export async function decideReschedule(userId: string, activityId: string, reque
   const proposerIsCustomer = request.requestingParty === 'customer';
   if (proposerIsCustomer) {
     if (info.customerUserId === userId) throw new ForbiddenError('Provider must decide a customer-requested change');
-    const context = await loadProviderContext(userId);
-    if (!context.effectiveProfileIds.includes(info.providerProfileId)) throw new ForbiddenError('Not authorized');
+    if (activity.domain === 'cleaning') {
+      await assertCleaningProviderPermission(userId, activity.resourceId, 'provider.cleaning.manage_schedule');
+    } else {
+      const context = await loadProviderContext(userId);
+      if (!context.effectiveProfileIds.includes(info.providerProfileId)) throw new ForbiddenError('Not authorized');
+    }
   } else if (info.customerUserId !== userId) {
     throw new ForbiddenError('Only the customer may decide a provider-requested change');
   }
@@ -332,8 +350,12 @@ export async function cancelSchedule(userId: string, activityId: string, reason?
   const info = await loadResource(activity.domain, activity.resourceId);
   const isCustomer = info.customerUserId === userId;
   if (!isCustomer) {
-    const context = await loadProviderContext(userId);
-    if (!context.effectiveProfileIds.includes(info.providerProfileId)) throw new ForbiddenError('Not authorized');
+    if (activity.domain === 'cleaning') {
+      await assertCleaningProviderPermission(userId, activity.resourceId, 'provider.cleaning.manage_schedule');
+    } else {
+      const context = await loadProviderContext(userId);
+      if (!context.effectiveProfileIds.includes(info.providerProfileId)) throw new ForbiddenError('Not authorized');
+    }
   }
   await transaction(async (client) => {
     await repo.setActivityStatus(client, activityId, 'cancelled', userId);
@@ -364,7 +386,11 @@ export async function assignStaff(userId: string, activityId: string, input: Ass
   const activity = await repo.findActivityById(activityId);
   if (!activity) throw new NotFoundError('Schedule not found');
   const info = await loadResource(activity.domain, activity.resourceId);
-  if (!context.effectiveProfileIds.includes(info.providerProfileId)) throw new ForbiddenError('Not authorized');
+  if (activity.domain === 'cleaning') {
+    await assertCleaningProviderPermission(userId, activity.resourceId, 'provider.cleaning.manage_schedule', organizationId);
+  } else if (!context.effectiveProfileIds.includes(info.providerProfileId)) {
+    throw new ForbiddenError('Not authorized');
+  }
   if (activity.status !== 'confirmed') throw new ConflictError('Only confirmed schedules can be staffed');
 
   const capacityKey = capacityKeyFor(input.userId, info.providerProfileId);
@@ -399,7 +425,11 @@ export async function revokeStaff(userId: string, activityId: string, staffUserI
   const activity = await repo.findActivityById(activityId);
   if (!activity) throw new NotFoundError('Schedule not found');
   const info = await loadResource(activity.domain, activity.resourceId);
-  if (!context.effectiveProfileIds.includes(info.providerProfileId)) throw new ForbiddenError('Not authorized');
+  if (activity.domain === 'cleaning') {
+    await assertCleaningProviderPermission(userId, activity.resourceId, 'provider.cleaning.manage_schedule', organizationId);
+  } else if (!context.effectiveProfileIds.includes(info.providerProfileId)) {
+    throw new ForbiddenError('Not authorized');
+  }
   await transaction(async (client) => {
     await repo.revokeStaffAssignment(client, activityId, staffUserId, userId);
     if (activity.assignedStaffUserId === staffUserId) {
@@ -428,7 +458,22 @@ export async function revokeStaff(userId: string, activityId: string, staffUserI
 // ---------------------------------------------------------------------------
 export async function providerCalendar(userId: string, filters: CalendarFilters, organizationId?: string | null): Promise<SchedulingActivity[]> {
   const context = await loadProviderContext(userId, organizationId);
-  return repo.listCalendar({ providerProfileIds: context.effectiveProfileIds, staffUserId: filters.staffUserId }, filters);
+  const activities = await repo.listCalendar(
+    { providerProfileIds: context.effectiveProfileIds, staffUserId: filters.staffUserId },
+    filters,
+  );
+  const visible: SchedulingActivity[] = [];
+  for (const activity of activities) {
+    if (activity.domain !== 'cleaning' || await canAccessCleaningJob(
+      userId,
+      activity.resourceId,
+      'provider.cleaning.view',
+      organizationId,
+    )) {
+      visible.push(activity);
+    }
+  }
+  return visible;
 }
 
 export async function customerCalendar(userId: string, filters: CalendarFilters): Promise<SchedulingActivity[]> {
@@ -442,11 +487,16 @@ export async function getActivityDetail(userId: string, activityId: string): Pro
   const isCustomer = info.customerUserId === userId;
   let canViewLocation = isCustomer;
   if (!isCustomer) {
-    const context = await loadProviderContext(userId);
-    const isOwner = context.effectiveProfileIds.includes(info.providerProfileId);
-    const isStaff = activity.assignedStaffUserId === userId || await repo.isStaffActive(activityId, userId);
-    if (!isOwner && !isStaff) throw new ForbiddenError('Not authorized');
-    canViewLocation = isOwner || isStaff;
+    if (activity.domain === 'cleaning') {
+      canViewLocation = await canAccessCleaningJob(userId, activity.resourceId, 'provider.cleaning.view');
+      if (!canViewLocation) throw new ForbiddenError('Not authorized');
+    } else {
+      const context = await loadProviderContext(userId);
+      const isOwner = context.effectiveProfileIds.includes(info.providerProfileId);
+      const isStaff = activity.assignedStaffUserId === userId || await repo.isStaffActive(activityId, userId);
+      if (!isOwner && !isStaff) throw new ForbiddenError('Not authorized');
+      canViewLocation = isOwner || isStaff;
+    }
   }
   const [staff, reschedules] = await Promise.all([repo.listStaff(activityId), repo.listReschedules(activityId)]);
   return { ...activity, address: canViewLocation ? activity.address : null, staff, reschedules, canViewLocation };

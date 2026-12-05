@@ -4,7 +4,6 @@ import 'package:dio/dio.dart';
 import 'package:get_keja_mobile/core/api/api_client.dart' show ApiConfig;
 import 'package:get_keja_mobile/core/errors/app_exceptions.dart';
 import 'package:get_keja_mobile/features/tenancies/domain/entities/tenancy_model.dart';
-import 'package:get_keja_mobile/features/tenancies/domain/repositories/tenancy_repository.dart';
 
 class TenancyRemoteDataSource {
   TenancyRemoteDataSource(this._dio);
@@ -12,6 +11,7 @@ class TenancyRemoteDataSource {
   final Dio _dio;
 
   String get _basePath => '${ApiConfig.baseUrl}/api/v1/tenant';
+  String get _apiBasePath => '${ApiConfig.baseUrl}/api/v1';
 
   AppException _mapError(DioException error) {
     final response = error.response;
@@ -104,6 +104,50 @@ class TenancyRemoteDataSource {
       return TenancyDetailResponse.fromJson(
         (response.data?['data'] as Map<String, dynamic>? ?? <String, dynamic>{}),
       );
+    } on DioException catch (error) {
+      throw _mapError(error);
+    }
+  }
+
+  Future<List<LandlordTenantModel>> getLandlordTenants(String propertyId) async {
+    try {
+      final response = await _dio.get<dynamic>(
+        '$_apiBasePath/landlord/tenants',
+        queryParameters: <String, dynamic>{'propertyId': propertyId},
+      );
+      final body = response.data;
+      final raw = body is Map<String, dynamic>
+          ? (body['data'] as List<dynamic>? ?? body['tenants'] as List<dynamic>? ?? <dynamic>[])
+          : body is List<dynamic>
+              ? body
+              : <dynamic>[];
+      return raw
+          .whereType<Map<String, dynamic>>()
+          .map(LandlordTenantModel.fromJson)
+          .where((tenant) => tenant.propertyId == propertyId)
+          .toList(growable: false);
+    } on DioException catch (error) {
+      throw _mapError(error);
+    }
+  }
+
+  Future<List<TenancyModel>> getLandlordTenancies(String propertyId) async {
+    try {
+      final response = await _dio.get<dynamic>(
+        '$_apiBasePath/auth/tenancies',
+        queryParameters: <String, dynamic>{'propertyId': propertyId},
+      );
+      final body = response.data;
+      final raw = body is Map<String, dynamic>
+          ? (body['data'] as List<dynamic>? ?? <dynamic>[])
+          : body is List<dynamic>
+              ? body
+              : <dynamic>[];
+      return raw
+          .whereType<Map<String, dynamic>>()
+          .map(TenancyModel.fromJson)
+          .where((tenancy) => tenancy.propertyId == propertyId)
+          .toList(growable: false);
     } on DioException catch (error) {
       throw _mapError(error);
     }

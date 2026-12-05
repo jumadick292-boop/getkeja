@@ -1,8 +1,8 @@
 // Maintenance services page.
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:go_router/go_router.dart';
 import 'package:get_keja_mobile/core/errors/app_exceptions.dart';
-import 'package:get_keja_mobile/features/maintenance/domain/entities/maintenance_service_model.dart';
 import 'package:get_keja_mobile/features/maintenance/presentation/pages/maintenance_request_form_page.dart';
 import 'package:get_keja_mobile/features/maintenance/presentation/state/maintenance_state.dart';
 
@@ -70,7 +70,7 @@ class MaintenancePage extends ConsumerWidget {
                     ],
                   ),
                   trailing: const Icon(Icons.chevron_right),
-                  onTap: () {},
+                  onTap: () => context.push('/tenant/maintenance/${r.id}'),
                 ),
               );
             },

@@ -5,6 +5,10 @@ abstract class HouseSeekerRepository {
     String? q,
     String? city,
     String? county,
+    String? neighbourhood,
+    String? intent,
+    String? marketCategory,
+    String? intendedAudience,
     String? propertyType,
     num? rentMin,
     num? rentMax,
@@ -12,6 +16,17 @@ abstract class HouseSeekerRepository {
     int? bathrooms,
     String? furnished,
     String? amenities,
+    num? floorAreaMin,
+    num? landAreaMin,
+    num? landAreaMax,
+    String? landAreaUnit,
+    num? floorAreaMax,
+    int? maxGuestsMin,
+    int? maxGuestsMax,
+    int? minAvailableBeds,
+    String? studentPriceBasis,
+    String? shortStayPriceBasis,
+    String? facilities,
     String sort,
     int limit,
     int offset,
@@ -25,10 +40,25 @@ abstract class HouseSeekerRepository {
     required double east,
     required double west,
     String? q,
+    String? intent,
+    String? marketCategory,
+    String? intendedAudience,
     String? propertyType,
+    String? furnished,
     num? rentMin,
     num? rentMax,
     int? bedrooms,
+    num? floorAreaMin,
+    num? landAreaMin,
+    num? landAreaMax,
+    String? landAreaUnit,
+    num? floorAreaMax,
+    int? maxGuestsMin,
+    int? maxGuestsMax,
+    int? minAvailableBeds,
+    String? studentPriceBasis,
+    String? shortStayPriceBasis,
+    String? facilities,
     int limit,
   });
   Future<FilterFacetsModel> getFilterFacets();
@@ -58,7 +88,7 @@ abstract class HouseSeekerRepository {
     bool? alertsEnabled,
     String? alertFrequency,
   });
-  Future<SavedSearchModel> runSavedSearch(String searchId);
+  Future<SearchResultModel> runSavedSearch(String searchId);
 
   Future<EnquiryModel> submitEnquiry({
     required String propertyId,
@@ -99,7 +129,6 @@ abstract class HouseSeekerRepository {
   // Conversations & messages
   Future<StartConversationResult> startConversation({
     required String propertyId,
-    String landlordUserId = '',
     String? listingId,
     String? unitId,
     String? subject,
@@ -116,6 +145,7 @@ abstract class HouseSeekerRepository {
   Future<MessageModel> sendMessage({
     required String conversationId,
     required String content,
+    String? clientMessageId,
   });
   Future<void> markConversationRead(String conversationId);
 

@@ -31,7 +31,7 @@ async function emit(client: Parameters<Parameters<typeof transaction>[0]>[0], ev
 }
 
 async function isPlatformAdmin(userId: string): Promise<boolean> {
-  return (await authz.hasPermission(userId, 'complaint.manage')) || (await authz.hasSystemRole(userId));
+  return authz.hasPlatformAdminAccess(userId);
 }
 
 // Resolve the actor relationship for a complaint, or throw.
@@ -101,7 +101,7 @@ async function transition(userId: string, organizationId: string | null | undefi
   if (to === 'closed') extra.closed_at = new Date().toISOString();
   const recipients = [complaint.customerUserId];
   await transaction(async (client) => {
-    await repo.updateStatus(complaint.id, to, extra);
+    await repo.updateStatus(client, complaint.id, complaint.status, to, extra);
     await repo.insertHistory(client, { complaintId: complaint.id, previous: complaint.status, next: to, changedBy: userId, reason: reason ?? null });
     await emit(client, `complaint.${to}`, complaint.id, recipients, complaint.providerOrganisationId, { from: complaint.status, reason: reason ?? null });
   });

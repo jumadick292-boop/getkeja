@@ -8,25 +8,38 @@ import 'package:get_keja_mobile/features/garbage/data/repositories/garbage_ops_r
 import 'package:get_keja_mobile/features/garbage/presentation/state/garbage_ops_state.dart';
 import 'package:get_keja_mobile/features/garbage/presentation/pages/garbage_jobs_page.dart';
 import 'package:get_keja_mobile/features/garbage/presentation/pages/provider_garbage_jobs_page.dart';
+import 'package:get_keja_mobile/features/garbage/presentation/pages/garbage_job_detail_page.dart';
+import 'package:get_keja_mobile/features/garbage/presentation/pages/provider_garbage_job_detail_page.dart';
 
 class _FakeGarbageOpsRepository extends GarbageOpsRepository {
   _FakeGarbageOpsRepository() : super(GarbageOpsRemoteDataSource(Dio()));
 
   final List<Map<String, dynamic>> customerJobs = <Map<String, dynamic>>[
-    <String, dynamic>{'id': 'job-1', 'status': 'collecting', 'scheduledDate': '2026-12-10'},
+    <String, dynamic>{
+      'id': 'job-1',
+      'status': 'collecting',
+      'scheduledDate': '2026-12-10',
+    },
   ];
   final List<Map<String, dynamic>> providerJobs = <Map<String, dynamic>>[
-    <String, dynamic>{'id': 'job-2', 'status': 'confirmed', 'scheduledDate': '2026-12-11'},
+    <String, dynamic>{
+      'id': 'job-2',
+      'status': 'confirmed',
+      'scheduledDate': '2026-12-11',
+    },
   ];
 
   @override
-  Future<List<Map<String, dynamic>>> listCustomerJobs({String? status}) async => customerJobs;
+  Future<List<Map<String, dynamic>>> listCustomerJobs({String? status}) async =>
+      customerJobs;
 
   @override
-  Future<List<Map<String, dynamic>>> listProviderJobs({String? status}) async => providerJobs;
+  Future<List<Map<String, dynamic>>> listProviderJobs({String? status}) async =>
+      providerJobs;
 
   @override
-  Future<Map<String, dynamic>> getCustomerJob(String jobId) async => <String, dynamic>{
+  Future<Map<String, dynamic>> getCustomerJob(String jobId) async =>
+      <String, dynamic>{
         'id': jobId,
         'status': 'awaiting_customer_confirmation',
         'scheduledDate': '2026-12-10',
@@ -36,7 +49,8 @@ class _FakeGarbageOpsRepository extends GarbageOpsRepository {
       };
 
   @override
-  Future<Map<String, dynamic>> getProviderJob(String jobId) async => <String, dynamic>{
+  Future<Map<String, dynamic>> getProviderJob(String jobId) async =>
+      <String, dynamic>{
         'id': jobId,
         'status': 'confirmed',
         'canViewLocations': true,
@@ -47,7 +61,11 @@ class _FakeGarbageOpsRepository extends GarbageOpsRepository {
 
 Widget _app(Widget child) {
   return ProviderScope(
-    overrides: [garbageOpsRepositoryProvider.overrideWithValue(_FakeGarbageOpsRepository())],
+    overrides: [
+      garbageOpsRepositoryProvider.overrideWithValue(
+        _FakeGarbageOpsRepository(),
+      ),
+    ],
     child: MaterialApp(
       locale: const Locale('en'),
       localizationsDelegates: AppLocalizations.localizationsDelegates,
@@ -69,4 +87,25 @@ void main() {
     await tester.pumpAndSettle();
     expect(find.text('CONFIRMED'), findsOneWidget);
   });
+
+  testWidgets('customer garbage detail exposes confirm and reject completion', (
+    tester,
+  ) async {
+    await tester.pumpWidget(_app(const GarbageJobDetailPage(jobId: 'job-1')));
+    await tester.pumpAndSettle();
+    expect(find.text('Reject completion'), findsOneWidget);
+  });
+
+  testWidgets(
+    'provider garbage detail exposes reschedule and exception controls',
+    (tester) async {
+      await tester.pumpWidget(
+        _app(const ProviderGarbageJobDetailPage(jobId: 'job-2')),
+      );
+      await tester.pumpAndSettle();
+      expect(find.text('Reschedule collection'), findsOneWidget);
+      expect(find.text('Mark missed'), findsOneWidget);
+      expect(find.text('Cancel collection'), findsOneWidget);
+    },
+  );
 }

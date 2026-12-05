@@ -4,8 +4,22 @@ import { describe, expect, it, beforeEach, afterEach } from 'vitest';
 import request from 'supertest';
 import { createApp } from '../../app.js';
 import { pool } from '../../db/pool.js';
+import { transaction } from '../../db/tx.js';
+import { postJournal } from '../rms/finance/ledger.repository.js';
+import { invalidateUserPermissionCache } from '../auth/authorization.service.js';
+import { createMfaAuthenticatedAccount } from '../../test-fixtures/mfa-authenticated-account.js';
 
 const app = createApp({ nodeEnv: 'test' });
+const testFixtures = {
+  users: [] as string[],
+  properties: [] as string[],
+  invoices: [] as string[],
+  callbackIds: [] as string[],
+};
+
+function trackCallbackId(id: string): void {
+  if (!testFixtures.callbackIds.includes(id)) testFixtures.callbackIds.push(id);
+}
 
 // ---- Mock provider fetch (Daraja + Pesapal) ----
 let pesapalToken = 'test_pesapal_token';
@@ -28,6 +42,7 @@ async function providerFetch(url: string, init?: any): Promise<any> {
   // ---- Daraja STK push initiation ----
   if (u.includes('/stkpush/v1/processrequest')) {
     const stkCheckoutRequestId = `ws_CO_${Math.floor(Math.random() * 100000000)}`;
+    trackCallbackId(stkCheckoutRequestId);
     const stkBody = {
       MerchantRequestID: 'test_merchant_' + stkCheckoutRequestId,
       CheckoutRequestID: stkCheckoutRequestId,
@@ -76,6 +91,7 @@ async function providerFetch(url: string, init?: any): Promise<any> {
   // ---- Pesapal SubmitOrderRequest ----
   if (u.includes('/api/Transactions/SubmitOrderRequest')) {
     const orderTrackingId = `ORDER_${Date.now()}`;
+    trackCallbackId(orderTrackingId);
     pesapalOrders[orderTrackingId] = {
       order_tracking_id: orderTrackingId,
       order_merchand_reference: body.id,
@@ -151,31 +167,14 @@ afterEach(async () => {
 
 // ---- Helpers ----
 async function registerAndLogin(role: string): Promise<{ id: string; token: string }> {
-  const email = `test${Date.now()}${Math.floor(Math.random() * 1000000)}@example.com`;
-  const reg = await request(app)
-    .post('/api/auth/register/email')
-    .send({ firstName: 'Test', lastName: role, email, password: 'password123', role, termsAccepted: true });
-  expect(reg.status).toBe(201);
+  const account = await createMfaAuthenticatedAccount(app, { legacyRole: role, provisionedRoles: [role] });
+  testFixtures.users.push(account.id);
   await pool.query(
-    `UPDATE user_login_identities SET verified_at = NOW() WHERE identifier = $1 AND provider = 'email'`,
-    [email],
-  );
-  await pool.query(
-    `UPDATE users SET email_verified = TRUE, account_status = 'active', mfa_enrollment_required = FALSE WHERE email = $1`,
-    [email],
-  );
-  await pool.query(
-    `INSERT INTO user_profiles (user_id, phone_number) VALUES ((SELECT id FROM users WHERE email = $1), $2)
+    `INSERT INTO user_profiles (user_id, phone_number) VALUES ($1, $2)
       ON CONFLICT (user_id) DO UPDATE SET phone_number = EXCLUDED.phone_number`,
-    [email, `+2547${Math.floor(Math.random() * 100000000)}`],
+    [account.id, `+2547${Math.floor(Math.random() * 100000000)}`],
   );
-  const user = await pool.query('SELECT id FROM users WHERE email = $1', [email]);
-  const userId = user.rows[0].id;
-  await pool.query(`INSERT INTO user_roles (user_id, role_id) VALUES ($1, $2) ON CONFLICT DO NOTHING`, [userId, role]);
-  const login = await request(app).post('/api/auth/login/email').send({ email, password: 'password123' });
-  expect(login.status).toBe(200);
-  const token = login.headers['x-access-token'] as string;
-  return { id: userId, token };
+  return { id: account.id, token: account.accessToken };
 }
 
 function auth(token: string) { return { Authorization: `Bearer ${token}` }; }
@@ -187,6 +186,7 @@ async function createProperty(ownerId: string) {
     [ownerId],
   );
   const propertyId = prop.rows[0].id;
+  testFixtures.properties.push(propertyId);
   await pool.query(
     `INSERT INTO property_ownerships (property_id, owner_type, user_id, ownership_share, status, created_by)
      VALUES ($1, 'individual', $2, 100.00, 'active', $2)`,
@@ -238,32 +238,62 @@ async function createInvoice(tenancyId: string, propertyId: string, unitId: stri
      RETURNING id, invoice_number as "invoiceNumber", amount_outstanding as "amountOutstanding"`,
     [`INV-TEST-${Date.now()}`, propertyId, unitId, tenantId, tenancyId, amount, createdBy],
   );
+  testFixtures.invoices.push(inv.rows[0].id as string);
   return inv.rows[0];
 }
 
 async function cleanup() {
-  await pool.query('DELETE FROM receipts');
-  await pool.query('DELETE FROM payment_callback_audit');
-  await pool.query('DELETE FROM payment_transactions');
-  await pool.query('DELETE FROM payment_reversals');
-  await pool.query('DELETE FROM unmatched_payments');
-  await pool.query('DELETE FROM rent_ledger_entries');
-  await pool.query('DELETE FROM invoices');
-  await pool.query('DELETE FROM invoice_items');
-  await pool.query('DELETE FROM notification_outbox');
-  await pool.query('DELETE FROM notification_recipients');
-  await pool.query('DELETE FROM notifications');
-  await pool.query('DELETE FROM notification_delivery_attempts');
-  await pool.query('DELETE FROM tenancy_participants');
-  await pool.query('DELETE FROM tenants');
-  await pool.query('DELETE FROM tenancies');
-  await pool.query('DELETE FROM property_assignments');
-  await pool.query('DELETE FROM property_listings');
-  await pool.query('DELETE FROM units');
-  await pool.query('DELETE FROM property_ownerships');
-  await pool.query('DELETE FROM properties');
-  await pool.query(`DELETE FROM user_roles WHERE role_id IN ('landlord', 'house_seeker', 'tenant')`);
-  await pool.query(`DELETE FROM users WHERE email LIKE 'test%@example.com'`);
+  const { users, properties, invoices, callbackIds } = testFixtures;
+  await pool.query('DELETE FROM payment_callback_audit WHERE provider_transaction_id = ANY($1::text[])', [callbackIds]);
+  await pool.query('DELETE FROM unmatched_payments WHERE provider_transaction_id = ANY($1::text[])', [callbackIds]);
+  await pool.query(
+    `DELETE FROM rent_ledger_entries
+      WHERE property_id = ANY($1::uuid[]) OR created_by = ANY($2::uuid[]) OR invoice_id = ANY($3::uuid[])`,
+    [properties, users, invoices],
+  );
+  await pool.query(
+    `DELETE FROM payment_transactions
+      WHERE property_id = ANY($1::uuid[]) OR created_by = ANY($2::uuid[]) OR invoice_id = ANY($3::uuid[])`,
+    [properties, users, invoices],
+  );
+  await pool.query(
+    `DELETE FROM deposit_transactions
+      WHERE deposit_id IN (
+        SELECT id FROM tenant_deposits
+         WHERE property_id = ANY($1::uuid[]) OR created_by = ANY($2::uuid[])
+      )`,
+    [properties, users],
+  );
+  await pool.query(
+    'DELETE FROM tenant_deposits WHERE property_id = ANY($1::uuid[]) OR created_by = ANY($2::uuid[])',
+    [properties, users],
+  );
+  await pool.query(
+    `DELETE FROM invoices
+      WHERE id = ANY($1::uuid[]) OR property_id = ANY($2::uuid[]) OR created_by = ANY($3::uuid[])`,
+    [invoices, properties, users],
+  );
+  await pool.query('DELETE FROM notification_outbox WHERE recipient_user_ids && $1::uuid[]', [users]);
+  await pool.query(
+    `DELETE FROM tenancy_participants
+      WHERE user_id = ANY($1::uuid[])
+         OR tenancy_id IN (SELECT id FROM tenancies WHERE property_id = ANY($2::uuid[]))`,
+    [users, properties],
+  );
+  await pool.query('DELETE FROM tenants WHERE user_id = ANY($1::uuid[]) OR property_id = ANY($2::uuid[])', [users, properties]);
+  await pool.query('DELETE FROM tenancies WHERE property_id = ANY($1::uuid[])', [properties]);
+  await pool.query('DELETE FROM property_assignments WHERE property_id = ANY($1::uuid[]) OR user_id = ANY($2::uuid[])', [properties, users]);
+  await pool.query('DELETE FROM property_listings WHERE property_id = ANY($1::uuid[])', [properties]);
+  await pool.query('DELETE FROM units WHERE property_id = ANY($1::uuid[])', [properties]);
+  await pool.query('DELETE FROM property_ownerships WHERE property_id = ANY($1::uuid[])', [properties]);
+  await pool.query('DELETE FROM properties WHERE id = ANY($1::uuid[])', [properties]);
+  await pool.query('DELETE FROM role_assignments WHERE user_id = ANY($1::uuid[])', [users]);
+  await pool.query('DELETE FROM user_roles WHERE user_id = ANY($1::uuid[])', [users]);
+  await pool.query('DELETE FROM users WHERE id = ANY($1::uuid[])', [users]);
+  users.length = 0;
+  properties.length = 0;
+  invoices.length = 0;
+  callbackIds.length = 0;
 }
 
 beforeEach(async () => {
@@ -612,6 +642,508 @@ describe('Pesapal payment flow', () => {
       });
     // IPN registration endpoint is implemented and accepts webhook payloads
     expect(res.status).toBe(200);
+  });
+});
+
+describe('Rental deposit payment lifecycle', () => {
+  let tenantToken: string;
+  let tenantUserId: string;
+  let propertyId: string;
+  let unitId: string;
+  let tenancyId: string;
+  let tenantRecordId: string;
+  let depositId: string;
+
+  beforeEach(async () => {
+    process.env.MPESA_ENV = 'sandbox';
+    process.env.MPESA_CONSUMER_KEY = 'test-consumer-key';
+    process.env.MPESA_CONSUMER_SECRET = 'test-consumer-secret';
+    process.env.MPESA_PASSKEY = 'test-passkey';
+    process.env.MPESA_SHORTCODE = '123456';
+    process.env.MPESA_CALLBACK_PATH = '/api/v1/payments/mpesa/callback';
+    process.env.MPESA_BASE_URL = 'https://sandbox.safaricom.co.ke';
+
+    const tenant = await registerAndLogin('tenant');
+    tenantToken = tenant.token;
+    tenantUserId = tenant.id;
+    const property = await createProperty(tenantUserId);
+    propertyId = property.propertyId;
+    unitId = property.unitId;
+    tenancyId = await createTenancyAndTenant(propertyId, unitId, tenantUserId, tenantUserId);
+    const tenantRow = await pool.query<{ id: string }>(
+      `SELECT id FROM tenants WHERE user_id = $1 AND tenancy_id = $2`,
+      [tenantUserId, tenancyId],
+    );
+    tenantRecordId = tenantRow.rows[0]!.id;
+    const deposit = await pool.query<{ id: string }>(
+      `INSERT INTO tenant_deposits
+         (tenant_id, tenancy_id, property_id, unit_id, expected_amount,
+          received_amount, outstanding_amount, currency, status, created_by)
+       VALUES ($1, $2, $3, $4, 90000, 0, 90000, 'KES', 'expected', $5)
+       RETURNING id`,
+      [tenantRecordId, tenancyId, propertyId, unitId, tenantUserId],
+    );
+    depositId = deposit.rows[0]!.id;
+  });
+
+  it('only allocates a deposit after provider-confirmed payment and is idempotent', async () => {
+    const idempotencyKey = `deposit-test-${Date.now()}`;
+    const initiate = await request(app)
+      .post(`/api/v1/payments/deposits/${depositId}/payments`)
+      .set(auth(tenantToken))
+      .send({
+        amount: 45000,
+        phoneNumber: '0700000000',
+        idempotencyKey,
+      });
+    expect(initiate.status).toBe(201);
+    expect(initiate.body.data.status).toBe('pending');
+    const providerTransactionId = initiate.body.data.providerTransactionId;
+
+    const retry = await request(app)
+      .post(`/api/v1/payments/deposits/${depositId}/payments`)
+      .set(auth(tenantToken))
+      .send({
+        amount: 45000,
+        phoneNumber: '0700000000',
+        idempotencyKey,
+      });
+    expect(retry.status).toBe(201);
+    expect(retry.body.data.paymentTransactionId).toBe(
+      initiate.body.data.paymentTransactionId,
+    );
+
+    const beforeConfirmation = await pool.query(
+      `SELECT received_amount, outstanding_amount, status
+         FROM tenant_deposits WHERE id = $1`,
+      [depositId],
+    );
+    expect(Number(beforeConfirmation.rows[0]!.received_amount)).toBe(0);
+    expect(beforeConfirmation.rows[0]!.status).toBe('expected');
+
+    const callback = {
+      MerchantRequestID: 'deposit-test-merchant',
+      CheckoutRequestID: providerTransactionId,
+      ResultCode: 0,
+      ResultDesc: 'ok',
+      CallbackMetadata: {
+        Item: [
+          { Name: 'Amount', Value: 45000 },
+          { Name: 'MpesaReceiptNumber', Value: 'MPLDEP1' },
+          { Name: 'TransactionDate', Value: '20261201120000' },
+          { Name: 'PhoneNumber', Value: '254700000000' },
+        ],
+      },
+    };
+    const firstCallback = await request(app)
+      .post('/api/v1/payments/mpesa/callback')
+      .send(callback);
+    expect(firstCallback.status).toBe(200);
+    const duplicateCallback = await request(app)
+      .post('/api/v1/payments/mpesa/callback')
+      .send(callback);
+    expect(duplicateCallback.body.status).toBe('already_processed');
+
+    const afterConfirmation = await pool.query(
+      `SELECT received_amount, outstanding_amount, status
+         FROM tenant_deposits WHERE id = $1`,
+      [depositId],
+    );
+    expect(Number(afterConfirmation.rows[0]!.received_amount)).toBe(45000);
+    expect(Number(afterConfirmation.rows[0]!.outstanding_amount)).toBe(45000);
+    expect(afterConfirmation.rows[0]!.status).toBe('partially_received');
+
+    const completedRetry = await request(app)
+      .post(`/api/v1/payments/deposits/${depositId}/payments`)
+      .set(auth(tenantToken))
+      .send({
+        amount: 45000,
+        phoneNumber: '0700000000',
+        idempotencyKey,
+      });
+    expect(completedRetry.body.data.status).toBe('completed');
+    expect(completedRetry.body.data.paymentTransactionId).toBe(
+      initiate.body.data.paymentTransactionId,
+    );
+
+    const [depositTransaction, receipt, journal] = await Promise.all([
+      pool.query(
+        `SELECT count(*)::int AS count FROM deposit_transactions
+          WHERE deposit_id = $1 AND payment_transaction_id = $2`,
+        [depositId, initiate.body.data.paymentTransactionId],
+      ),
+      pool.query(
+        `SELECT count(*)::int AS count FROM receipts
+          WHERE payment_transaction_id = $1 AND invoice_id IS NULL`,
+        [initiate.body.data.paymentTransactionId],
+      ),
+      pool.query(
+        `SELECT count(*)::int AS count FROM journal_entries
+          WHERE source_type = 'deposit_received' AND source_event_id = $1`,
+        [initiate.body.data.paymentTransactionId],
+      ),
+    ]);
+    expect(depositTransaction.rows[0]!.count).toBe(1);
+    expect(receipt.rows[0]!.count).toBe(1);
+    expect(journal.rows[0]!.count).toBe(1);
+
+    const deposits = await request(app)
+      .get('/api/v1/payments/deposits')
+      .set(auth(tenantToken));
+    expect(deposits.status).toBe(200);
+    expect(Number(deposits.body.data.deposits[0].recordedBalance)).toBe(45000);
+  });
+});
+
+describe('Deposit management and manual settlement', () => {
+  let landlordToken: string;
+  let landlordUserId: string;
+  let tenantToken: string;
+  let tenantUserId: string;
+  let tenantRecordId: string;
+  let propertyId: string;
+  let unitId: string;
+  let tenancyId: string;
+  let depositId: string;
+  let financeToken: string;
+
+  async function seedReceivedDeposit(receivedAmount = 30000) {
+    const deposit = await pool.query<{ id: string }>(
+      `INSERT INTO tenant_deposits
+         (tenant_id, tenancy_id, property_id, unit_id, expected_amount,
+          received_amount, outstanding_amount, currency, status, created_by)
+       VALUES ($1, $2, $3, $4, $5, $5, 0, 'KES', 'received', $6)
+       RETURNING id`,
+      [tenantRecordId, tenancyId, propertyId, unitId, receivedAmount, landlordUserId],
+    );
+    depositId = deposit.rows[0]!.id;
+
+    const payment = await pool.query<{ id: string }>(
+      `INSERT INTO payment_transactions
+         (transaction_reference, deposit_id, tenant_id, property_id, amount,
+          currency, provider, status, payment_date, created_by)
+       VALUES ($1, $2, $3, $4, $5, 'KES', 'mpesa', 'completed', NOW(), $6)
+       RETURNING id`,
+      [`DEP-SEED-${depositId}`, depositId, tenantRecordId, propertyId, receivedAmount, landlordUserId],
+    );
+    await pool.query(
+      `INSERT INTO deposit_transactions
+         (deposit_id, transaction_type, amount, currency, reference, notes,
+          created_by, payment_transaction_id, idempotency_key, authorized_by)
+       VALUES ($1, 'received', $2, 'KES', $3, 'Test provider-confirmed deposit',
+               $4, $5, $6, $4)`,
+      [
+        depositId,
+        receivedAmount,
+        `RECEIPT-${depositId}`,
+        landlordUserId,
+        payment.rows[0]!.id,
+        `deposit-payment:${payment.rows[0]!.id}`,
+      ],
+    );
+    await transaction((client) =>
+      postJournal(client, {
+        sourceType: 'deposit_received',
+        sourceEventId: payment.rows[0]!.id,
+        currency: 'KES',
+        description: 'Test verified deposit receipt',
+        postedBy: landlordUserId,
+        lines: [
+          { account: 'CASH', debit: receivedAmount },
+          { account: 'DEPOSIT_LIABILITY', credit: receivedAmount },
+        ],
+      }),
+    );
+  }
+
+  beforeEach(async () => {
+    const landlord = await registerAndLogin('landlord');
+    landlordToken = landlord.token;
+    landlordUserId = landlord.id;
+    const tenant = await registerAndLogin('tenant');
+    tenantToken = tenant.token;
+    tenantUserId = tenant.id;
+    const property = await createProperty(landlordUserId);
+    propertyId = property.propertyId;
+    unitId = property.unitId;
+    tenancyId = await createTenancyAndTenant(
+      propertyId,
+      unitId,
+      landlordUserId,
+      tenantUserId,
+    );
+    const tenantRow = await pool.query<{ id: string }>(
+      'SELECT id FROM tenants WHERE user_id = $1 AND tenancy_id = $2',
+      [tenantUserId, tenancyId],
+    );
+    tenantRecordId = tenantRow.rows[0]!.id;
+    await seedReceivedDeposit();
+
+    const reviewer = await registerAndLogin('landlord');
+    financeToken = reviewer.token;
+    await pool.query(
+      `INSERT INTO user_roles (user_id, role_id)
+       VALUES ($1, 'super_admin') ON CONFLICT DO NOTHING`,
+      [reviewer.id],
+    );
+    await pool.query(
+      `INSERT INTO role_assignments (id, role_id, user_id, scope)
+       VALUES (gen_random_uuid(), 'super_admin', $1, 'global')
+       ON CONFLICT DO NOTHING`,
+      [reviewer.id],
+    );
+    await invalidateUserPermissionCache(reviewer.id);
+  });
+
+  it('scopes managed deposit records and enforces evidence-backed tenant-approved deductions', async () => {
+    const listing = await request(app)
+      .get(`/api/v1/payments/deposits/managed?propertyId=${propertyId}&status=received`)
+      .set(auth(landlordToken));
+    expect(listing.status).toBe(200);
+    expect(listing.body.data.deposits).toHaveLength(1);
+    expect(Number(listing.body.data.deposits[0].recordedBalance)).toBe(30000);
+
+    const unrelated = await registerAndLogin('landlord');
+    const deniedList = await request(app)
+      .get(`/api/v1/payments/deposits/managed?propertyId=${propertyId}`)
+      .set(auth(unrelated.token));
+    expect(deniedList.status).toBe(403);
+
+    const deniedDetail = await request(app)
+      .get(`/api/v1/payments/deposits/${depositId}`)
+      .set(auth(unrelated.token));
+    expect(deniedDetail.status).toBe(403);
+
+    const caretaker = await registerAndLogin('house_seeker');
+    await pool.query(
+      `INSERT INTO property_assignments
+         (property_id, assignment_type, user_id, scope_description, status, assigned_by)
+       VALUES ($1, 'caretaker', $2, 'Operational access only', 'active', $3)`,
+      [propertyId, caretaker.id, landlordUserId],
+    );
+    const caretakerDetail = await request(app)
+      .get(`/api/v1/payments/deposits/${depositId}`)
+      .set(auth(caretaker.token));
+    expect(caretakerDetail.status).toBe(403);
+
+    const excessive = await request(app)
+      .post(`/api/v1/payments/deposits/${depositId}/deductions`)
+      .set(auth(landlordToken))
+      .send({
+        amount: 30001,
+        currency: 'KES',
+        reason: 'Repair',
+        description: 'Evidence-backed repair',
+        idempotencyKey: 'excessive-deduction',
+      });
+    expect(excessive.status).toBe(400);
+
+    const payload = {
+      amount: 12000,
+      currency: 'KES',
+      reason: 'Repair cost',
+      description: 'Repair item documented at move-out',
+      evidenceReference: 'evidence://inspection/item-1',
+      idempotencyKey: 'deduction-once',
+    };
+    const proposed = await request(app)
+      .post(`/api/v1/payments/deposits/${depositId}/deductions`)
+      .set(auth(landlordToken))
+      .send(payload);
+    expect(proposed.status).toBe(201);
+    expect(proposed.body.data.deduction.status).toBe('proposed');
+
+    const duplicate = await request(app)
+      .post(`/api/v1/payments/deposits/${depositId}/deductions`)
+      .set(auth(landlordToken))
+      .send(payload);
+    expect(duplicate.status).toBe(201);
+    expect(duplicate.body.data.deduction.id).toBe(proposed.body.data.deduction.id);
+
+    const tenantDetail = await request(app)
+      .get(`/api/v1/payments/deposits/${depositId}`)
+      .set(auth(tenantToken));
+    expect(tenantDetail.body.data.deposit.deductions[0].evidenceReference)
+      .toBe('evidence://inspection/item-1');
+
+    const response = await request(app)
+      .post(`/api/v1/payments/deposits/deductions/${proposed.body.data.deduction.id}/respond`)
+      .set(auth(tenantToken))
+      .send({ decision: 'approve', response: 'Agreed' });
+    expect(response.status).toBe(200);
+    expect(response.body.data.status).toBe('applied');
+
+    const disputedProposal = await request(app)
+      .post(`/api/v1/payments/deposits/${depositId}/deductions`)
+      .set(auth(landlordToken))
+      .send({
+        amount: 5000,
+        currency: 'KES',
+        reason: 'Cleaning cost',
+        description: 'Cleaning charge proposed at move-out',
+        idempotencyKey: 'disputed-deduction',
+      });
+    const disputed = await request(app)
+      .post(`/api/v1/payments/deposits/deductions/${disputedProposal.body.data.deduction.id}/respond`)
+      .set(auth(tenantToken))
+      .send({ decision: 'dispute', response: 'I disagree with this cost' });
+    expect(disputed.status).toBe(200);
+    expect(disputed.body.data.status).toBe('disputed');
+    const review = await request(app)
+      .post(`/api/v1/payments/deposits/deductions/${disputedProposal.body.data.deduction.id}/review`)
+      .set(auth(financeToken))
+      .send({ decision: 'reject', reason: 'Evidence does not support the charge' });
+    expect(review.status, JSON.stringify(review.body)).toBe(200);
+    expect(review.body.data.status).toBe('rejected');
+
+    const competing = await Promise.all([0, 1].map((index) =>
+      request(app)
+        .post(`/api/v1/payments/deposits/${depositId}/deductions`)
+        .set(auth(landlordToken))
+        .send({
+          amount: 10000,
+          currency: 'KES',
+          reason: `Competing proposal ${index}`,
+          description: 'Concurrent deduction reservation',
+          idempotencyKey: `competing-deduction-${index}`,
+        }),
+    ));
+    expect(competing.map((result) => result.status).sort()).toEqual([201, 400]);
+
+    const history = await pool.query<{ count: number }>(
+      `SELECT COUNT(*)::int AS count FROM deposit_transactions
+        WHERE deposit_id = $1 AND transaction_type = 'deducted'`,
+      [depositId],
+    );
+    expect(history.rows[0]!.count).toBe(1);
+    const reconciliation = await request(app)
+      .get(`/api/v1/payments/deposits/managed/${depositId}/reconciliation`)
+      .set(auth(landlordToken));
+    expect(reconciliation.body.data.reconciled).toBe(true);
+    expect(reconciliation.body.data.recordedBalance).toBe(18000);
+  });
+
+  it('requires termination and inspection, then records partial and full manual settlements', async () => {
+    const early = await request(app)
+      .get(`/api/v1/payments/deposits/${depositId}/eligibility`)
+      .set(auth(landlordToken));
+    expect(early.status).toBe(200);
+    expect(early.body.data.eligible).toBe(false);
+    expect(early.body.data.reason).toContain('terminated');
+
+    const blocked = await request(app)
+      .post(`/api/v1/payments/deposits/${depositId}/settlements`)
+      .set(auth(landlordToken))
+      .send({ amount: 10000, idempotencyKey: 'too-early' });
+    expect(blocked.status).toBe(409);
+
+    await pool.query(`UPDATE tenancies SET status = 'terminated' WHERE id = $1`, [tenancyId]);
+    await pool.query(
+      `INSERT INTO move_out_inspections
+         (tenancy_id, tenant_id, unit_id, inspection_date, inspector_id,
+          overall_condition, key_returned, cleaning_required)
+       VALUES ($1, $2, $3, CURRENT_DATE, $4, 'good', TRUE, FALSE)`,
+      [tenancyId, tenantRecordId, unitId, landlordUserId],
+    );
+    const invoice = await createInvoice(
+      tenancyId,
+      propertyId,
+      unitId,
+      tenantRecordId,
+      5000,
+      landlordUserId,
+    );
+    const rentBlocked = await request(app)
+      .get(`/api/v1/payments/deposits/${depositId}/eligibility`)
+      .set(auth(landlordToken));
+    expect(rentBlocked.body.data.eligible).toBe(false);
+    expect(rentBlocked.body.data.reason).toContain('Outstanding rent');
+    await pool.query('DELETE FROM invoices WHERE id = $1', [invoice.id]);
+    const eligible = await request(app)
+      .get(`/api/v1/payments/deposits/${depositId}/eligibility`)
+      .set(auth(landlordToken));
+    expect(eligible.body.data.eligible).toBe(true);
+
+    const failed = await request(app)
+      .post(`/api/v1/payments/deposits/${depositId}/settlements`)
+      .set(auth(landlordToken))
+      .send({ amount: 5000, idempotencyKey: 'failed-settlement' });
+    expect(failed.status).toBe(201);
+    const failedResult = await request(app)
+      .post(`/api/v1/payments/deposits/settlements/${failed.body.data.settlement.id}/fail`)
+      .set(auth(financeToken))
+      .send({ reason: 'Bank transfer was rejected' });
+    expect(failedResult.status).toBe(200);
+    expect(failedResult.body.data.status).toBe('failed');
+
+    const partial = await request(app)
+      .post(`/api/v1/payments/deposits/${depositId}/settlements`)
+      .set(auth(landlordToken))
+      .send({ amount: 10000, idempotencyKey: 'partial-settlement-1' });
+    expect(partial.status).toBe(201);
+    expect(partial.body.data.settlement.status).toBe('pending');
+    expect(partial.body.data.settlement.method).toBe('manual');
+    const retry = await request(app)
+      .post(`/api/v1/payments/deposits/${depositId}/settlements`)
+      .set(auth(landlordToken))
+      .send({ amount: 10000, idempotencyKey: 'partial-settlement-1' });
+    expect(retry.body.data.settlement.id).toBe(partial.body.data.settlement.id);
+
+    const concurrent = await request(app)
+      .post(`/api/v1/payments/deposits/${depositId}/settlements`)
+      .set(auth(landlordToken))
+      .send({ amount: 5000, idempotencyKey: 'duplicate-active-settlement' });
+    expect(concurrent.status).toBe(409);
+    const partialId = partial.body.data.settlement.id;
+    const evidence = await request(app)
+      .post(`/api/v1/payments/deposits/settlements/${partialId}/evidence`)
+      .set(auth(landlordToken))
+      .send({
+        evidenceReference: 'evidence://bank-transfer/receipt-1',
+        externalTransactionReference: 'BANK-REF-1',
+      });
+    expect(evidence.status).toBe(200);
+    expect(evidence.body.data.status).toBe('processing');
+
+    const unauthorized = await request(app)
+      .post(`/api/v1/payments/deposits/settlements/${partialId}/confirm`)
+      .set(auth(landlordToken));
+    expect(unauthorized.status).toBe(403);
+    const confirmed = await request(app)
+      .post(`/api/v1/payments/deposits/settlements/${partialId}/confirm`)
+      .set(auth(financeToken));
+    expect(confirmed.status).toBe(200);
+    expect(confirmed.body.data.providerConfirmed).toBe(false);
+    expect(confirmed.body.data.recordedBalanceAfter).toBe(20000);
+
+    const full = await request(app)
+      .post(`/api/v1/payments/deposits/${depositId}/settlements`)
+      .set(auth(landlordToken))
+      .send({ amount: 20000, idempotencyKey: 'final-settlement' });
+    expect(full.status).toBe(201);
+    const fullId = full.body.data.settlement.id;
+    await request(app)
+      .post(`/api/v1/payments/deposits/settlements/${fullId}/evidence`)
+      .set(auth(landlordToken))
+      .send({ evidenceReference: 'evidence://bank-transfer/receipt-2' });
+    const finalConfirmation = await request(app)
+      .post(`/api/v1/payments/deposits/settlements/${fullId}/confirm`)
+      .set(auth(financeToken));
+    expect(finalConfirmation.status).toBe(200);
+    expect(finalConfirmation.body.data.recordedBalanceAfter).toBe(0);
+
+    const record = await pool.query<{ status: string; refundAmount: string }>(
+      `SELECT status, refund_amount::text AS "refundAmount"
+         FROM tenant_deposits WHERE id = $1`,
+      [depositId],
+    );
+    expect(record.rows[0]!.status).toBe('refunded');
+    expect(Number(record.rows[0]!.refundAmount)).toBe(30000);
+    const reconciliation = await request(app)
+      .get(`/api/v1/payments/deposits/managed/${depositId}/reconciliation`)
+      .set(auth(landlordToken));
+    expect(reconciliation.body.data.reconciled).toBe(true);
+    expect(reconciliation.body.data.journalLiability).toBe(0);
   });
 });
 

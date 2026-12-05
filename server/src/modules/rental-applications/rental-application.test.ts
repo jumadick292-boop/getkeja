@@ -7,6 +7,7 @@ import { expireOverdueProposals } from '../landlord/landlord.repository.js';
 import { respondToMyProposal } from '../house-seeker/house-seeker.repository.js';
 import { NotificationService } from '../auth/notification.service.js';
 import { proposalIdempotencyKey } from '../auth/transactional-outbox.service.js';
+import { createMfaAuthenticatedAccount } from '../../test-fixtures/mfa-authenticated-account.js';
 
 const app = createApp({ nodeEnv: 'test' });
 
@@ -23,39 +24,16 @@ let unitId: string;
 let listingId: string;
 
 async function registerAndLogin(role: string): Promise<{ id: string; token: string }> {
-  const email = `test${Date.now()}${Math.floor(Math.random() * 1000000)}@example.com`;
-  const reg = await request(app).post('/api/auth/register/email').send({
-    firstName: 'Test',
-    lastName: role,
-    email,
-    password: 'password123',
-    role,
-    termsAccepted: true,
+  const account = await createMfaAuthenticatedAccount(app, {
+    legacyRole: role,
+    provisionedRoles: role === 'house_seeker' ? [] : [role],
   });
-  expect(reg.status).toBe(201);
   await pool.query(
-    `UPDATE user_login_identities SET verified_at = NOW() WHERE identifier = $1 AND provider = 'email'`,
-    [email],
-  );
-  await pool.query(
-    `UPDATE users SET email_verified = TRUE, account_status = 'active', mfa_enrollment_required = FALSE WHERE email = $1`,
-    [email],
-  );
-  await pool.query(
-    `INSERT INTO user_profiles (user_id, phone_number) VALUES ((SELECT id FROM users WHERE email = $1), $2)
+    `INSERT INTO user_profiles (user_id, phone_number) VALUES ($1, $2)
       ON CONFLICT (user_id) DO UPDATE SET phone_number = EXCLUDED.phone_number`,
-    [email, `+2547${Math.floor(Math.random() * 100000000)}`],
+    [account.id, `+2547${Math.floor(Math.random() * 100000000)}`],
   );
-  const user = await pool.query('SELECT id FROM users WHERE email = $1', [email]);
-  const userId = user.rows[0].id;
-  await pool.query(
-    `INSERT INTO user_roles (user_id, role_id) VALUES ($1, $2) ON CONFLICT DO NOTHING`,
-    [userId, role],
-  );
-  const login = await request(app).post('/api/auth/login/email').send({ email, password: 'password123' });
-  expect(login.status).toBe(200);
-  const token = login.headers['x-access-token'] as string;
-  return { id: userId, token };
+  return { id: account.id, token: account.accessToken };
 }
 
 function auth(token: string) {
@@ -92,6 +70,7 @@ async function createProperty(ownerId: string): Promise<void> {
 }
 
 async function cleanup(): Promise<void> {
+  await pool.query('ALTER TABLE listing_moderation_reviews DISABLE TRIGGER trg_listing_moderation_immutable');
   await pool.query('DELETE FROM notification_delivery_attempts');
   await pool.query('DELETE FROM notification_recipients');
   await pool.query('DELETE FROM notifications');
@@ -103,15 +82,23 @@ async function cleanup(): Promise<void> {
   await pool.query('DELETE FROM rental_proposal_status_history');
   await pool.query('DELETE FROM rental_proposal_versions');
   await pool.query('DELETE FROM rental_proposals');
+  await pool.query('DELETE FROM rental_billing_schedules');
   await pool.query('DELETE FROM tenants');
   await pool.query('DELETE FROM tenancies');
   await pool.query('DELETE FROM property_assignments');
   await pool.query('DELETE FROM property_listings');
+  await pool.query('ALTER TABLE listing_moderation_reviews ENABLE TRIGGER trg_listing_moderation_immutable');
   await pool.query('DELETE FROM units');
   await pool.query('DELETE FROM property_ownerships');
   await pool.query('DELETE FROM properties');
   await pool.query(`DELETE FROM user_roles WHERE role_id IN ('landlord', 'house_seeker', 'caretaker')`);
   await pool.query(`DELETE FROM users WHERE email LIKE 'test%@example.com'`);
+  await pool.query(`DELETE FROM refresh_tokens WHERE user_id IN (SELECT id FROM users WHERE email LIKE 'mfa-fixture-%@example.invalid')`);
+  await pool.query(`DELETE FROM sessions WHERE user_id IN (SELECT id FROM users WHERE email LIKE 'mfa-fixture-%@example.invalid')`);
+  await pool.query(`DELETE FROM mfa_methods WHERE user_id IN (SELECT id FROM users WHERE email LIKE 'mfa-fixture-%@example.invalid')`);
+  await pool.query(`DELETE FROM user_roles WHERE user_id IN (SELECT id FROM users WHERE email LIKE 'mfa-fixture-%@example.invalid')`);
+  await pool.query(`DELETE FROM user_login_identities WHERE user_id IN (SELECT id FROM users WHERE email LIKE 'mfa-fixture-%@example.invalid')`);
+  await pool.query(`DELETE FROM users WHERE email LIKE 'mfa-fixture-%@example.invalid'`);
 }
 
 beforeEach(async () => {
@@ -473,6 +460,18 @@ describe('Competing approvals and idempotent onboarding', () => {
 
     const tenants = await pool.query(`SELECT id FROM tenants WHERE tenancy_id = $1`, [tenancyId]);
     expect(tenants.rows.length).toBe(1);
+
+    // Onboarding seeds exactly one active primary-tenant participant, and the
+    // retry does not duplicate it (participant creation is retry-safe).
+    const participants = await pool.query<{ user_id: string; role: string; is_primary: boolean }>(
+      `SELECT user_id, role, is_primary FROM tenancy_participants
+        WHERE tenancy_id = $1 AND status = 'active'`,
+      [tenancyId],
+    );
+    expect(participants.rows.length).toBe(1);
+    expect(participants.rows[0]!.role).toBe('primary_tenant');
+    expect(participants.rows[0]!.is_primary).toBe(true);
+    expect(participants.rows[0]!.user_id).toBe(seekerUserId);
   });
 
   it('never creates a tenant merely from submitting an application', async () => {

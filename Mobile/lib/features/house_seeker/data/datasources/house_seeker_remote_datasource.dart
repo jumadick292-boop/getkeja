@@ -78,6 +78,10 @@ class HouseSeekerRemoteDataSource {
     String? q,
     String? city,
     String? county,
+    String? neighbourhood,
+    String? intent,
+    String? marketCategory,
+    String? intendedAudience,
     String? propertyType,
     num? rentMin,
     num? rentMax,
@@ -85,6 +89,17 @@ class HouseSeekerRemoteDataSource {
     int? bathrooms,
     String? furnished,
     String? amenities,
+    num? floorAreaMin,
+    num? landAreaMin,
+    num? landAreaMax,
+    String? landAreaUnit,
+    num? floorAreaMax,
+    int? maxGuestsMin,
+    int? maxGuestsMax,
+    int? minAvailableBeds,
+    String? studentPriceBasis,
+    String? shortStayPriceBasis,
+    String? facilities,
     String sort = 'relevance',
     int limit = 20,
     int offset = 0,
@@ -96,6 +111,13 @@ class HouseSeekerRemoteDataSource {
           if (q != null && q.isNotEmpty) 'q': q,
           if (city != null && city.isNotEmpty) 'city': city,
           if (county != null && county.isNotEmpty) 'county': county,
+          if (neighbourhood != null && neighbourhood.isNotEmpty)
+            'neighbourhood': neighbourhood,
+          if (intent != null && intent.isNotEmpty) 'intent': intent,
+          if (marketCategory != null && marketCategory.isNotEmpty)
+            'marketCategory': marketCategory,
+          if (intendedAudience != null && intendedAudience.isNotEmpty)
+            'intendedAudience': intendedAudience,
           if (propertyType != null && propertyType.isNotEmpty)
             'propertyType': propertyType,
           if (rentMin != null) 'rentMin': rentMin,
@@ -104,6 +126,21 @@ class HouseSeekerRemoteDataSource {
           if (bathrooms != null) 'bathrooms': bathrooms,
           if (furnished != null) 'furnished': furnished,
           if (amenities != null && amenities.isNotEmpty) 'amenities': amenities,
+          if (floorAreaMin != null) 'floorAreaMin': floorAreaMin,
+          if (landAreaMin != null) 'landAreaMin': landAreaMin,
+          if (landAreaMax != null) 'landAreaMax': landAreaMax,
+          if (landAreaUnit != null && landAreaUnit.isNotEmpty)
+            'landAreaUnit': landAreaUnit,
+          if (floorAreaMax != null) 'floorAreaMax': floorAreaMax,
+          if (maxGuestsMin != null) 'maxGuestsMin': maxGuestsMin,
+          if (maxGuestsMax != null) 'maxGuestsMax': maxGuestsMax,
+          if (minAvailableBeds != null) 'minAvailableBeds': minAvailableBeds,
+          if (studentPriceBasis != null && studentPriceBasis.isNotEmpty)
+            'studentPriceBasis': studentPriceBasis,
+          if (shortStayPriceBasis != null && shortStayPriceBasis.isNotEmpty)
+            'shortStayPriceBasis': shortStayPriceBasis,
+          if (facilities != null && facilities.isNotEmpty)
+            'facilities': facilities,
           'sort': sort,
           'limit': limit,
           'offset': offset,
@@ -143,10 +180,25 @@ class HouseSeekerRemoteDataSource {
     required double east,
     required double west,
     String? q,
+    String? intent,
+    String? marketCategory,
+    String? intendedAudience,
     String? propertyType,
+    String? furnished,
     num? rentMin,
     num? rentMax,
     int? bedrooms,
+    num? floorAreaMin,
+    num? landAreaMin,
+    num? landAreaMax,
+    String? landAreaUnit,
+    num? floorAreaMax,
+    int? maxGuestsMin,
+    int? maxGuestsMax,
+    int? minAvailableBeds,
+    String? studentPriceBasis,
+    String? shortStayPriceBasis,
+    String? facilities,
     int limit = 100,
   }) async {
     try {
@@ -158,11 +210,32 @@ class HouseSeekerRemoteDataSource {
           'east': east,
           'west': west,
           if (q != null && q.isNotEmpty) 'q': q,
+          if (intent != null && intent.isNotEmpty) 'intent': intent,
+          if (marketCategory != null && marketCategory.isNotEmpty)
+            'marketCategory': marketCategory,
+          if (intendedAudience != null && intendedAudience.isNotEmpty)
+            'intendedAudience': intendedAudience,
           if (propertyType != null && propertyType.isNotEmpty)
             'propertyType': propertyType,
+          if (furnished != null) 'furnished': furnished,
           if (rentMin != null) 'rentMin': rentMin,
           if (rentMax != null) 'rentMax': rentMax,
           if (bedrooms != null) 'bedrooms': bedrooms,
+          if (floorAreaMin != null) 'floorAreaMin': floorAreaMin,
+          if (landAreaMin != null) 'landAreaMin': landAreaMin,
+          if (landAreaMax != null) 'landAreaMax': landAreaMax,
+          if (landAreaUnit != null && landAreaUnit.isNotEmpty)
+            'landAreaUnit': landAreaUnit,
+          if (floorAreaMax != null) 'floorAreaMax': floorAreaMax,
+          if (maxGuestsMin != null) 'maxGuestsMin': maxGuestsMin,
+          if (maxGuestsMax != null) 'maxGuestsMax': maxGuestsMax,
+          if (minAvailableBeds != null) 'minAvailableBeds': minAvailableBeds,
+          if (studentPriceBasis != null && studentPriceBasis.isNotEmpty)
+            'studentPriceBasis': studentPriceBasis,
+          if (shortStayPriceBasis != null && shortStayPriceBasis.isNotEmpty)
+            'shortStayPriceBasis': shortStayPriceBasis,
+          if (facilities != null && facilities.isNotEmpty)
+            'facilities': facilities,
           'limit': limit,
         },
       );
@@ -334,12 +407,12 @@ class HouseSeekerRemoteDataSource {
     }
   }
 
-  Future<SavedSearchModel> runSavedSearch(String searchId) async {
+  Future<SearchResultModel> runSavedSearch(String searchId) async {
     try {
       final response = await _dio.get<Map<String, dynamic>>(
         '$_basePath/saved-searches/$searchId/run',
       );
-      return SavedSearchModel.fromJson(response.data ?? <String, dynamic>{});
+      return SearchResultModel.fromJson(response.data ?? <String, dynamic>{});
     } on DioException catch (error) {
       throw _mapError(error);
     }
@@ -525,7 +598,6 @@ class HouseSeekerRemoteDataSource {
 
   Future<StartConversationResult> startConversation({
     required String propertyId,
-    String landlordUserId = '',
     String? listingId,
     String? unitId,
     String? subject,
@@ -538,11 +610,11 @@ class HouseSeekerRemoteDataSource {
         '$_basePath/conversations',
         data: <String, dynamic>{
           'propertyId': propertyId,
-          if (landlordUserId.isNotEmpty) 'landlordUserId': landlordUserId,
           if (listingId != null) 'listingId': listingId,
           if (unitId != null) 'unitId': unitId,
           if (subject != null && subject.isNotEmpty) 'subject': subject,
-          if (rentalApplicationId != null) 'rentalApplicationId': rentalApplicationId,
+          if (rentalApplicationId != null)
+            'rentalApplicationId': rentalApplicationId,
           if (rentalProposalId != null) 'rentalProposalId': rentalProposalId,
           if (message.isNotEmpty) 'message': message,
         },
@@ -597,6 +669,7 @@ class HouseSeekerRemoteDataSource {
   Future<MessageModel> sendMessage({
     required String conversationId,
     required String content,
+    String? clientMessageId,
   }) async {
     try {
       final response = await _dio.post<Map<String, dynamic>>(
@@ -604,6 +677,7 @@ class HouseSeekerRemoteDataSource {
         data: <String, dynamic>{
           'conversationId': conversationId,
           'content': content,
+          if (clientMessageId != null) 'clientMessageId': clientMessageId,
         },
       );
       return MessageModel.fromJson(response.data ?? <String, dynamic>{});
@@ -785,7 +859,9 @@ class HouseSeekerRemoteDataSource {
       final response = await _dio.delete<Map<String, dynamic>>(
         '$_basePath/comparison/$listingId',
       );
-      return ComparisonRemoveResult.fromJson(response.data ?? <String, dynamic>{});
+      return ComparisonRemoveResult.fromJson(
+        response.data ?? <String, dynamic>{},
+      );
     } on DioException catch (error) {
       throw _mapError(error);
     }
@@ -796,7 +872,9 @@ class HouseSeekerRemoteDataSource {
       final response = await _dio.delete<Map<String, dynamic>>(
         '$_basePath/comparison',
       );
-      return ComparisonClearResult.fromJson(response.data ?? <String, dynamic>{});
+      return ComparisonClearResult.fromJson(
+        response.data ?? <String, dynamic>{},
+      );
     } on DioException catch (error) {
       throw _mapError(error);
     }

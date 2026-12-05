@@ -3,6 +3,7 @@ import type { AuthUser } from '../auth/auth.types.js';
 import { ConflictError, ForbiddenError, HttpError } from '../../shared/errors.js';
 import { pool } from '../../db/pool.js';
 import * as repo from './house-seeker.repository.js';
+import * as rentalApplicationService from '../rental-applications/rental-application.service.js';
 import * as lifecycle from '../site-visits/site-visit-lifecycle.js';
 import { PROPERTY_TIME_ZONE } from '../site-visits/site-visit.service.js';
 import * as messagingService from '../messaging/messaging.service.js';
@@ -406,7 +407,6 @@ export async function startConversation(req: AuthenticatedRequest, res: Response
   const userId = assertAuth(req);
   const body = req.body as {
     propertyId?: string;
-    landlordUserId?: string;
     listingId?: string;
     unitId?: string;
     subject?: string;
@@ -414,6 +414,22 @@ export async function startConversation(req: AuthenticatedRequest, res: Response
     enquiryId?: string;
     siteVisitId?: string;
   };
+  if (body.listingId) {
+    const listing = await pool.query<{ property_id: string }>(
+      `SELECT property_id FROM property_listings
+        WHERE id = $1
+          AND status = 'published'
+          AND availability_status = 'available'
+        LIMIT 1`,
+      [body.listingId],
+    );
+    if (!listing.rows[0]) {
+      throw new HttpError('Listing is not available', 404);
+    }
+    if (listing.rows[0].property_id !== body.propertyId) {
+      throw new ForbiddenError('Listing does not belong to the selected property');
+    }
+  }
   const result = await messagingService.startConversation(userId, {
     type: body.enquiryId ? 'enquiry' : body.siteVisitId ? 'site_visit' : 'general',
     propertyId: body.propertyId ?? null,
@@ -421,7 +437,6 @@ export async function startConversation(req: AuthenticatedRequest, res: Response
     enquiryId: body.enquiryId ?? null,
     siteVisitId: body.siteVisitId ?? null,
     subject: body.subject ?? null,
-    participantUserIds: body.landlordUserId ? [body.landlordUserId] : [],
     message: body.message ?? null,
   });
   res.status(result.reused ? 200 : 201).json({
@@ -476,7 +491,24 @@ export async function markRead(req: AuthenticatedRequest, res: Response) {
 // ============================================================================
 export async function submitApplication(req: AuthenticatedRequest, res: Response) {
   const userId = assertAuth(req);
-  const application = await repo.createSeekerApplication(userId, req.body);
+  const body = req.body;
+  const application = await rentalApplicationService.createApplication(userId, {
+    propertyId: body.propertyId,
+    listingId: body.listingId ?? null,
+    unitId: body.unitId ?? null,
+    preferredStartDate: body.preferredStartDate ?? null,
+    preferredEndDate: body.preferredEndDate ?? null,
+    proposedRentAmount: body.proposedRentAmount ?? null,
+    employerName: body.employerName ?? null,
+    employerContact: body.employerContact ?? null,
+    monthlyIncome: body.monthlyIncome ?? null,
+    previousLandlordName: body.previousLandlordName ?? null,
+    previousLandlordContact: body.previousLandlordContact ?? null,
+    guarantorName: body.guarantorName ?? null,
+    guarantorPhone: body.guarantorPhone ?? null,
+    guarantorRelationship: body.guarantorRelationship ?? null,
+    documents: body.documents ? { urls: body.documents } : null,
+  }, false);
   res.status(201).json(application);
 }
 
@@ -495,8 +527,11 @@ export async function getApplication(req: AuthenticatedRequest, res: Response) {
 
 export async function withdrawApplication(req: AuthenticatedRequest, res: Response) {
   const userId = assertAuth(req);
-  const result = await repo.withdrawMyApplication(userId, getParam(req, 'applicationId'));
-  res.json(result);
+  const application = await rentalApplicationService.withdrawApplication(
+    userId,
+    getParam(req, 'applicationId'),
+  );
+  res.json(application);
 }
 
 // ============================================================================

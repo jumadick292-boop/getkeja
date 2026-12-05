@@ -52,6 +52,7 @@ export async function startConversation(req: AuthenticatedRequest, res: Response
     garbageJobId: body.garbageJobId ?? null,
     laundryOrderId: body.laundryOrderId ?? null,
     schedulingActivityId: body.schedulingActivityId ?? null,
+    providerProfileId: body.providerProfileId ?? null,
     participantUserIds: body.participantUserIds ?? [],
     message: body.message ?? null,
   });
@@ -107,6 +108,7 @@ export async function sendMessage(req: AuthenticatedRequest, res: Response) {
     content: body.content,
     type: body.type,
     replyToId: body.replyToId ?? null,
+    clientMessageId: body.clientMessageId ?? null,
   });
   res.status(201).json(message);
 }

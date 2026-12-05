@@ -25,7 +25,10 @@ async function loadKeys(): Promise<void> {
         privateKey = await importPKCS8(e.JWT_PRIVATE_KEY, 'RS256');
         publicKey = await importSPKI(e.JWT_PUBLIC_KEY, 'RS256');
       } else {
-        // Generate test keys for development/test environments
+        if (e.NODE_ENV === 'production') {
+          throw new Error('Production JWT signing keys are required');
+        }
+        // Ephemeral keys are intentionally limited to local development and tests.
         const { privateKey: generatedPrivateKey, publicKey: generatedPublicKey } = await generateKeyPair('RS256', {
           extractable: true,
         });

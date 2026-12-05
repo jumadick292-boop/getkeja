@@ -33,7 +33,8 @@ class _HouseSeekerSearchPageState extends ConsumerState<HouseSeekerSearchPage> {
     super.initState();
     _scrollController.addListener(_onScroll);
     WidgetsBinding.instance.addPostFrameCallback((_) {
-      ref.read(houseSeekerSearchProvider.notifier).search();
+      final notifier = ref.read(houseSeekerSearchProvider.notifier);
+      if (!notifier.consumeLoadedSavedSearchResult()) notifier.search();
     });
   }
 
@@ -64,7 +65,12 @@ class _HouseSeekerSearchPageState extends ConsumerState<HouseSeekerSearchPage> {
           ref
               .read(houseSeekerSearchProvider)
               .filter
-              .copyWith(q: trimmed.isEmpty ? null : trimmed),
+              .copyWith(
+                q: trimmed.isEmpty ? null : trimmed,
+                clearFields: trimmed.isEmpty
+                    ? const <HouseSeekerFilterField>{HouseSeekerFilterField.q}
+                    : const <HouseSeekerFilterField>{},
+              ),
         );
   }
 
@@ -74,15 +80,9 @@ class _HouseSeekerSearchPageState extends ConsumerState<HouseSeekerSearchPage> {
 
   void _showFilterSheet(BuildContext context) async {
     final current = ref.read(houseSeekerSearchProvider).filter;
-    await showModalBottomSheet<void>(
+    await showAppBottomSheet<void>(
       context: context,
       isScrollControlled: true,
-      backgroundColor: Theme.of(context).colorScheme.surface,
-      shape: const RoundedRectangleBorder(
-        borderRadius: BorderRadius.vertical(
-          top: Radius.circular(AppBorderRadius.xlarge),
-        ),
-      ),
       builder: (context) => _FilterSheet(initial: current),
     );
   }
@@ -98,6 +98,11 @@ class _HouseSeekerSearchPageState extends ConsumerState<HouseSeekerSearchPage> {
       appBar: AppBar(
         title: Text(l10n.searchHomes),
         actions: <Widget>[
+          IconButton(
+            tooltip: l10n.mapLabel,
+            icon: const Icon(Icons.map_outlined),
+            onPressed: () => context.pushNamed('house-seeker-map'),
+          ),
           if (activeCount > 0)
             Tooltip(
               message: '${l10n.activeFilters}: $activeCount',
@@ -156,50 +161,74 @@ class _HouseSeekerSearchPageState extends ConsumerState<HouseSeekerSearchPage> {
     return RefreshIndicator(
       onRefresh: _onRefresh,
       color: Theme.of(context).colorScheme.primary,
-      child: ListView.separated(
-        controller: _scrollController,
-        padding: const EdgeInsets.all(AppSpacing.lg),
-        itemCount: state.items.length + 1,
-        separatorBuilder: (_, __) => const SizedBox(height: AppSpacing.md),
-        itemBuilder: (context, index) {
-          if (index == 0) {
-            return Padding(
-              padding: const EdgeInsets.only(bottom: AppSpacing.xs),
-              child: Text(
-                l10n.homesFoundCount(state.total),
-                style: AppTypography.bodyMedium.copyWith(
-                  color: AppColors.mutedText,
-                ),
-              ),
+      child: LayoutBuilder(
+        builder: (context, constraints) {
+          final columns = constraints.maxWidth >= 900
+              ? 3
+              : constraints.maxWidth >= 600
+              ? 2
+              : 1;
+          if (columns == 1) {
+            return ListView.separated(
+              controller: _scrollController,
+              padding: const EdgeInsets.all(AppSpacing.lg),
+              itemCount: state.items.length + 1,
+              separatorBuilder: (_, __) =>
+                  const SizedBox(height: AppSpacing.md),
+              itemBuilder: (context, index) {
+                if (index == 0) {
+                  return Padding(
+                    padding: const EdgeInsets.only(bottom: AppSpacing.xs),
+                    child: Text(
+                      l10n.homesFoundCount(state.total),
+                      style: AppTypography.bodyMedium.copyWith(
+                        color: AppColors.mutedText,
+                      ),
+                    ),
+                  );
+                }
+                final listing = state.items[index - 1];
+                return _ListingCardTile(
+                  listing: listing,
+                  onEnquire: () => _openEnquire(context, ref, listing),
+                );
+              },
             );
           }
-          final listing = state.items[index - 1];
-          return Consumer(
-            builder: (_, ref, __) {
-              final savedAsync = ref.watch(houseSeekerSavedIdsProvider);
-              final comparedIds = ref.watch(houseSeekerComparisonIdsProvider);
-              final isSaved =
-                  savedAsync.asData?.value.contains(listing.listingId) ?? false;
-              final isCompared = comparedIds.contains(listing.listingId);
-              return HouseSeekerListingCard(
-                listing: listing,
-                onTap: () => context.pushNamed(
-                  'house-seeker-listing-detail',
-                  pathParameters: <String, String>{
-                    'listingId': listing.listingId,
-                  },
+          return CustomScrollView(
+            controller: _scrollController,
+            physics: const AlwaysScrollableScrollPhysics(),
+            slivers: [
+              SliverPadding(
+                padding: const EdgeInsets.all(AppSpacing.lg),
+                sliver: SliverToBoxAdapter(
+                  child: Text(
+                    l10n.homesFoundCount(state.total),
+                    style: AppTypography.bodyMedium.copyWith(
+                      color: AppColors.mutedText,
+                    ),
+                  ),
                 ),
-                onToggleSave: () => ref
-                    .read(houseSeekerToggleSaveProvider.notifier)
-                    .toggle(listing.listingId),
-                isSaved: isSaved,
-                onToggleCompare: () => ref
-                    .read(houseSeekerComparisonProvider.notifier)
-                    .add(listing.listingId),
-                isCompared: isCompared,
-                onEnquire: () => _openEnquire(context, ref, listing),
-              );
-            },
+              ),
+              SliverPadding(
+                padding: const EdgeInsets.symmetric(horizontal: AppSpacing.lg),
+                sliver: SliverGrid(
+                  gridDelegate: SliverGridDelegateWithFixedCrossAxisCount(
+                    crossAxisCount: columns,
+                    mainAxisSpacing: AppSpacing.md,
+                    crossAxisSpacing: AppSpacing.md,
+                    childAspectRatio: columns == 2 ? 0.72 : 0.78,
+                  ),
+                  delegate: SliverChildBuilderDelegate((context, index) {
+                    final listing = state.items[index];
+                    return _ListingCardTile(
+                      listing: listing,
+                      onEnquire: () => _openEnquire(context, ref, listing),
+                    );
+                  }, childCount: state.items.length),
+                ),
+              ),
+            ],
           );
         },
       ),
@@ -213,99 +242,162 @@ class _HouseSeekerSearchPageState extends ConsumerState<HouseSeekerSearchPage> {
   ) async {
     final messageController = TextEditingController();
     final phoneController = TextEditingController();
-    final result = await showModalBottomSheet<bool>(
+    final formKey = GlobalKey<FormState>();
+    final result = await showAppBottomSheet<bool>(
       context: context,
       isScrollControlled: true,
-      backgroundColor: AppColors.surfaceWhite,
-      shape: const RoundedRectangleBorder(
-        borderRadius: BorderRadius.vertical(
-          top: Radius.circular(AppBorderRadius.xlarge),
-        ),
-      ),
-      builder: (context) => Padding(
-        padding: EdgeInsets.only(
-          left: AppSpacing.lg,
-          right: AppSpacing.lg,
-          top: AppSpacing.lg,
-          bottom: MediaQuery.of(context).viewInsets.bottom + AppSpacing.lg,
-        ),
-        child: Column(
-          mainAxisSize: MainAxisSize.min,
-          crossAxisAlignment: CrossAxisAlignment.stretch,
-          children: <Widget>[
-            Text('Send enquiry', style: AppTypography.titleLarge),
-            const SizedBox(height: AppSpacing.sm),
-            Text(
-              listing.locationLabel ?? 'Property',
-              style: AppTypography.bodyMedium.copyWith(
-                color: AppColors.mutedText,
+      builder: (sheetContext) {
+        final l10n = AppLocalizations.of(sheetContext)!;
+        var isSubmitting = false;
+        String? submitError;
+        return StatefulBuilder(
+          builder: (context, setSheetState) => Padding(
+            padding: EdgeInsets.only(
+              left: AppSpacing.lg,
+              right: AppSpacing.lg,
+              top: AppSpacing.lg,
+              bottom: MediaQuery.of(context).viewInsets.bottom + AppSpacing.lg,
+            ),
+            child: Form(
+              key: formKey,
+              child: Column(
+                mainAxisSize: MainAxisSize.min,
+                crossAxisAlignment: CrossAxisAlignment.stretch,
+                children: <Widget>[
+                  Text(l10n.sendEnquiry, style: AppTypography.titleLarge),
+                  const SizedBox(height: AppSpacing.sm),
+                  Text(
+                    listing.locationLabel ?? l10n.propertyDetails,
+                    style: AppTypography.bodyMedium.copyWith(
+                      color: AppColors.mutedText,
+                    ),
+                  ),
+                  const SizedBox(height: AppSpacing.lg),
+                  TextFormField(
+                    controller: messageController,
+                    maxLines: 3,
+                    textCapitalization: TextCapitalization.sentences,
+                    decoration: InputDecoration(
+                      labelText: l10n.messageLandlord,
+                      hintText: l10n.enquiryMessageHint,
+                      border: const OutlineInputBorder(),
+                    ),
+                    validator: (value) => value == null || value.trim().isEmpty
+                        ? l10n.enterEnquiryMessage
+                        : null,
+                  ),
+                  const SizedBox(height: AppSpacing.md),
+                  TextFormField(
+                    controller: phoneController,
+                    keyboardType: TextInputType.phone,
+                    decoration: InputDecoration(
+                      labelText: l10n.phoneNumber,
+                      border: const OutlineInputBorder(),
+                    ),
+                    validator: (value) => value == null || value.trim().isEmpty
+                        ? l10n.enterPhoneNumber
+                        : null,
+                  ),
+                  if (submitError != null) ...[
+                    const SizedBox(height: AppSpacing.md),
+                    AppNotice(message: submitError!, type: NoticeType.error),
+                  ],
+                  const SizedBox(height: AppSpacing.lg),
+                  PrimaryButton(
+                    label: l10n.sendEnquiry,
+                    isLoading: isSubmitting,
+                    onPressed: isSubmitting
+                        ? null
+                        : () async {
+                            if (!(formKey.currentState?.validate() ?? false)) {
+                              return;
+                            }
+                            setSheetState(() {
+                              isSubmitting = true;
+                              submitError = null;
+                            });
+                            try {
+                              await ref
+                                  .read(houseSeekerRepositoryProvider)
+                                  .submitEnquiry(
+                                    propertyId: listing.propertyId,
+                                    listingId: listing.listingId,
+                                    unitId: listing.unitId,
+                                    message: messageController.text.trim(),
+                                    phone: phoneController.text.trim(),
+                                  );
+                              if (sheetContext.mounted) {
+                                Navigator.of(sheetContext).pop(true);
+                              }
+                              if (mounted) {
+                                ScaffoldMessenger.of(this.context).showSnackBar(
+                                  SnackBar(content: Text(l10n.enquirySent)),
+                                );
+                              }
+                            } catch (_) {
+                              if (sheetContext.mounted) {
+                                setSheetState(() {
+                                  submitError = l10n.enquiryFailed;
+                                });
+                              }
+                            } finally {
+                              if (sheetContext.mounted) {
+                                setSheetState(() => isSubmitting = false);
+                              }
+                            }
+                          },
+                  ),
+                  const SizedBox(height: AppSpacing.sm),
+                  TextButton(
+                    onPressed: isSubmitting
+                        ? null
+                        : () => Navigator.of(sheetContext).pop(),
+                    child: Text(l10n.cancel),
+                  ),
+                ],
               ),
             ),
-            const SizedBox(height: AppSpacing.lg),
-            TextField(
-              controller: messageController,
-              maxLines: 3,
-              decoration: const InputDecoration(
-                labelText: 'Your message',
-                hintText: 'Tell the landlord about yourself...',
-                border: OutlineInputBorder(),
-              ),
-            ),
-            const SizedBox(height: AppSpacing.md),
-            TextField(
-              controller: phoneController,
-              keyboardType: TextInputType.phone,
-              decoration: const InputDecoration(
-                labelText: 'Phone number',
-                hintText: 'e.g. +254712345678',
-                border: OutlineInputBorder(),
-              ),
-            ),
-            const SizedBox(height: AppSpacing.lg),
-            PrimaryButton(
-              label: 'Send enquiry',
-              onPressed: () async {
-                if (messageController.text.trim().isEmpty ||
-                    phoneController.text.trim().isEmpty)
-                  return;
-                try {
-                  await ref
-                      .read(houseSeekerRepositoryProvider)
-                      .submitEnquiry(
-                        propertyId: listing.propertyId,
-                        listingId: listing.listingId,
-                        unitId: listing.unitId,
-                        message: messageController.text.trim(),
-                        phone: phoneController.text.trim(),
-                      );
-                  if (context.mounted) {
-                    Navigator.of(context).pop(true);
-                    ScaffoldMessenger.of(context).showSnackBar(
-                      const SnackBar(content: Text('Enquiry sent.')),
-                    );
-                  }
-                } catch (error) {
-                  if (context.mounted) {
-                    ScaffoldMessenger.of(context).showSnackBar(
-                      SnackBar(content: Text('Could not send enquiry: $error')),
-                    );
-                  }
-                }
-              },
-              isFullWidth: true,
-            ),
-            const SizedBox(height: AppSpacing.sm),
-            TextButton(
-              onPressed: () => Navigator.of(context).pop(),
-              child: const Text('Cancel'),
-            ),
-          ],
-        ),
-      ),
+          ),
+        );
+      },
     );
+    messageController.dispose();
+    phoneController.dispose();
     if (result == true && context.mounted) {
       ref.invalidate(houseSeekerEnquiriesProvider);
     }
+  }
+}
+
+class _ListingCardTile extends ConsumerWidget {
+  const _ListingCardTile({required this.listing, required this.onEnquire});
+
+  final ListingCardModel listing;
+  final VoidCallback onEnquire;
+
+  @override
+  Widget build(BuildContext context, WidgetRef ref) {
+    final savedAsync = ref.watch(houseSeekerSavedIdsProvider);
+    final comparedIds = ref.watch(houseSeekerComparisonIdsProvider);
+    final isSaved =
+        savedAsync.asData?.value.contains(listing.listingId) ?? false;
+    final isCompared = comparedIds.contains(listing.listingId);
+    return HouseSeekerListingCard(
+      listing: listing,
+      onTap: () => context.pushNamed(
+        'house-seeker-listing-detail',
+        pathParameters: <String, String>{'listingId': listing.listingId},
+      ),
+      onToggleSave: () => ref
+          .read(houseSeekerToggleSaveProvider.notifier)
+          .toggle(listing.listingId),
+      isSaved: isSaved,
+      onToggleCompare: () => ref
+          .read(houseSeekerComparisonProvider.notifier)
+          .add(listing.listingId),
+      isCompared: isCompared,
+      onEnquire: onEnquire,
+    );
   }
 }
 
@@ -335,6 +427,14 @@ class _SearchFieldState extends State<_SearchField> {
   }
 
   @override
+  void didUpdateWidget(covariant _SearchField oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (oldWidget.initialValue != widget.initialValue) {
+      _controller.text = widget.initialValue ?? '';
+    }
+  }
+
+  @override
   Widget build(BuildContext context) {
     final l10n = AppLocalizations.of(context)!;
     return Padding(
@@ -344,38 +444,20 @@ class _SearchFieldState extends State<_SearchField> {
         AppSpacing.lg,
         AppSpacing.sm,
       ),
-      child: TextField(
+      child: AppSearchField(
         controller: _controller,
-        textInputAction: TextInputAction.search,
-        onSubmitted: widget.onSubmit,
-        decoration: InputDecoration(
-          hintText: l10n.searchSuburbEstatePrice,
-          hintStyle: AppTypography.bodyMedium.copyWith(
-            color: Theme.of(
-              context,
-            ).colorScheme.onSurfaceVariant.withValues(alpha: 0.6),
-          ),
-          prefixIcon: const Icon(Icons.search),
-          suffixIcon: _controller.text.isNotEmpty
-              ? IconButton(
-                  icon: const Icon(Icons.close),
-                  onPressed: () {
-                    _controller.clear();
-                    widget.onSubmit('');
-                  },
-                )
-              : null,
-          filled: true,
-          fillColor: Theme.of(context).colorScheme.surface,
-          contentPadding: const EdgeInsets.symmetric(
-            horizontal: AppSpacing.lg,
-            vertical: AppSpacing.md,
-          ),
-          border: OutlineInputBorder(
-            borderRadius: AppBorderRadius.largeRadius,
-            borderSide: BorderSide.none,
-          ),
-        ),
+        hintText: l10n.searchSuburbEstatePrice,
+        onSubmit: () => widget.onSubmit(_controller.text),
+        onChanged: (_) => setState(() {}),
+        clearTooltip: l10n.clearFilters,
+        suffixIcon: _controller.text.isNotEmpty
+            ? const Icon(Icons.close)
+            : null,
+        onClear: () {
+          _controller.clear();
+          setState(() {});
+          widget.onSubmit('');
+        },
       ),
     );
   }
@@ -540,6 +622,7 @@ class _FilterSheet extends ConsumerStatefulWidget {
 }
 
 class _FilterSheetState extends ConsumerState<_FilterSheet> {
+  bool _resetAll = false;
   late TextEditingController _minController;
   late TextEditingController _maxController;
   late String? _propertyType;
@@ -549,6 +632,117 @@ class _FilterSheetState extends ConsumerState<_FilterSheet> {
   late String? _county;
   late String? _neighbourhood;
   late String? _amenities;
+  late String? _intent;
+  late String? _marketCategory;
+  late String? _intendedAudience;
+  late TextEditingController _floorAreaMinController;
+  late TextEditingController _floorAreaMaxController;
+  late TextEditingController _maxGuestsMinController;
+  late TextEditingController _maxGuestsMaxController;
+  late TextEditingController _minBedsController;
+  late TextEditingController _facilitiesController;
+  late TextEditingController _landAreaMinController;
+  late TextEditingController _landAreaMaxController;
+  String? _landAreaUnit;
+  late String? _studentPriceBasis;
+  late String? _shortStayPriceBasis;
+
+  static const List<String> _intents = <String>['rent', 'sale', 'short_stay'];
+  static const List<String> _categories = <String>[
+    'residential',
+    'commercial',
+    'student',
+    'short_stay',
+    'land',
+  ];
+  static const List<String> _priceBases = <String>[
+    'per_property',
+    'per_unit',
+    'per_room',
+    'per_bed',
+    'per_person',
+  ];
+
+  // Task 16.7 — intended-audience facet. Mirrors the backend compatibility map
+  // (classification.ts) so only audiences suited to the chosen category show.
+  static const List<String> _allAudiences = <String>[
+    'general',
+    'students',
+    'professionals',
+    'families',
+    'tourists',
+  ];
+  static const Map<String, List<String>> _audienceCompat =
+      <String, List<String>>{
+        'residential': <String>[
+          'general',
+          'students',
+          'professionals',
+          'families',
+          'tourists',
+        ],
+        'commercial': <String>['general', 'professionals'],
+        'student': <String>['general', 'students'],
+        'short_stay': <String>[
+          'general',
+          'professionals',
+          'families',
+          'tourists',
+        ],
+        'land': <String>['general'],
+      };
+
+  List<String> get _audienceOptions {
+    final category = _marketCategory;
+    if (category == null || category.isEmpty) return _allAudiences;
+    return _audienceCompat[category] ?? _allAudiences;
+  }
+
+  String _audienceLabel(AppLocalizations l10n, String key) {
+    switch (key) {
+      case 'students':
+        return l10n.audienceStudents;
+      case 'professionals':
+        return l10n.audienceProfessionals;
+      case 'families':
+        return l10n.audienceFamilies;
+      case 'tourists':
+        return l10n.audienceTourists;
+      case 'general':
+      default:
+        return l10n.audienceGeneral;
+    }
+  }
+
+  void _selectMarketCategory(String category) {
+    setState(() {
+      _marketCategory = category;
+      if (!_audienceOptions.contains(_intendedAudience)) {
+        _intendedAudience = null;
+      }
+      if (category != 'commercial') {
+        _floorAreaMinController.clear();
+        _floorAreaMaxController.clear();
+      }
+      if (category != 'student') {
+        _minBedsController.clear();
+        _studentPriceBasis = null;
+      }
+      if (category != 'short_stay') {
+        _maxGuestsMinController.clear();
+        _maxGuestsMaxController.clear();
+        _shortStayPriceBasis = null;
+      }
+      if (category != 'land') {
+        _landAreaMinController.clear();
+        _landAreaMaxController.clear();
+        _landAreaUnit = null;
+      }
+      if (!const ['commercial', 'student', 'short_stay'].contains(category)) {
+        _facilitiesController.clear();
+      }
+    });
+  }
 
   @override
   void initState() {
@@ -566,32 +760,134 @@ class _FilterSheetState extends ConsumerState<_FilterSheet> {
     _county = widget.initial.county;
     _neighbourhood = widget.initial.neighbourhood;
     _amenities = widget.initial.amenities;
+    _intent = widget.initial.intent;
+    _marketCategory = widget.initial.marketCategory;
+    _intendedAudience = widget.initial.intendedAudience;
+    _floorAreaMinController = TextEditingController(
+      text: widget.initial.floorAreaMin?.toString() ?? '',
+    );
+    _floorAreaMaxController = TextEditingController(
+      text: widget.initial.floorAreaMax?.toString() ?? '',
+    );
+    _maxGuestsMinController = TextEditingController(
+      text: widget.initial.maxGuestsMin?.toString() ?? '',
+    );
+    _maxGuestsMaxController = TextEditingController(
+      text: widget.initial.maxGuestsMax?.toString() ?? '',
+    );
+    _minBedsController = TextEditingController(
+      text: widget.initial.minAvailableBeds?.toString() ?? '',
+    );
+    _facilitiesController = TextEditingController(
+      text: widget.initial.facilities ?? '',
+    );
+    _landAreaMinController = TextEditingController(
+      text: widget.initial.landAreaMin?.toString() ?? '',
+    );
+    _landAreaMaxController = TextEditingController(
+      text: widget.initial.landAreaMax?.toString() ?? '',
+    );
+    _landAreaUnit = widget.initial.landAreaUnit;
+    _studentPriceBasis = widget.initial.studentPriceBasis;
+    _shortStayPriceBasis = widget.initial.shortStayPriceBasis;
   }
 
   @override
   void dispose() {
     _minController.dispose();
     _maxController.dispose();
+    _floorAreaMinController.dispose();
+    _floorAreaMaxController.dispose();
+    _maxGuestsMinController.dispose();
+    _maxGuestsMaxController.dispose();
+    _minBedsController.dispose();
+    _facilitiesController.dispose();
+    _landAreaMinController.dispose();
+    _landAreaMaxController.dispose();
     super.dispose();
   }
 
   void _apply() {
-    final filter = widget.initial.copyWith(
-      rentMin: _minController.text.isEmpty
-          ? null
-          : num.tryParse(_minController.text),
-      rentMax: _maxController.text.isEmpty
-          ? null
-          : num.tryParse(_maxController.text),
-      propertyType: _propertyType,
-      bedrooms: _bedrooms,
-      bathrooms: null,
-      furnished: _furnished,
-      city: _city,
-      county: _county,
-      neighbourhood: _neighbourhood,
-      amenities: _amenities,
-    );
+    final clearFields = <HouseSeekerFilterField>{
+      if (_minController.text.isEmpty) HouseSeekerFilterField.rentMin,
+      if (_maxController.text.isEmpty) HouseSeekerFilterField.rentMax,
+      if (_city == null) HouseSeekerFilterField.city,
+      if (_county == null) HouseSeekerFilterField.county,
+      if (_neighbourhood == null) HouseSeekerFilterField.neighbourhood,
+      if (_intent == null) HouseSeekerFilterField.intent,
+      if (_marketCategory == null) HouseSeekerFilterField.marketCategory,
+      if (_intendedAudience == null) HouseSeekerFilterField.intendedAudience,
+      if (_propertyType == null) HouseSeekerFilterField.propertyType,
+      if (_bedrooms == null) HouseSeekerFilterField.bedrooms,
+      if (_furnished == null) HouseSeekerFilterField.furnished,
+      if (_amenities == null) HouseSeekerFilterField.amenities,
+      if (_floorAreaMinController.text.isEmpty)
+        HouseSeekerFilterField.floorAreaMin,
+      if (_floorAreaMaxController.text.isEmpty)
+        HouseSeekerFilterField.floorAreaMax,
+      if (_maxGuestsMinController.text.isEmpty)
+        HouseSeekerFilterField.maxGuestsMin,
+      if (_maxGuestsMaxController.text.isEmpty)
+        HouseSeekerFilterField.maxGuestsMax,
+      if (_minBedsController.text.isEmpty)
+        HouseSeekerFilterField.minAvailableBeds,
+      if (_studentPriceBasis == null) HouseSeekerFilterField.studentPriceBasis,
+      if (_shortStayPriceBasis == null)
+        HouseSeekerFilterField.shortStayPriceBasis,
+      if (_facilitiesController.text.isEmpty) HouseSeekerFilterField.facilities,
+      if (_landAreaMinController.text.isEmpty)
+        HouseSeekerFilterField.landAreaMin,
+      if (_landAreaMaxController.text.isEmpty)
+        HouseSeekerFilterField.landAreaMax,
+      if (_landAreaUnit == null) HouseSeekerFilterField.landAreaUnit,
+    };
+    final filter = (_resetAll ? const HouseSeekerFilter() : widget.initial)
+        .copyWith(
+          rentMin: _minController.text.isEmpty
+              ? null
+              : num.tryParse(_minController.text),
+          rentMax: _maxController.text.isEmpty
+              ? null
+              : num.tryParse(_maxController.text),
+          intent: _intent,
+          marketCategory: _marketCategory,
+          intendedAudience: _intendedAudience,
+          propertyType: _propertyType,
+          bedrooms: _bedrooms,
+          furnished: _furnished,
+          city: _city,
+          county: _county,
+          neighbourhood: _neighbourhood,
+          amenities: _amenities,
+          floorAreaMin: _floorAreaMinController.text.isEmpty
+              ? null
+              : num.tryParse(_floorAreaMinController.text),
+          floorAreaMax: _floorAreaMaxController.text.isEmpty
+              ? null
+              : num.tryParse(_floorAreaMaxController.text),
+          maxGuestsMin: _maxGuestsMinController.text.isEmpty
+              ? null
+              : int.tryParse(_maxGuestsMinController.text),
+          maxGuestsMax: _maxGuestsMaxController.text.isEmpty
+              ? null
+              : int.tryParse(_maxGuestsMaxController.text),
+          minAvailableBeds: _minBedsController.text.isEmpty
+              ? null
+              : int.tryParse(_minBedsController.text),
+          studentPriceBasis: _studentPriceBasis,
+          shortStayPriceBasis: _shortStayPriceBasis,
+          facilities: _facilitiesController.text.isEmpty
+              ? null
+              : _facilitiesController.text,
+          landAreaMin: _landAreaMinController.text.isEmpty
+              ? null
+              : num.tryParse(_landAreaMinController.text),
+          landAreaMax: _landAreaMaxController.text.isEmpty
+              ? null
+              : num.tryParse(_landAreaMaxController.text),
+          landAreaUnit: _landAreaUnit,
+          clearFields: clearFields,
+        );
     ref.read(houseSeekerSearchProvider.notifier).applyFilter(filter);
     Navigator.of(context).pop();
   }
@@ -599,6 +895,15 @@ class _FilterSheetState extends ConsumerState<_FilterSheet> {
   void _reset() {
     _minController.clear();
     _maxController.clear();
+    _floorAreaMinController.clear();
+    _floorAreaMaxController.clear();
+    _maxGuestsMinController.clear();
+    _maxGuestsMaxController.clear();
+    _minBedsController.clear();
+    _facilitiesController.clear();
+    _landAreaMinController.clear();
+    _landAreaMaxController.clear();
+    _resetAll = true;
     setState(() {
       _propertyType = null;
       _bedrooms = null;
@@ -607,6 +912,12 @@ class _FilterSheetState extends ConsumerState<_FilterSheet> {
       _county = null;
       _neighbourhood = null;
       _amenities = null;
+      _intent = null;
+      _marketCategory = null;
+      _intendedAudience = null;
+      _studentPriceBasis = null;
+      _shortStayPriceBasis = null;
+      _landAreaUnit = null;
     });
   }
 
@@ -636,6 +947,49 @@ class _FilterSheetState extends ConsumerState<_FilterSheet> {
               ],
             ),
             const SizedBox(height: AppSpacing.md),
+            Text('Listing intent', style: AppTypography.titleSmall),
+            const SizedBox(height: AppSpacing.sm),
+            Wrap(
+              spacing: AppSpacing.sm,
+              children: _intents.map((value) {
+                return ChoiceChip(
+                  label: Text(value),
+                  selected: _intent == value,
+                  onSelected: (_) => setState(() => _intent = value),
+                );
+              }).toList(),
+            ),
+            const SizedBox(height: AppSpacing.lg),
+            Text('Category', style: AppTypography.titleSmall),
+            const SizedBox(height: AppSpacing.sm),
+            Wrap(
+              spacing: AppSpacing.sm,
+              children: _categories.map((value) {
+                return ChoiceChip(
+                  label: Text(value),
+                  selected: _marketCategory == value,
+                  onSelected: (_) => _selectMarketCategory(value),
+                );
+              }).toList(),
+            ),
+            const SizedBox(height: AppSpacing.lg),
+            Text(l10n.intendedAudience, style: AppTypography.titleSmall),
+            const SizedBox(height: AppSpacing.sm),
+            Wrap(
+              spacing: AppSpacing.sm,
+              children: _audienceOptions.map((value) {
+                return ChoiceChip(
+                  label: Text(_audienceLabel(l10n, value)),
+                  selected: _intendedAudience == value,
+                  onSelected: (_) => setState(
+                    () => _intendedAudience = _intendedAudience == value
+                        ? null
+                        : value,
+                  ),
+                );
+              }).toList(),
+            ),
+            const SizedBox(height: AppSpacing.lg),
             Text(l10n.priceRangeKes, style: AppTypography.titleSmall),
             const SizedBox(height: AppSpacing.sm),
             Row(
@@ -760,6 +1114,146 @@ class _FilterSheetState extends ConsumerState<_FilterSheet> {
                   setState(() => _amenities = value.isEmpty ? null : value),
             ),
             const SizedBox(height: AppSpacing.lg),
+            if (_marketCategory == 'commercial') ...<Widget>[
+              Text('Floor area (sqm)', style: AppTypography.titleSmall),
+              const SizedBox(height: AppSpacing.sm),
+              Row(
+                children: <Widget>[
+                  Expanded(
+                    child: TextField(
+                      controller: _floorAreaMinController,
+                      keyboardType: TextInputType.number,
+                      decoration: const InputDecoration(labelText: 'Min'),
+                    ),
+                  ),
+                  const SizedBox(width: AppSpacing.md),
+                  Expanded(
+                    child: TextField(
+                      controller: _floorAreaMaxController,
+                      keyboardType: TextInputType.number,
+                      decoration: const InputDecoration(labelText: 'Max'),
+                    ),
+                  ),
+                ],
+              ),
+              const SizedBox(height: AppSpacing.lg),
+            ],
+            if (_marketCategory == 'student') ...<Widget>[
+              Text('Price basis', style: AppTypography.titleSmall),
+              const SizedBox(height: AppSpacing.sm),
+              Wrap(
+                spacing: AppSpacing.sm,
+                children: _priceBases.map((value) {
+                  return ChoiceChip(
+                    label: Text(value),
+                    selected: _studentPriceBasis == value,
+                    onSelected: (_) =>
+                        setState(() => _studentPriceBasis = value),
+                  );
+                }).toList(),
+              ),
+              const SizedBox(height: AppSpacing.lg),
+              Text('Minimum available beds', style: AppTypography.titleSmall),
+              const SizedBox(height: AppSpacing.sm),
+              TextField(
+                controller: _minBedsController,
+                keyboardType: TextInputType.number,
+                decoration: const InputDecoration(hintText: 'Any'),
+              ),
+              const SizedBox(height: AppSpacing.lg),
+            ],
+            if (_marketCategory == 'short_stay') ...<Widget>[
+              Text('Guest capacity', style: AppTypography.titleSmall),
+              const SizedBox(height: AppSpacing.sm),
+              Row(
+                children: <Widget>[
+                  Expanded(
+                    child: TextField(
+                      controller: _maxGuestsMinController,
+                      keyboardType: TextInputType.number,
+                      decoration: const InputDecoration(labelText: 'Min'),
+                    ),
+                  ),
+                  const SizedBox(width: AppSpacing.md),
+                  Expanded(
+                    child: TextField(
+                      controller: _maxGuestsMaxController,
+                      keyboardType: TextInputType.number,
+                      decoration: const InputDecoration(labelText: 'Max'),
+                    ),
+                  ),
+                ],
+              ),
+              const SizedBox(height: AppSpacing.lg),
+              Text('Price basis', style: AppTypography.titleSmall),
+              const SizedBox(height: AppSpacing.sm),
+              Wrap(
+                spacing: AppSpacing.sm,
+                children: _priceBases.map((value) {
+                  return ChoiceChip(
+                    label: Text(value),
+                    selected: _shortStayPriceBasis == value,
+                    onSelected: (_) =>
+                        setState(() => _shortStayPriceBasis = value),
+                  );
+                }).toList(),
+              ),
+              const SizedBox(height: AppSpacing.lg),
+            ],
+            if (_marketCategory == 'commercial' ||
+                _marketCategory == 'student' ||
+                _marketCategory == 'short_stay') ...<Widget>[
+              Text('Facilities', style: AppTypography.titleSmall),
+              const SizedBox(height: AppSpacing.sm),
+              TextField(
+                controller: _facilitiesController,
+                decoration: const InputDecoration(
+                  hintText: 'parking, lift, wifi',
+                ),
+              ),
+              const SizedBox(height: AppSpacing.lg),
+            ],
+            if (_marketCategory == 'land') ...<Widget>[
+              Text(l10n.landArea, style: AppTypography.titleSmall),
+              const SizedBox(height: AppSpacing.sm),
+              Row(
+                children: [
+                  Expanded(
+                    child: TextField(
+                      controller: _landAreaMinController,
+                      keyboardType: const TextInputType.numberWithOptions(
+                        decimal: true,
+                      ),
+                      decoration: InputDecoration(hintText: l10n.landAreaHint),
+                    ),
+                  ),
+                  const SizedBox(width: AppSpacing.sm),
+                  Expanded(
+                    child: TextField(
+                      controller: _landAreaMaxController,
+                      keyboardType: const TextInputType.numberWithOptions(
+                        decimal: true,
+                      ),
+                      decoration: InputDecoration(hintText: l10n.landAreaHint),
+                    ),
+                  ),
+                ],
+              ),
+              const SizedBox(height: AppSpacing.sm),
+              Wrap(
+                spacing: AppSpacing.sm,
+                children: <String>['acres', 'hectares', 'sqm', 'sqft'].map((
+                  unit,
+                ) {
+                  return ChoiceChip(
+                    label: Text(unit),
+                    selected: _landAreaUnit == unit,
+                    onSelected: (_) => setState(() => _landAreaUnit = unit),
+                  );
+                }).toList(),
+              ),
+              const SizedBox(height: AppSpacing.lg),
+            ],
             PrimaryButton(label: l10n.showHomes, onPressed: _apply),
           ],
         ),

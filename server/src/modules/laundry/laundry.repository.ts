@@ -381,11 +381,13 @@ export async function findInspection(orderId: string, inspectionId: string): Pro
   return list.find((i) => i.id === inspectionId) ?? null;
 }
 
-export async function resolveInspection(client: PoolClient, inspectionId: string, decision: string, decidedBy: string): Promise<void> {
-  await client.query(
-    `UPDATE laundry_order_inspections SET approval_status = $2, decided_by = $3, decided_at = NOW() WHERE id = $1`,
+export async function resolveInspection(client: PoolClient, inspectionId: string, decision: string, decidedBy: string): Promise<boolean> {
+  const r = await client.query(
+    `UPDATE laundry_order_inspections SET approval_status = $2, decided_by = $3, decided_at = NOW()
+      WHERE id = $1 AND approval_status = 'pending'`,
     [inspectionId, decision === 'approve' ? 'approved' : 'rejected', decidedBy],
   );
+  return (r.rowCount ?? 0) > 0;
 }
 
 export async function hasPendingApprovals(orderId: string): Promise<boolean> {
@@ -440,11 +442,13 @@ export async function findAmendment(orderId: string, amendmentId: string): Promi
   return list.find((a) => a.id === amendmentId) ?? null;
 }
 
-export async function resolveAmendment(client: PoolClient, amendmentId: string, accept: boolean, decidedBy: string): Promise<void> {
-  await client.query(
-    `UPDATE laundry_order_amendments SET status = $2, decided_by = $3, decided_at = NOW() WHERE id = $1`,
+export async function resolveAmendment(client: PoolClient, amendmentId: string, accept: boolean, decidedBy: string): Promise<boolean> {
+  const r = await client.query(
+    `UPDATE laundry_order_amendments SET status = $2, decided_by = $3, decided_at = NOW()
+      WHERE id = $1 AND status = 'pending'`,
     [amendmentId, accept ? 'accepted' : 'rejected', decidedBy],
   );
+  return (r.rowCount ?? 0) > 0;
 }
 
 // ---- Background: overdue order checks (idempotent) ----

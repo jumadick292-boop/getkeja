@@ -1,8 +1,10 @@
 import { randomBytes, createHash } from 'node:crypto';
 import * as authRepository from './auth.repository.js';
+import { HttpError } from '../../shared/errors.js';
 import { loadEnv } from '../../config/env.js';
 import { createEmailProvider } from './providers/email.js';
 import { createSmsProvider } from './providers/sms.js';
+import { normalizePhoneNumber } from './phone-number.js';
 import type { AuthUser, SecurityEvent } from './auth.types.js';
 
 function getEnv() {
@@ -87,10 +89,8 @@ export async function completeAccountRecovery(
     throw new Error('Invalid or expired recovery token');
   }
 
-  // If new MFA method provided, start enrollment
-  if (newMfaMethod) {
-    // This would be handled by the caller
-  }
+  const { invalidateUserPermissionCache } = await import('./authorization.service.js');
+  await invalidateUserPermissionCache(userId);
 
   await authRepository.createSecurityEvent(
     userId,
@@ -99,14 +99,15 @@ export async function completeAccountRecovery(
     'critical',
     ipAddress || null,
     userAgent || null,
-    { passwordChanged: true, mfaMethodAdded: !!newMfaMethod },
+    { passwordChanged: true, mfaMethodAdded: false },
   );
 
   return { success: true, message: 'Account recovery completed successfully' };
 }
 
 export async function requestAccountRecoveryEmail(email: string): Promise<void> {
-  const user = await authRepository.findUserByEmail(email);
+  const normalizedEmail = email.trim().toLowerCase();
+  const user = await authRepository.findUserByEmail(normalizedEmail);
   if (
     !user ||
     user.account_status !== 'active' ||
@@ -128,14 +129,16 @@ export async function requestAccountRecoveryEmail(email: string): Promise<void> 
     baseUrl: getEnv().EMAIL_BASE_URL,
   });
 
-  await emailProvider.sendAccountRecoveryEmail(email, token);
+  try {
+    await emailProvider.sendAccountRecoveryEmail(normalizedEmail, token);
+  } catch {
+    await authRepository.invalidatePasswordResetToken(hashToken(token));
+    throw new HttpError('Recovery message delivery unavailable', 503, undefined, 'MESSAGE_DELIVERY_UNAVAILABLE');
+  }
 }
 
 export async function requestAccountRecoverySms(phone: string): Promise<void> {
-  const normalizedPhone = phone.replace(/[\s\-\(\)]/g, '');
-  if (!normalizedPhone.startsWith('+254')) {
-    throw new Error('Invalid phone format');
-  }
+  const normalizedPhone = normalizePhoneNumber(phone);
 
   const user = await authRepository.findUserByPhone(normalizedPhone);
   if (
@@ -153,8 +156,13 @@ export async function requestAccountRecoverySms(phone: string): Promise<void> {
     'phone',
   );
 
-  const smsProvider = createSmsProvider({ fromNumber: getEnv().SMS_FROM_NUMBER });
-  await smsProvider.sendOtp(normalizedPhone, `Your account recovery code: ${token}`);
+  try {
+    const smsProvider = createSmsProvider({ fromNumber: getEnv().SMS_FROM_NUMBER });
+    await smsProvider.sendOtp(normalizedPhone, `Your account recovery code: ${token}`);
+  } catch {
+    await authRepository.invalidatePasswordResetToken(hashToken(token));
+    throw new HttpError('Recovery message delivery unavailable', 503, undefined, 'MESSAGE_DELIVERY_UNAVAILABLE');
+  }
 }
 
 export async function hasSystemRole(userId: string): Promise<boolean> {

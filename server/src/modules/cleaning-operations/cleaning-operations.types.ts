@@ -168,6 +168,11 @@ export interface CleaningAttachment {
   kind: string;
   uploadedBy: string;
   createdAt: Date;
+  storageKey?: string;
+  fileName?: string;
+  mimeType?: string;
+  byteSize?: number;
+  sha256?: string;
 }
 
 export interface CleaningJobDetail extends CleaningJob {

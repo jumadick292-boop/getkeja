@@ -120,3 +120,29 @@ final providerMovingJobDetailProvider = NotifierProvider.family<
     ProviderMovingJobDetailNotifier, AsyncValue<Map<String, dynamic>>, String>(
   ProviderMovingJobDetailNotifier.new,
 );
+
+// ---- Fleet (vehicles + drivers) ----
+final providerVehiclesProvider =
+    FutureProvider.family<List<Map<String, dynamic>>, String?>((ref, profileId) async {
+  final repo = ref.watch(movingRepositoryProvider);
+  return repo.listVehicles(profileId: profileId);
+});
+
+final providerDriversProvider =
+    FutureProvider.family<List<Map<String, dynamic>>, String?>((ref, profileId) async {
+  final repo = ref.watch(movingRepositoryProvider);
+  return repo.listDrivers(profileId: profileId);
+});
+
+// ---- Live job location (customer + provider) ----
+final customerJobLocationProvider =
+    FutureProvider.family<Map<String, dynamic>, String>((ref, jobId) async {
+  final repo = ref.watch(movingRepositoryProvider);
+  return repo.getCustomerJobLocation(jobId);
+});
+
+final providerJobLocationProvider =
+    FutureProvider.family<Map<String, dynamic>, String>((ref, jobId) async {
+  final repo = ref.watch(movingRepositoryProvider);
+  return repo.getProviderJobLocation(jobId);
+});

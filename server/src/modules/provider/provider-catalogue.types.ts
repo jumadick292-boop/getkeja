@@ -18,6 +18,7 @@ export type ServiceDomain =
   | 'appliances'
   | 'networking'
   | 'solar'
+  | 'technical_installation'
   | 'general';
 
 export type OfferingStatus = 'draft' | 'active' | 'paused' | 'unavailable' | 'archived';

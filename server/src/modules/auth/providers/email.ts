@@ -1,5 +1,6 @@
 import { randomUUID } from 'node:crypto';
 import { logDevelopmentCode } from './development-code-logger.js';
+import { fetchProviderResponse, readProviderJson } from './provider-http.js';
 
 export interface EmailProvider {
   name: string;
@@ -21,16 +22,21 @@ export interface EmailProviderConfig {
 export function createEmailProvider(config: EmailProviderConfig): EmailProvider {
   const providerType = process.env.EMAIL_PROVIDER?.toLowerCase() || 'development';
 
+  if (process.env.NODE_ENV === 'production' && providerType === 'development') {
+    throw new Error('Production email delivery cannot use the development provider');
+  }
+
   switch (providerType) {
     case 'sendgrid':
       return createSendGridProvider(config);
     case 'mailgun':
       return createMailgunProvider(config);
     case 'ses':
-      return createSesProvider(config);
+      throw new Error('AWS SES delivery is not implemented; configure SendGrid or Mailgun');
     case 'development':
-    default:
       return createDevelopmentEmailProvider(config);
+    default:
+      throw new Error('Unsupported EMAIL_PROVIDER configuration');
   }
 }
 
@@ -262,7 +268,7 @@ async function sendSendGridEmail(
   subject: string,
   html: string,
 ): Promise<{ messageId: string }> {
-  const response = await fetch('https://api.sendgrid.com/v3/mail/send', {
+  const response = await fetchProviderResponse('SendGrid', 'https://api.sendgrid.com/v3/mail/send', {
     method: 'POST',
     headers: {
       'Authorization': `Bearer ${apiKey}`,
@@ -275,7 +281,7 @@ async function sendSendGridEmail(
     }),
   });
 
-  if (!response.ok) {
+  if (response.status !== 202) {
     throw new Error('SendGrid email delivery failed');
   }
 
@@ -298,7 +304,7 @@ async function sendMailgunEmail(
   formData.append('subject', subject);
   formData.append('text', text);
 
-  const response = await fetch(`https://api.mailgun.net/v3/${domain}/messages`, {
+  const response = await fetchProviderResponse('Mailgun', `https://api.mailgun.net/v3/${encodeURIComponent(domain)}/messages`, {
     method: 'POST',
     headers: {
       'Authorization': `Basic ${btoa(`api:${apiKey}`)}`,
@@ -310,7 +316,8 @@ async function sendMailgunEmail(
     throw new Error('Mailgun email delivery failed');
   }
 
-  const messageId = response.headers.get('X-Message-Id') || `mg-${randomUUID()}`;
+  const result = await readProviderJson('Mailgun', response);
+  const messageId = typeof result.id === 'string' ? result.id : `mg-${randomUUID()}`;
   return { messageId };
 }
 
@@ -323,7 +330,14 @@ async function sendSesEmail(
   subject: string,
   bodyText: string,
 ): Promise<{ messageId: string }> {
-  throw new Error('AWS SES implementation requires AWS SDK - not implemented in this version');
+  void region;
+  void accessKeyId;
+  void secretAccessKey;
+  void from;
+  void to;
+  void subject;
+  void bodyText;
+  throw new Error('AWS SES delivery is not implemented; configure SendGrid or Mailgun');
 }
 
 let emailProviderInstance: EmailProvider | null = null;

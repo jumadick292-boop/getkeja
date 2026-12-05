@@ -96,3 +96,29 @@ export const signedUrlRequestSchema = z.object({
   purpose: z.enum(['download', 'view']).default('view'),
   ttlSeconds: z.coerce.number().min(60).max(86400).default(3600),
 });
+
+// Tenant lifecycle requests
+export const tenantLifecycleRequestSchema = z.object({
+  requestType: z.enum(['renewal', 'non_renewal', 'notice_to_vacate', 'move_out_inspection']),
+  proposedMoveOutDate: z.string().date().optional().nullable(),
+  preferredInspectionDate: z.string().date().optional().nullable(),
+  message: z.string().trim().max(2000).optional().nullable(),
+});
+
+// Maintenance additional information / resolution feedback
+export const tenantMaintenanceCommentSchema = z.object({
+  content: z.string().trim().min(1).max(2000),
+});
+
+export const tenantResolutionFeedbackSchema = z.object({
+  outcome: z.enum(['resolved', 'unresolved']),
+  comment: z.string().trim().max(2000).optional().nullable(),
+});
+
+// Tenant document upload (multipart fields; file validated in middleware/controller)
+export const tenantDocumentUploadSchema = z.object({
+  title: z.string().trim().max(255).optional(),
+  category: z
+    .enum(['tenant_id', 'tenant_passport', 'inspection_report', 'correspondence', 'other'])
+    .default('other'),
+});

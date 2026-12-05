@@ -1,7 +1,7 @@
 // Service marketplace controller (Task 13.5).
 // Customer + provider HTTP handlers under /api/v1/marketplace.
 import type { Request, Response } from 'express';
-import { ForbiddenError } from '../../shared/errors.js';
+import { ForbiddenError, ValidationError } from '../../shared/errors.js';
 import type { AuthUser } from '../auth/auth.types.js';
 import type {
   AcceptQuotationInput,
@@ -115,9 +115,59 @@ export async function withdrawQuotation(req: AuthenticatedRequest, res: Response
   res.json({ success: true, data: { withdrawn: true } });
 }
 
-export async function advanceJob(req: AuthenticatedRequest, res: Response) {
+export async function createOperationsJob(req: AuthenticatedRequest, res: Response) {
   const userId = assertAuth(req);
   const organizationId = str(req.query.organizationId);
-  const toStatus = req.params.action === 'complete' ? 'completed' : 'in_progress';
-  res.json({ success: true, data: await service.advanceJob(userId, req.params.requestId as string, toStatus, organizationId ?? null) });
+  const job = await service.createOperationsJob(
+    userId,
+    req.params.requestId as string,
+    organizationId ?? null,
+  );
+  res.status(201).json({ success: true, data: job });
+}
+
+export async function listFailedOperationsHandoffs(req: AuthenticatedRequest, res: Response) {
+  assertAuth(req);
+  const query = req.query as unknown as { limit: number; offset: number };
+  const result = await service.listFailedOperationsHandoffs(query.limit, query.offset);
+  res.json({
+    success: true,
+    data: result.rows,
+    pagination: { total: result.total, limit: query.limit, offset: query.offset },
+  });
+}
+
+export async function requeueOperationsHandoff(req: AuthenticatedRequest, res: Response) {
+  const userId = assertAuth(req);
+  const body = req.body as { reason: string };
+  const result = await service.requeueOperationsHandoff(
+    userId,
+    req.params.requestId as string,
+    body.reason,
+  );
+  res.json({ success: true, data: result });
+}
+
+export async function uploadRequestAttachment(req: AuthenticatedRequest, res: Response) {
+  const userId = assertAuth(req);
+  if (!req.file) throw new ValidationError('Choose an attachment to upload');
+  const organizationId = str(req.query.organizationId);
+  const attachment = await service.uploadRequestAttachment(
+    userId,
+    req.params.requestId as string,
+    req.file,
+    organizationId,
+  );
+  res.status(201).json({ success: true, data: attachment });
+}
+
+export async function downloadRequestAttachment(req: AuthenticatedRequest, res: Response) {
+  const userId = assertAuth(req);
+  const organizationId = str(req.query.organizationId);
+  const result = await service.getRequestAttachmentDownloadUrl(
+    userId,
+    req.params.attachmentId as string,
+    organizationId,
+  );
+  res.json({ success: true, data: result });
 }

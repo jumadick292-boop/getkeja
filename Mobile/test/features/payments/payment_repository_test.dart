@@ -29,6 +29,21 @@ class FakeRemoteDataSource implements PaymentRemoteDataSource {
   }
 
   @override
+  Future<MpesaInitiateResponse> initiateDepositPayment({
+    required String depositId,
+    required num amount,
+    required String phoneNumber,
+    String? idempotencyKey,
+  }) {
+    return initiatePayment(
+      invoiceId: depositId,
+      amount: amount,
+      phoneNumber: phoneNumber,
+      idempotencyKey: idempotencyKey,
+    );
+  }
+
+  @override
   Future<MpesaInitiateResponse> initiateMpesaPayment({
     required String invoiceId,
     required num amount,
@@ -244,6 +259,58 @@ class FakeRemoteDataSource implements PaymentRemoteDataSource {
   }
 
   @override
+  Future<List<DepositModel>> listManagedDeposits({
+    String? propertyId,
+    String? tenancyId,
+    String? status,
+  }) async => throw UnimplementedError();
+
+  @override
+  Future<DepositModel> getDepositDetail(String depositId) async =>
+      throw UnimplementedError();
+
+  @override
+  Future<DepositEligibilityModel> checkDepositEligibility(
+    String depositId,
+  ) async => throw UnimplementedError();
+
+  @override
+  Future<DepositDeductionModel> proposeDepositDeduction({
+    required String depositId,
+    required num amount,
+    required String currency,
+    required String reason,
+    required String description,
+    String? evidenceReference,
+    required String idempotencyKey,
+  }) async => throw UnimplementedError();
+
+  @override
+  Future<void> respondToDepositDeduction({
+    required String deductionId,
+    required String decision,
+    String? response,
+  }) async => throw UnimplementedError();
+
+  @override
+  Future<DepositSettlementModel> initiateDepositSettlement({
+    required String depositId,
+    required num amount,
+    required String idempotencyKey,
+  }) async => throw UnimplementedError();
+
+  @override
+  Future<void> submitDepositSettlementEvidence({
+    required String settlementId,
+    required String evidenceReference,
+    String? externalTransactionReference,
+  }) async => throw UnimplementedError();
+
+  @override
+  Future<DepositReconciliationModel> reconcileDeposit(String depositId) async =>
+      throw UnimplementedError();
+
+  @override
   Future<DepositListResponse> listDeposits() async {
     return DepositListResponse(
       success: true,
@@ -254,7 +321,7 @@ class FakeRemoteDataSource implements PaymentRemoteDataSource {
           receivedAmount: 50000,
           outstandingAmount: 0,
           currency: 'KES',
-          status: 'paid',
+          status: 'received',
           createdAt: '2026-12-01T10:00:00Z',
           updatedAt: '2026-12-01T10:00:00Z',
         ),
@@ -263,7 +330,7 @@ class FakeRemoteDataSource implements PaymentRemoteDataSource {
         DepositTransactionModel(
           id: 'tx_1',
           depositId: 'dep_1',
-          transactionType: 'deposit',
+          transactionType: 'received',
           amount: 50000,
           currency: 'KES',
           transactionDate: '2026-12-01T10:00:00Z',
@@ -310,6 +377,44 @@ void main() {
 
       expect(result.success, isTrue);
       expect(result.data.provider, 'mpesa');
+    });
+
+    test(
+      'initiateDepositPayment uses the existing payment response contract',
+      () async {
+        final result = await repository.initiateDepositPayment(
+          depositId: 'dep_123',
+          amount: 25000,
+          phoneNumber: '+254700000000',
+          idempotencyKey: 'deposit-payment-1',
+        );
+
+        expect(result.success, isTrue);
+        expect(result.data.status, 'pending');
+        expect(result.data.provider, 'mpesa');
+        expect(result.data.amount, 25000);
+      },
+    );
+
+    test('DepositModel accepts Postgres decimal strings', () {
+      final deposit = DepositModel.fromJson({
+        'id': 'dep_1',
+        'expectedAmount': '50000.00',
+        'receivedAmount': '12500.00',
+        'outstandingAmount': '37500.00',
+        'recordedBalance': '12500.00',
+        'paymentStatus': 'pending',
+        'currency': 'KES',
+        'status': 'partially_received',
+        'createdAt': '2026-12-01T10:00:00Z',
+        'updatedAt': '2026-12-01T10:00:00Z',
+      });
+
+      expect(deposit.expectedAmount, 50000);
+      expect(deposit.receivedAmount, 12500);
+      expect(deposit.outstandingAmount, 37500);
+      expect(deposit.recordedBalance, 12500);
+      expect(deposit.paymentStatus, 'pending');
     });
 
     test('getProviders returns all configured providers', () async {

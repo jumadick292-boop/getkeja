@@ -33,19 +33,15 @@ async function loadMigrationFiles(): Promise<MigrationFile[]> {
 }
 
 async function getAppliedMigrations(): Promise<MigrationRecord[]> {
-  await pool.query(`
-    CREATE TABLE IF NOT EXISTS _migrations (
-      id SERIAL PRIMARY KEY,
-      name VARCHAR(255) NOT NULL UNIQUE,
-      checksum VARCHAR(64) NOT NULL,
-      applied_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
-    )
-  `);
-
-  const result = await pool.query<MigrationRecord>(
-    'SELECT id, name, checksum, applied_at::text AS "appliedAt" FROM _migrations ORDER BY id'
-  );
-  return result.rows;
+  try {
+    const result = await pool.query<MigrationRecord>(
+      'SELECT id, name, checksum, applied_at::text AS "appliedAt" FROM _migrations ORDER BY id'
+    );
+    return result.rows;
+  } catch (error) {
+    if (typeof error === 'object' && error !== null && 'code' in error && error.code === '42P01') return [];
+    throw error;
+  }
 }
 
 export async function getMigrationStatus(): Promise<MigrationStatus> {
@@ -68,7 +64,21 @@ export async function getMigrationStatus(): Promise<MigrationStatus> {
   return { total: files.length, applied, pending, drift };
 }
 
+async function ensureMigrationLedger(): Promise<void> {
+  await pool.query(`
+    CREATE TABLE IF NOT EXISTS _migrations (
+      id SERIAL PRIMARY KEY,
+      name VARCHAR(255) NOT NULL UNIQUE,
+      checksum VARCHAR(64) NOT NULL,
+      applied_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+    )
+  `);
+}
+
 export async function runMigrations(): Promise<MigrationRecord[]> {
+  // Ledger creation is a write, so it belongs only to the explicitly confirmed
+  // `up` path. `status` remains read-only, including on an empty database.
+  await ensureMigrationLedger();
   const status = await getMigrationStatus();
 
   if (status.drift) {

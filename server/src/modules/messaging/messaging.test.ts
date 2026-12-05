@@ -2,6 +2,7 @@ import { describe, expect, it, beforeEach, afterEach } from 'vitest';
 import request from 'supertest';
 import { createApp } from '../../app.js';
 import { pool } from '../../db/pool.js';
+import { createMfaAuthenticatedAccount } from '../../test-fixtures/mfa-authenticated-account.js';
 
 const app = createApp({ nodeEnv: 'test' });
 
@@ -13,41 +14,20 @@ let unitId: string;
 let enquiryId: string;
 
 async function registerAndLogin(role: string): Promise<{ id: string; token: string }> {
-  const email = `msg${Date.now()}${Math.floor(Math.random() * 1_000_000)}@example.com`;
-  const reg = await request(app).post('/api/auth/register/email').send({
-    firstName: 'Msg',
-    lastName: role,
-    email,
-    password: 'password123',
-    role,
-    termsAccepted: true,
+  const account = await createMfaAuthenticatedAccount(app, {
+    legacyRole: role,
+    provisionedRoles: [role],
   });
-  expect(reg.status).toBe(201);
   await pool.query(
-    `UPDATE user_login_identities SET verified_at = NOW() WHERE identifier = $1 AND provider = 'email'`,
-    [email],
-  );
-  await pool.query(
-    `UPDATE users SET email_verified = TRUE, account_status = 'active', mfa_enrollment_required = FALSE WHERE email = $1`,
-    [email],
-  );
-  await pool.query(
-    `INSERT INTO user_profiles (user_id, phone_number) VALUES ((SELECT id FROM users WHERE email = $1), $2)
+    `INSERT INTO user_profiles (user_id, phone_number) VALUES ($1, $2)
      ON CONFLICT (user_id) DO UPDATE SET phone_number = EXCLUDED.phone_number`,
-    [email, `+2547${Math.floor(Math.random() * 900000000 + 100000000)}`],
+    [account.id, `+2547${Math.floor(Math.random() * 900000000 + 100000000)}`],
   );
-  const user = await pool.query('SELECT id FROM users WHERE email = $1', [email]);
-  const userId = user.rows[0].id as string;
-  await pool.query(`INSERT INTO user_roles (user_id, role_id) VALUES ($1, $2) ON CONFLICT DO NOTHING`, [
-    userId,
-    role,
-  ]);
-  const login = await request(app).post('/api/auth/login/email').send({ email, password: 'password123' });
-  const token = login.headers['x-access-token'] as string;
-  return { id: userId, token };
+  return { id: account.id, token: account.accessToken };
 }
 
 async function cleanup() {
+  await pool.query('ALTER TABLE listing_moderation_reviews DISABLE TRIGGER trg_listing_moderation_immutable');
   await pool.query('DELETE FROM message_read_states');
   await pool.query('DELETE FROM message_attachments');
   await pool.query('DELETE FROM messages');
@@ -62,6 +42,7 @@ async function cleanup() {
   await pool.query('DELETE FROM units');
   await pool.query('DELETE FROM property_ownerships');
   await pool.query('DELETE FROM properties');
+  await pool.query('ALTER TABLE listing_moderation_reviews ENABLE TRIGGER trg_listing_moderation_immutable');
   await pool.query(`DELETE FROM user_roles WHERE role_id IN ('landlord', 'house_seeker')`);
   await pool.query(`DELETE FROM user_profiles WHERE user_id IN (SELECT id FROM users WHERE email LIKE 'msg%@example.com')`);
   await pool.query(`DELETE FROM users WHERE email LIKE 'msg%@example.com'`);

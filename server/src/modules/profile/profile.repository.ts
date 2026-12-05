@@ -1,6 +1,6 @@
 import type { PoolClient, QueryResultRow } from 'pg';
 import { pool } from '../../db/pool.js';
-import { ConflictError, ForbiddenError, ValidationError } from '../../shared/errors.js';
+import { ConflictError, ValidationError } from '../../shared/errors.js';
 import type {
   CreateSpecializedProfileInput,
   LaundryServicesInput,
@@ -27,6 +27,8 @@ type ProfileRow = QueryResultRow & {
   business_name: string | null;
   description: string | null;
   contact_phone: string | null;
+  public_call_phone: string | null;
+  public_call_enabled: boolean;
   contact_email: string | null;
   submitted_at: Date | null;
 };
@@ -154,60 +156,6 @@ export async function canUploadProfileImage(
   return result.rowCount !== 0;
 }
 
-async function hasProfileCategoryRole(
-  client: PoolClient,
-  userId: string,
-  category: ProfileCategory,
-  organisationId?: string | null,
-): Promise<boolean> {
-  if (category === 'agency') {
-    if (!organisationId) return false;
-    const result = await client.query(
-      `SELECT 1
-         FROM organisations o
-         JOIN organisation_members om ON om.organisation_id = o.id
-        WHERE o.id = $1 AND om.user_id = $2 AND om.status = 'active'
-          AND om.role IN ('owner', 'admin')
-          AND o.type IN ('letting_agency', 'real_estate_agency', 'agency')
-        LIMIT 1`,
-      [organisationId, userId],
-    );
-    return result.rowCount !== 0;
-  }
-
-  const roleIds: Record<Exclude<ProfileCategory, 'agency'>, string[]> = {
-    house_seeker: ['house_seeker'],
-    tenant: ['tenant'],
-    landlord: ['landlord'],
-    real_estate_agent: ['letting_agent', 'real_estate_agent'],
-    property_manager: ['property_manager'],
-    caretaker: ['caretaker'],
-    moving_service_provider: ['moving_company', 'individual_mover', 'service_provider'],
-    garbage_collection_provider: ['garbage_provider', 'service_provider'],
-    laundry_service_provider: ['laundry_provider', 'service_provider'],
-  };
-  const result = await client.query(
-    `SELECT 1
-       WHERE EXISTS (
-         SELECT 1 FROM user_roles ur
-          WHERE ur.user_id = $1 AND ur.role_id = ANY($2::varchar[])
-       )
-          OR EXISTS (
-         SELECT 1 FROM role_assignments ra
-          WHERE ra.user_id = $1
-            AND ra.role_id = ANY($2::varchar[])
-            AND ra.revoked_at IS NULL
-            AND (ra.expires_at IS NULL OR ra.expires_at > NOW())
-            AND (
-              ra.scope = 'global'
-              OR (ra.scope = 'organization' AND ra.organization_id = $3)
-            )
-       )`,
-    [userId, roleIds[category], organisationId ?? null],
-  );
-  return result.rowCount !== 0;
-}
-
 async function writeProfileAudit(
   client: PoolClient,
   userId: string,
@@ -241,6 +189,12 @@ function categoryFields(category: ProfileCategory): string[] {
       return ['fullName or businessName', 'description', 'contactPhone'];
     case 'moving_service_provider':
     case 'garbage_collection_provider':
+    case 'cleaning_service_provider':
+    case 'network_service_provider':
+    case 'solar_service_provider':
+    case 'finishing_service_provider':
+    case 'technical_installation_service_provider':
+    case 'pest_control_service_provider':
       return [
         'fullName or businessName', 'description', 'contactPhone',
         'serviceTypes', 'serviceDescription', 'serviceAreas',
@@ -452,13 +406,21 @@ export async function createSpecializedProfile(userId: string, data: CreateSpeci
   try {
     return await transaction(async (client) => {
       await client.query('SELECT id FROM users WHERE id = $1 FOR UPDATE', [userId]);
-      if (!await hasProfileCategoryRole(
-        client,
-        userId,
-        data.profileCategory,
-        data.organisationId,
-      )) {
-        throw new ForbiddenError('An assigned role or authorized organization membership is required for this profile type');
+      // Starting a category profile is onboarding, not a permission grant.
+      // Provider operations remain guarded by approved-profile, organization
+      // and assignment checks in their respective services. This also lets a
+      // house seeker add provider capability later on the same identity.
+      if (data.profileCategory === 'agency') {
+        const authorizedMembership = await client.query(
+          `SELECT 1 FROM organisations o
+             JOIN organisation_members om ON om.organisation_id = o.id
+            WHERE o.id = $1 AND om.user_id = $2 AND om.status = 'active'
+              AND om.role IN ('owner', 'admin')
+              AND o.type IN ('letting_agency', 'real_estate_agency', 'agency')
+            LIMIT 1`,
+          [data.organisationId ?? null, userId],
+        );
+        if (!authorizedMembership.rowCount) return null;
       }
       if (data.organisationId &&
           !await isActiveOrganisationMember(client, userId, data.organisationId)) {
@@ -475,13 +437,14 @@ export async function createSpecializedProfile(userId: string, data: CreateSpeci
         `INSERT INTO specialized_profiles
           (user_id, profile_category, full_name, display_name, profile_photo_url,
            business_name, business_logo_url, description, contact_email, contact_phone,
-           website_url, organisation_id)
-         VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12)
+           public_call_phone, public_call_enabled, website_url, organisation_id)
+         VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14)
          RETURNING *`,
         [
           userId, data.profileCategory, data.fullName ?? null, data.displayName ?? null,
           data.profilePhotoUrl ?? null, data.businessName ?? null, data.businessLogoUrl ?? null,
           data.description ?? null, data.contactEmail ?? null, data.contactPhone ?? null,
+          data.publicCallPhone ?? null, data.publicCallEnabled ?? false,
           data.websiteUrl ?? null, data.organisationId ?? null,
         ],
       );
@@ -528,6 +491,8 @@ export async function updateSpecializedProfile(
       description: 'description',
       contactEmail: 'contact_email',
       contactPhone: 'contact_phone',
+      publicCallPhone: 'public_call_phone',
+      publicCallEnabled: 'public_call_enabled',
       websiteUrl: 'website_url',
       organisationId: 'organisation_id',
     } as const;
@@ -617,7 +582,7 @@ export async function getProviderExtension(profileId: string, userId: string) {
       JOIN specialized_profiles sp ON sp.id = ppe.specialized_profile_id
      WHERE sp.id = $1
        AND sp.profile_category IN (
-         'moving_service_provider', 'garbage_collection_provider', 'laundry_service_provider'
+         'moving_service_provider', 'garbage_collection_provider', 'laundry_service_provider', 'cleaning_service_provider', 'network_service_provider', 'solar_service_provider', 'finishing_service_provider', 'technical_installation_service_provider', 'pest_control_service_provider'
        )
        AND (sp.user_id = $2 OR EXISTS (
          SELECT 1 FROM organisation_members om
@@ -637,7 +602,7 @@ export async function upsertProviderExtension(
   return transaction(async (client) => {
     const profile = await manageableProfile(client, profileId, userId);
     if (!profile || ![
-      'moving_service_provider', 'garbage_collection_provider', 'laundry_service_provider',
+      'moving_service_provider', 'garbage_collection_provider', 'laundry_service_provider', 'cleaning_service_provider', 'network_service_provider', 'solar_service_provider', 'finishing_service_provider', 'technical_installation_service_provider', 'pest_control_service_provider',
     ].includes(profile.profile_category)) return null;
     if (Object.keys(data).length > 0) await reopenProfileForChanges(client, profile);
     const existing = await client.query(
@@ -835,7 +800,7 @@ export async function saveLocation(userId: string, data: SavedLocationInput) {
       await reopenProfileForChanges(client, profile);
       const businessCategories = ['agency', 'landlord', 'property_manager', 'real_estate_agent'];
       const providerCategories = [
-        'moving_service_provider', 'garbage_collection_provider', 'laundry_service_provider',
+        'moving_service_provider', 'garbage_collection_provider', 'laundry_service_provider', 'cleaning_service_provider', 'network_service_provider', 'solar_service_provider', 'finishing_service_provider', 'technical_installation_service_provider', 'pest_control_service_provider',
       ];
       const permitted = data.locationType === 'business_office'
         ? businessCategories.includes(profile.profile_category)
@@ -967,7 +932,7 @@ export async function addServiceArea(userId: string, data: ServiceAreaInput) {
   return transaction(async (client) => {
     const profile = await manageableProfile(client, data.profileId, userId);
     if (!profile || ![
-      'moving_service_provider', 'garbage_collection_provider', 'laundry_service_provider',
+      'moving_service_provider', 'garbage_collection_provider', 'laundry_service_provider', 'cleaning_service_provider', 'network_service_provider', 'solar_service_provider', 'finishing_service_provider', 'technical_installation_service_provider', 'pest_control_service_provider',
     ].includes(profile.profile_category)) return null;
     await reopenProfileForChanges(client, profile);
     const result = await client.query(
@@ -993,7 +958,7 @@ export async function listServiceAreas(profileId: string, userId: string) {
   const access = await pool.query(
     `SELECT 1 FROM specialized_profiles sp
       WHERE sp.id = $1 AND sp.profile_category IN (
-        'moving_service_provider', 'garbage_collection_provider', 'laundry_service_provider'
+        'moving_service_provider', 'garbage_collection_provider', 'laundry_service_provider', 'cleaning_service_provider', 'network_service_provider', 'solar_service_provider', 'finishing_service_provider', 'technical_installation_service_provider', 'pest_control_service_provider'
       ) AND (
         sp.user_id = $2 OR EXISTS (
           SELECT 1 FROM organisation_members om
@@ -1045,7 +1010,7 @@ export async function updateServiceArea(
     const profileId = area?.specialized_profile_id;
     if (!profileId) return null;
     if (![
-      'moving_service_provider', 'garbage_collection_provider', 'laundry_service_provider',
+      'moving_service_provider', 'garbage_collection_provider', 'laundry_service_provider', 'cleaning_service_provider', 'network_service_provider', 'solar_service_provider', 'finishing_service_provider', 'technical_installation_service_provider', 'pest_control_service_provider',
     ].includes(area.profile_category)) return null;
     const latitude = data.latitude === undefined ? area.latitude : data.latitude;
     const longitude = data.longitude === undefined ? area.longitude : data.longitude;
@@ -1117,7 +1082,7 @@ export async function deleteServiceArea(areaId: string, userId: string) {
         USING specialized_profiles sp
        WHERE psa.id = $1 AND sp.id = psa.specialized_profile_id
           AND sp.profile_category IN (
-            'moving_service_provider', 'garbage_collection_provider', 'laundry_service_provider'
+            'moving_service_provider', 'garbage_collection_provider', 'laundry_service_provider', 'cleaning_service_provider', 'network_service_provider', 'solar_service_provider', 'finishing_service_provider', 'technical_installation_service_provider', 'pest_control_service_provider'
           )
          AND (
            sp.user_id = $2 OR EXISTS (
@@ -1172,7 +1137,30 @@ export async function listVerificationRecords(profileId: string, userId: string)
   return result.rows;
 }
 
-export async function listProfilesForReview() {
+export async function listProfilesForReview(input: {
+  search?: string;
+  status?: string;
+  limit: number;
+  offset: number;
+}) {
+  const statuses = input.status
+    ? [input.status]
+    : ['submitted', 'pending_review'];
+  const params: unknown[] = [statuses];
+  let paramIndex = 2;
+  const conditions = [`sp.verification_status::text = ANY($1::text[])`];
+  if (input.search) {
+    conditions.push(
+      `(sp.full_name ILIKE $${paramIndex} OR sp.display_name ILIKE $${paramIndex} OR sp.business_name ILIKE $${paramIndex} OR sp.contact_email ILIKE $${paramIndex} OR sp.contact_phone ILIKE $${paramIndex})`,
+    );
+    params.push(`%${input.search}%`);
+    paramIndex++;
+  }
+  const where = `WHERE ${conditions.join(' AND ')}`;
+  const count = await pool.query<{ n: number }>(
+    `SELECT COUNT(*)::int AS n FROM specialized_profiles sp ${where}`,
+    params,
+  );
   const result = await pool.query(
     `SELECT sp.id, sp.profile_category AS "profileCategory", sp.full_name AS "fullName",
             sp.display_name AS "displayName", sp.business_name AS "businessName",
@@ -1183,10 +1171,12 @@ export async function listProfilesForReview() {
             pcm.missing_fields AS "missingFields"
        FROM specialized_profiles sp
        LEFT JOIN profile_completion_metadata pcm ON pcm.specialized_profile_id = sp.id
-      WHERE sp.verification_status IN ('submitted', 'pending_review')
-      ORDER BY sp.submitted_at ASC NULLS LAST`,
+      ${where}
+      ORDER BY sp.submitted_at ASC NULLS LAST
+      LIMIT $${paramIndex} OFFSET $${paramIndex + 1}`,
+    [...params, input.limit, input.offset],
   );
-  return result.rows;
+  return { rows: result.rows, total: count.rows[0]?.n ?? 0 };
 }
 
 export async function reviewProfile(
@@ -1197,9 +1187,11 @@ export async function reviewProfile(
   return transaction(async (client) => {
     const result = await client.query<ProfileRow>(
       `SELECT * FROM specialized_profiles
-        WHERE id = $1 AND verification_status IN ('submitted', 'pending_review')
+        WHERE id = $1
+          AND (verification_status IN ('submitted', 'pending_review', 'request_changes')
+            OR ($2 = 'suspended' AND verification_status = 'approved'))
         FOR UPDATE`,
-      [profileId],
+      [profileId, data.decision],
     );
     const profile = result.rows[0];
     if (!profile) return null;
@@ -1207,7 +1199,9 @@ export async function reviewProfile(
       ? 'approved'
       : data.decision === 'suspended'
         ? 'suspended'
-        : 'rejected';
+        : data.decision === 'request_changes'
+          ? 'request_changes'
+          : 'rejected';
     const updated = await client.query(
       `UPDATE specialized_profiles
           SET verification_status = $1, reviewed_at = NOW(), reviewed_by = $2,
@@ -1215,6 +1209,49 @@ export async function reviewProfile(
         WHERE id = $4 RETURNING *`,
       [status, reviewerId, data.rejectionReason ?? null, profileId],
     );
+    const capabilityRole: Partial<Record<ProfileCategory, string>> = {
+      landlord: 'landlord',
+      caretaker: 'caretaker',
+      real_estate_agent: 'letting_agent',
+      agency: 'letting_agent',
+      property_manager: 'property_manager',
+    };
+    const roleId = capabilityRole[profile.profile_category];
+    if (roleId && status === 'approved') {
+      await client.query(
+        `INSERT INTO role_assignments
+          (id, role_id, user_id, scope, assigned_by, specialized_profile_id)
+         VALUES (gen_random_uuid(), $1, $2, 'global', $3, $4)
+         ON CONFLICT (specialized_profile_id)
+           WHERE specialized_profile_id IS NOT NULL AND revoked_at IS NULL
+           DO NOTHING`,
+        [roleId, profile.user_id, reviewerId, profile.id],
+      );
+      await client.query(
+        `INSERT INTO user_roles (user_id, role_id, assigned_by)
+         VALUES ($1, $2, $3) ON CONFLICT (user_id, role_id) DO NOTHING`,
+        [profile.user_id, roleId, reviewerId],
+      );
+    } else if (roleId && status !== 'approved') {
+      await client.query(
+        `UPDATE role_assignments
+            SET revoked_at = NOW(), revoked_by = $1, revoked_reason = $2,
+                updated_at = NOW()
+          WHERE specialized_profile_id = $3 AND revoked_at IS NULL`,
+        [reviewerId, data.rejectionReason ?? `Profile ${status}`, profile.id],
+      );
+      await client.query(
+        `DELETE FROM user_roles ur
+          WHERE ur.user_id = $1 AND ur.role_id = $2
+            AND NOT EXISTS (
+              SELECT 1 FROM role_assignments ra
+               WHERE ra.user_id = $1 AND ra.role_id = $2 AND ra.scope = 'global'
+                 AND ra.revoked_at IS NULL
+                 AND (ra.expires_at IS NULL OR ra.expires_at > NOW())
+            )`,
+        [profile.user_id, roleId],
+      );
+    }
     const reviewedDocuments = await markProfileVerificationDocumentsReviewed(
       client, profileId, reviewerId,
     );
@@ -1247,6 +1284,7 @@ export async function getOrganizationProfile(organizationId: string, userId: str
   const result = await pool.query(
     `SELECT o.id, o.name, o.type AS category, o.description, o.contact_email AS "contactEmail",
             o.contact_phone AS "contactPhone", o.address, o.city, o.county, o.country,
+            o.public_call_enabled AS "publicCallEnabled",
             CASE WHEN om.role IN ('owner', 'admin') THEN o.registration_number END AS "registrationNumber",
             CASE WHEN om.role IN ('owner', 'admin') THEN o.tax_id END AS "taxId",
             o.logo_url AS "logoUrl", o.website_url AS "websiteUrl",
@@ -1302,16 +1340,37 @@ export async function updateOrganizationProfile(
       [organizationId, userId],
     );
     if (!['owner', 'admin'].includes(member.rows[0]?.role ?? '')) return null;
-    const organizationState = await client.query<{ verification_status: string }>(
-      'SELECT verification_status FROM organisations WHERE id = $1 FOR UPDATE',
+    const organizationState = await client.query<{
+      verification_status: string;
+      contact_phone: string | null;
+      public_call_enabled: boolean;
+    }>(
+      `SELECT verification_status, contact_phone, public_call_enabled
+         FROM organisations WHERE id = $1 FOR UPDATE`,
       [organizationId],
     );
-    if (!organizationState.rows[0]) return null;
+    const currentOrganization = organizationState.rows[0];
+    if (!currentOrganization) return null;
+    const publicCallEnabled =
+      data.publicCallEnabled ?? currentOrganization.public_call_enabled;
+    const publicCallPhone = data.contactPhone ?? currentOrganization.contact_phone;
+    if (
+      publicCallEnabled &&
+      (!publicCallPhone ||
+        publicCallPhone.trim().length < 7 ||
+        publicCallPhone.trim().length > 20 ||
+        !/^\+?[0-9][0-9 ()-]*$/.test(publicCallPhone.trim()))
+    ) {
+      throw new ValidationError(
+        'A valid organization business phone is required to enable public calls',
+      );
+    }
     const columns = {
       name: 'name',
       description: 'description',
       contactEmail: 'contact_email',
       contactPhone: 'contact_phone',
+      publicCallEnabled: 'public_call_enabled',
       address: 'address',
       city: 'city',
       county: 'county',
@@ -1333,8 +1392,11 @@ export async function updateOrganizationProfile(
       values.push(value);
       return `${columns[key as keyof typeof columns]} = $${index + 1}`;
     });
-    const previousStatus = organizationState.rows[0].verification_status;
-    if (['verified', 'in_review', 'rejected'].includes(previousStatus)) {
+    const previousStatus = currentOrganization.verification_status;
+    const verificationRelevantChange = entries.some(
+      ([key]) => key !== 'publicCallEnabled',
+    );
+    if (verificationRelevantChange && ['verified', 'in_review', 'rejected'].includes(previousStatus)) {
       setters.push(
         `verification_status = 'pending'`,
         'is_verified = FALSE',
@@ -1360,7 +1422,10 @@ export async function updateOrganizationProfile(
        VALUES ($1,'allow','organization.profile.update','organization',$2,$2,$3)`,
       [userId, organizationId, JSON.stringify({ updatedFields: entries.map(([key]) => key) })],
     );
-    if (['verified', 'in_review', 'rejected'].includes(previousStatus)) {
+    if (
+      verificationRelevantChange &&
+      ['verified', 'in_review', 'rejected'].includes(previousStatus)
+    ) {
       await client.query(
         `INSERT INTO organization_verification_records
           (organization_id, previous_status, new_status, decision)
@@ -1371,6 +1436,7 @@ export async function updateOrganizationProfile(
     const updated = await client.query(
       `SELECT o.id, o.name, o.type AS category, o.description, o.contact_email AS "contactEmail",
               o.contact_phone AS "contactPhone", o.address, o.city, o.county, o.country,
+              o.public_call_enabled AS "publicCallEnabled",
               o.registration_number AS "registrationNumber", o.tax_id AS "taxId",
               o.logo_url AS "logoUrl", o.website_url AS "websiteUrl",
               o.latitude, o.longitude, o.place_id AS "placeId",
@@ -1492,16 +1558,39 @@ export async function listOrganizationVerificationRecords(
   return result.rows;
 }
 
-export async function listOrganizationsForReview() {
+export async function listOrganizationsForReview(input: {
+  search?: string;
+  status?: string;
+  limit: number;
+  offset: number;
+}) {
+  const statuses = input.status ? [input.status] : ['in_review'];
+  const params: unknown[] = [statuses];
+  let paramIndex = 2;
+  const conditions = [`verification_status = ANY($1::text[])`];
+  if (input.search) {
+    conditions.push(
+      `(name ILIKE $${paramIndex} OR registration_number ILIKE $${paramIndex} OR contact_email ILIKE $${paramIndex} OR contact_phone ILIKE $${paramIndex})`,
+    );
+    params.push(`%${input.search}%`);
+    paramIndex++;
+  }
+  const where = `WHERE ${conditions.join(' AND ')}`;
+  const count = await pool.query<{ n: number }>(
+    `SELECT COUNT(*)::int AS n FROM organisations ${where}`,
+    params,
+  );
   const result = await pool.query(
     `SELECT id, name, type AS category, description,
             contact_email AS "contactEmail", contact_phone AS "contactPhone",
             address, city, county, country, verification_status AS "verificationStatus",
             created_at AS "createdAt"
-       FROM organisations WHERE verification_status = 'in_review'
-      ORDER BY updated_at ASC`,
+       FROM organisations ${where}
+      ORDER BY updated_at ASC
+      LIMIT $${paramIndex} OFFSET $${paramIndex + 1}`,
+    [...params, input.limit, input.offset],
   );
-  return result.rows;
+  return { rows: result.rows, total: count.rows[0]?.n ?? 0 };
 }
 
 export async function reviewOrganization(
@@ -1518,7 +1607,11 @@ export async function reviewOrganization(
     );
     const organization = result.rows[0];
     if (!organization) return null;
-    const status = data.decision === 'approved' ? 'verified' : 'rejected';
+    const status = data.decision === 'approved'
+      ? 'verified'
+      : data.decision === 'request_changes'
+        ? 'in_review'
+        : 'rejected';
     const updated = await client.query(
       `UPDATE organisations
           SET verification_status = $1, is_verified = $2,

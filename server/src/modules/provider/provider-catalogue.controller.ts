@@ -46,6 +46,13 @@ export async function getCatalogueByDomain(req: AuthenticatedRequest, res: Respo
   res.json({ success: true, data });
 }
 
+export async function getEligibleCatalogue(req: AuthenticatedRequest, res: Response) {
+  const userId = assertAuth(req);
+  const organizationId = str(req.query.organizationId);
+  const data = await service.getEligibleCatalogue(userId, organizationId ?? null);
+  res.json({ success: true, data });
+}
+
 // ---- Offerings ----
 export async function listOfferings(req: AuthenticatedRequest, res: Response) {
   const userId = assertAuth(req);

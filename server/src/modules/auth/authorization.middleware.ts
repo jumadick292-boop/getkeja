@@ -136,6 +136,33 @@ export const requirePlatformRole = (roleId: string): RequestHandler => {
   };
 };
 
+export const requireAnyPlatformRole = (roleIds: readonly string[]): RequestHandler => {
+  return async (req: Request, _res: Response, next: NextFunction) => {
+    try {
+      const context = await validateTokenAndGetContext(req);
+      if (!context) {
+        throw new UnauthorizedError();
+      }
+
+      let hasRole = false;
+      for (const roleId of roleIds) {
+        if (await authz.hasPlatformRole(context.userId, roleId)) {
+          hasRole = true;
+          break;
+        }
+      }
+
+      if (!hasRole) {
+        throw new ForbiddenError(`One of platform roles '${roleIds.join(', ')}' required`);
+      }
+
+      next();
+    } catch (error) {
+      next(error);
+    }
+  };
+};
+
 export const requireSystemRole: RequestHandler = async (
   req: Request,
   _res: Response,
@@ -147,9 +174,9 @@ export const requireSystemRole: RequestHandler = async (
       throw new UnauthorizedError();
     }
 
-    const hasSystemRole = await authz.hasSystemRole(context.userId);
-    if (!hasSystemRole) {
-      throw new ForbiddenError('System administrator access required');
+    const hasPlatformAdmin = await authz.hasPlatformAdminAccess(context.userId);
+    if (!hasPlatformAdmin) {
+      throw new ForbiddenError('Platform administrator access required');
     }
 
     next();

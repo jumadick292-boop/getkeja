@@ -2,8 +2,50 @@ import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:get_keja_mobile/app/theme/design_system.dart';
 import 'package:get_keja_mobile/features/house_seeker/domain/entities/house_seeker_models.dart';
-import 'package:get_keja_mobile/features/house_seeker/presentation/state/house_seeker_state.dart';
 import 'package:get_keja_mobile/features/house_seeker/presentation/widgets/format_utils.dart';
+import 'package:get_keja_mobile/features/house_seeker/presentation/widgets/price_label_logic.dart';
+import 'package:get_keja_mobile/l10n/generated/app_localizations.dart';
+
+String _audienceLabel(AppLocalizations l10n, String key) {
+  switch (key) {
+    case 'students':
+      return l10n.audienceStudents;
+    case 'professionals':
+      return l10n.audienceProfessionals;
+    case 'families':
+      return l10n.audienceFamilies;
+    case 'tourists':
+      return l10n.audienceTourists;
+    case 'general':
+    default:
+      return l10n.audienceGeneral;
+  }
+}
+
+String _landAreaLabel(Map<String, dynamic> land) {
+  final area = land['area'];
+  final unit = (land['areaUnit'] as String?) ?? 'sqm';
+  final areaText = area is num
+      ? (area == area.roundToDouble()
+            ? area.toInt().toString()
+            : area.toString())
+      : (area?.toString() ?? '');
+  return '$areaText ${_landUnitLabel(unit)}';
+}
+
+String _landUnitLabel(String unit) {
+  switch (unit) {
+    case 'acres':
+      return 'acres';
+    case 'hectares':
+      return 'ha';
+    case 'sqft':
+      return 'sqft';
+    case 'sqm':
+    default:
+      return 'sqm';
+  }
+}
 
 class HouseSeekerListingCard extends ConsumerWidget {
   const HouseSeekerListingCard({
@@ -30,6 +72,23 @@ class HouseSeekerListingCard extends ConsumerWidget {
   @override
   Widget build(BuildContext context, WidgetRef ref) {
     final unavailable = showStatusBadge && listing.listingStatus != 'published';
+    final priceLabel = inventoryPriceLabel(
+      pricing: listing.pricing == null
+          ? null
+          : PriceLabelInput(
+              amount: listing.pricing!.amount,
+              priceBasis: listing.pricing!.priceBasis,
+              priceFrequency: listing.pricing!.priceFrequency,
+              negotiable: listing.pricing!.negotiable,
+            ),
+      roomPrice: listing.roomPrice,
+      roomPriceUnit: listing.roomPriceUnit,
+      roomPriceFrequency: listing.roomPriceFrequency,
+      bedPrice: listing.bedPrice,
+      bedPriceUnit: listing.bedPriceUnit,
+      rentAmount: listing.rentAmount,
+      format: formatPrice,
+    );
     return Card(
       clipBehavior: Clip.antiAlias,
       margin: const EdgeInsets.only(bottom: AppSpacing.md),
@@ -53,6 +112,24 @@ class HouseSeekerListingCard extends ConsumerWidget {
                     right: AppSpacing.sm,
                     bottom: AppSpacing.sm,
                     child: _ImageCountBadge(count: listing.images.length),
+                  ),
+                if (listing.hasVideo)
+                  Positioned(
+                    left: AppSpacing.sm,
+                    bottom: AppSpacing.sm,
+                    child: Container(
+                      padding: const EdgeInsets.all(6),
+                      decoration: BoxDecoration(
+                        color: Colors.black.withValues(alpha: 0.55),
+                        shape: BoxShape.circle,
+                      ),
+                      child: const Icon(
+                        Icons.play_arrow_rounded,
+                        size: 18,
+                        color: Colors.white,
+                        semanticLabel: 'Property video',
+                      ),
+                    ),
                   ),
                 if (onToggleSave != null)
                   Positioned(
@@ -90,33 +167,70 @@ class HouseSeekerListingCard extends ConsumerWidget {
               child: Column(
                 crossAxisAlignment: CrossAxisAlignment.start,
                 children: <Widget>[
-                  Row(
-                    crossAxisAlignment: CrossAxisAlignment.start,
-                    children: <Widget>[
-                      Expanded(
-                        child: Text(
-                          listing.title ??
-                              listing.propertyTitle ??
-                              'Rental listing',
-                          style: AppTypography.titleMedium.copyWith(
-                            color: AppColors.text,
-                            fontWeight: FontWeight.w600,
-                          ),
-                          maxLines: 1,
-                          overflow: TextOverflow.ellipsis,
+                  LayoutBuilder(
+                    builder: (context, constraints) {
+                      final compactSummary =
+                          constraints.maxWidth < 360 ||
+                          MediaQuery.textScalerOf(context).scale(1) > 1.2;
+                      final title = Text(
+                        listing.title ??
+                            listing.propertyTitle ??
+                            'Rental listing',
+                        style: AppTypography.titleMedium.copyWith(
+                          color: AppColors.text,
+                          fontWeight: FontWeight.w600,
                         ),
-                      ),
-                      const SizedBox(width: AppSpacing.sm),
-                      Text(
-                        '${formatPrice(listing.rentAmount)}${listing.rentAmount != null ? '/mo' : ''}',
+                        maxLines: compactSummary ? 2 : 1,
+                        overflow: TextOverflow.ellipsis,
+                      );
+                      final price = Text(
+                        priceLabel,
+                        textAlign: compactSummary
+                            ? TextAlign.start
+                            : TextAlign.end,
                         style: AppTypography.titleMedium.copyWith(
                           color: AppColors.brand,
                           fontWeight: FontWeight.w700,
                         ),
-                      ),
-                    ],
+                      );
+                      if (compactSummary) {
+                        return Column(
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          children: [
+                            title,
+                            const SizedBox(height: AppSpacing.xs),
+                            price,
+                          ],
+                        );
+                      }
+                      return Row(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          Expanded(child: title),
+                          const SizedBox(width: AppSpacing.sm),
+                          price,
+                        ],
+                      );
+                    },
                   ),
                   const SizedBox(height: AppSpacing.xs),
+                  if ((listing.inventoryLabel ??
+                          listing.roomLabel ??
+                          listing.bedLabel) !=
+                      null)
+                    Padding(
+                      padding: const EdgeInsets.only(bottom: AppSpacing.xs),
+                      child: Text(
+                        listing.inventoryLabel ??
+                            listing.roomLabel ??
+                            listing.bedLabel!,
+                        style: AppTypography.bodySmall.copyWith(
+                          color: AppColors.mutedText,
+                        ),
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                      ),
+                    ),
                   if (listing.locationLabel != null)
                     Row(
                       children: <Widget>[
@@ -159,10 +273,50 @@ class HouseSeekerListingCard extends ConsumerWidget {
                           icon: Icons.apartment_outlined,
                           label: humanizeEnum(listing.propertyType),
                         ),
+                      if (listing.landDetails != null)
+                        _MetaChip(
+                          icon: Icons.landscape_outlined,
+                          label: _landAreaLabel(listing.landDetails!),
+                        ),
+                      if (listing.intendedAudience != null &&
+                          listing.intendedAudience != 'general')
+                        _MetaChip(
+                          icon: Icons.groups_outlined,
+                          label: _audienceLabel(
+                            AppLocalizations.of(context)!,
+                            listing.intendedAudience!,
+                          ),
+                        ),
                       if (listing.furnished == true)
                         const _MetaChip(
                           icon: Icons.chair_outlined,
                           label: 'Furnished',
+                        ),
+                      if (listing.availableBeds != null)
+                        _MetaChip(
+                          icon: Icons.bed_outlined,
+                          label:
+                              '${listing.availableBeds} bed space(s) available',
+                        ),
+                      if (listing.studentPriceUnit != null)
+                        _MetaChip(
+                          icon: Icons.payments_outlined,
+                          label: humanizeEnum(listing.studentPriceUnit),
+                        ),
+                      if (listing.shortStayMaxGuests != null)
+                        _MetaChip(
+                          icon: Icons.groups_outlined,
+                          label: 'Up to ${listing.shortStayMaxGuests} guests',
+                        ),
+                      if (listing.shortStayFurnished != null)
+                        _MetaChip(
+                          icon: Icons.chair_outlined,
+                          label: humanizeEnum(listing.shortStayFurnished),
+                        ),
+                      if (listing.shortStayPriceUnit != null)
+                        _MetaChip(
+                          icon: Icons.payments_outlined,
+                          label: humanizeEnum(listing.shortStayPriceUnit),
                         ),
                     ],
                   ),

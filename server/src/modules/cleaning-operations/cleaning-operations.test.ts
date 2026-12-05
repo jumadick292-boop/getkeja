@@ -8,11 +8,14 @@ import { describe, expect, it, afterAll } from 'vitest';
 import request from 'supertest';
 import { createApp } from '../../app.js';
 import { pool } from '../../db/pool.js';
+import * as authRepository from '../auth/auth.repository.js';
+import { encryptSecret } from '../auth/crypto.js';
 
 const app = createApp({ nodeEnv: 'test' });
 const future = new Date(Date.now() + 7 * 24 * 60 * 60 * 1000).toISOString();
 
 interface Session { id: string; token: string }
+interface CustomerSession extends Session { savedLocationId: string }
 
 async function registerUser(role: string): Promise<Session> {
   const email = `cl_${role}_${Date.now()}_${Math.random().toString(36).slice(2)}@example.com`;
@@ -30,26 +33,83 @@ async function registerUser(role: string): Promise<Session> {
     `INSERT INTO role_assignments (user_id, role_id, scope) VALUES ($1, $2, 'global') ON CONFLICT DO NOTHING`,
     [userId, role],
   );
+  const totpSecret = 'JBSWY3DPEHPK3PXPJBSWY3DPEHPK3PXP';
+  const mfaMethod = await authRepository.createMfaMethod(userId, 'totp', 'Cleaning integration test', true, {});
+  await authRepository.updateMfaMethod(mfaMethod.id, { isVerified: true });
+  await authRepository.createMfaTotpSecret(
+    userId,
+    mfaMethod.id,
+    encryptSecret(totpSecret),
+    'SHA1',
+    6,
+    30,
+  );
+  await authRepository.updateUserMfaEnrolled(userId, true);
   const login = await request(app).post('/api/auth/login/email').send({ email, password });
-  expect(login.status).toBe(200);
-  return { id: userId, token: login.headers['x-access-token'] as string };
+  expect(login.status, JSON.stringify(login.body)).toBe(200);
+  expect(login.body.data.authenticationStatus).toBe('mfa_required');
+  const { generate } = await import('otplib');
+  const totpCode = await generate({ secret: totpSecret, period: 30, digits: 6, algorithm: 'sha1' });
+  const verification = await request(app)
+    .post('/api/v1/auth/mfa/verify')
+    .set('X-Client-Platform', 'mobile')
+    .send({ challengeId: login.body.data.challengeId, totpCode });
+  expect(verification.status, JSON.stringify(verification.body)).toBe(200);
+  expect(verification.headers['x-access-token']).toBeDefined();
+  return { id: userId, token: verification.headers['x-access-token'] as string };
 }
 
 const auth = (token: string) => ({ Authorization: `Bearer ${token}` });
 
-async function createApprovedProfile(userId: string): Promise<string> {
+async function createApprovedProfile(
+  userId: string,
+  organizationId: string | null = null,
+  category = 'cleaning_service_provider',
+): Promise<string> {
   const r = await pool.query<{ id: string }>(
-    `INSERT INTO specialized_profiles (user_id, profile_category, business_name, verification_status)
-     VALUES ($1, 'moving_service_provider'::profile_category, $2, 'approved') RETURNING id`,
-    [userId, `Biz ${userId.slice(0, 8)}`],
+    `INSERT INTO specialized_profiles (user_id, profile_category, organisation_id, business_name, verification_status)
+     VALUES ($1, $2::profile_category, $3, $4, 'approved') RETURNING id`,
+    [userId, category, organizationId, `${category} ${userId.slice(0, 8)}`],
   );
   return r.rows[0]!.id;
 }
 
-const created = { users: [] as string[], profiles: [] as string[] };
+async function createOrganizationWithOwner(ownerId: string): Promise<string> {
+  const suffix = `${Date.now()}-${Math.random().toString(36).slice(2, 8)}`;
+  const result = await pool.query<{ id: string }>(
+    `INSERT INTO organisations (name, slug, type) VALUES ($1, $2, 'other') RETURNING id`,
+    [`Cleaning ${suffix}`, `cleaning-${suffix}`],
+  );
+  const organizationId = result.rows[0]!.id;
+  await pool.query(
+    `INSERT INTO organisation_members (organisation_id, user_id, role, status, joined_at)
+     VALUES ($1, $2, 'owner', 'active', NOW())`,
+    [organizationId, ownerId],
+  );
+  await pool.query(
+    `INSERT INTO role_assignments (id, role_id, user_id, scope, organization_id)
+     VALUES (gen_random_uuid(), 'organization_owner', $1, 'organization', $2)`,
+    [ownerId, organizationId],
+  );
+  return organizationId;
+}
+
+const created = { users: [] as string[], profiles: [] as string[], organizations: [] as string[] };
 afterAll(async () => {
+  await pool.query(
+    `DELETE FROM marketplace_operations_handoffs
+      WHERE service_request_id IN (
+        SELECT id FROM service_requests WHERE customer_user_id = ANY($1::uuid[])
+      )
+         OR provider_profile_id = ANY($2::uuid[])`,
+    [created.users, created.profiles],
+  );
   await pool.query(`DELETE FROM cleaning_jobs WHERE provider_profile_id = ANY($1::uuid[]) OR customer_user_id = ANY($2::uuid[])`, [created.profiles, created.users]);
   for (const p of created.profiles) await pool.query(`DELETE FROM specialized_profiles WHERE id = $1`, [p]);
+  if (created.organizations.length) {
+    await pool.query(`DELETE FROM organisation_members WHERE organisation_id = ANY($1::uuid[])`, [created.organizations]);
+    await pool.query(`DELETE FROM organisations WHERE id = ANY($1::uuid[])`, [created.organizations]);
+  }
   for (const u of created.users) {
     await pool.query(`DELETE FROM service_requests WHERE customer_user_id = $1`, [u]);
     await pool.query(`DELETE FROM role_assignments WHERE user_id = $1`, [u]);
@@ -61,7 +121,10 @@ afterAll(async () => {
 async function newProvider(categoryId = 'clean_home', domain = 'cleaning') {
   const { id, token } = await registerUser('service_provider');
   created.users.push(id);
-  const profileId = await createApprovedProfile(id);
+  const profileCategory = domain === 'pest_control'
+    ? 'pest_control_service_provider'
+    : 'cleaning_service_provider';
+  const profileId = await createApprovedProfile(id, null, profileCategory);
   created.profiles.push(profileId);
   const offering = await request(app).post('/api/v1/provider/services').set(auth(token)).send({
     profileId, domain, categoryId, title: 'Cleaning', status: 'active',
@@ -70,18 +133,26 @@ async function newProvider(categoryId = 'clean_home', domain = 'cleaning') {
   return { id, token, profileId };
 }
 
-async function newCustomer() {
+async function newCustomer(): Promise<CustomerSession> {
   const { id, token } = await registerUser('tenant');
   created.users.push(id);
-  return { id, token };
+  const location = await pool.query<{ id: string }>(
+    `INSERT INTO saved_locations
+       (user_id, location_type, location_source, label, latitude, longitude, formatted_address)
+     VALUES ($1, 'personal_residential', 'manual_map_pin', 'Home', -1.2921, 36.8219, 'Nairobi')
+     RETURNING id`,
+    [id],
+  );
+  return { id, token, savedLocationId: location.rows[0]!.id };
 }
 
-async function acceptedQuotation(customer: Session, provider: Session & { profileId: string }, categoryId = 'clean_home', details: Record<string, unknown> = {}) {
+async function acceptedQuotation(customer: CustomerSession, provider: Session & { profileId: string }, categoryId = 'clean_home', details: Record<string, unknown> = {}) {
   const created1 = await request(app).post('/api/v1/marketplace/requests').set(auth(customer.token)).send({
     categoryId,
     description: 'Request for cleaning service at my property',
     details,
     serviceCounty: 'Nairobi',
+    savedLocationId: customer.savedLocationId,
   });
   expect(created1.status, JSON.stringify(created1.body)).toBe(201);
   const requestId = created1.body.data.id as string;
@@ -257,5 +328,213 @@ describe('Task 13.13 cleaning & property care operations', () => {
 
     const bad = await request(app).post(`/api/v1/cleaning-operations/provider/jobs/${jobId}/progress`).set(auth(provider.token)).send({ to: 'completed' });
     expect(bad.status).toBe(409);
+  });
+
+  it('9. organization owner can manage a Cleaning job but membership alone cannot', async () => {
+    const owner = await registerUser('service_provider');
+    const customer = await newCustomer();
+    created.users.push(owner.id);
+    const organizationId = await createOrganizationWithOwner(owner.id);
+    created.organizations.push(organizationId);
+    const profileId = await createApprovedProfile(owner.id, organizationId);
+    created.profiles.push(profileId);
+
+    const offering = await request(app).post('/api/v1/provider/services').set(auth(owner.token)).send({
+      profileId, domain: 'cleaning', categoryId: 'clean_home', title: 'Organization cleaning', status: 'active',
+    });
+    expect(offering.status, JSON.stringify(offering.body)).toBe(201);
+    const provider = { ...owner, profileId };
+    const { quotationId } = await acceptedQuotation(customer, provider);
+    const createdJob = await request(app)
+      .post('/api/v1/cleaning-operations/provider/jobs')
+      .set(auth(owner.token))
+      .send({ quotationId });
+    expect(createdJob.status, JSON.stringify(createdJob.body)).toBe(201);
+    const jobId = createdJob.body.data.id as string;
+    const ownerAccess = await request(app)
+      .get(`/api/v1/cleaning-operations/provider/jobs/${jobId}`)
+      .set(auth(owner.token));
+    expect(ownerAccess.status).toBe(200);
+    expect(ownerAccess.body.data.permissions['provider.cleaning.update_progress']).toBe(true);
+
+    const member = await newCustomer();
+    const memberOrganization = await pool.query(
+      `INSERT INTO organisation_members (organisation_id, user_id, role, status, joined_at)
+       VALUES ($1, $2, 'member', 'active', NOW())`,
+      [organizationId, member.id],
+    );
+    expect(memberOrganization.rowCount).toBe(1);
+    const memberAccess = await request(app)
+      .get(`/api/v1/cleaning-operations/provider/jobs/${jobId}`)
+      .set(auth(member.token));
+    expect(memberAccess.status).toBe(403);
+
+    await pool.query(
+      `UPDATE organisation_members SET status = 'removed'
+       WHERE organisation_id = $1 AND user_id = $2`,
+      [organizationId, member.id],
+    );
+    const revokedMemberAccess = await request(app)
+      .get(`/api/v1/cleaning-operations/provider/jobs/${jobId}`)
+      .set(auth(member.token));
+    expect(revokedMemberAccess.status).toBe(403);
+  });
+
+  it('10. material and amendment decisions are pending-only and update approved totals', async () => {
+    const customer = await newCustomer();
+    const provider = await newProvider();
+    const { quotationId } = await acceptedQuotation(customer, provider);
+    const createdJob = await request(app)
+      .post('/api/v1/cleaning-operations/provider/jobs')
+      .set(auth(provider.token))
+      .send({ quotationId });
+    expect(createdJob.status).toBe(201);
+    const jobId = createdJob.body.data.id as string;
+
+    const material = await request(app)
+      .post(`/api/v1/cleaning-operations/provider/jobs/${jobId}/materials`)
+      .set(auth(provider.token))
+      .send({ description: 'Extra detergent', quantity: 2, unit: 'litre', proposedCost: 750 });
+    expect(material.status).toBe(201);
+    const materialId = material.body.data.materials[material.body.data.materials.length - 1].id as string;
+
+    const duplicateMaterial = await request(app)
+      .post(`/api/v1/cleaning-operations/provider/jobs/${jobId}/materials`)
+      .set(auth(provider.token))
+      .send({ description: 'Extra detergent', quantity: 2, unit: 'litre', proposedCost: 750 });
+    expect(duplicateMaterial.status).toBe(409);
+
+    const approved = await request(app)
+      .post(`/api/v1/cleaning-operations/jobs/${jobId}/materials/${materialId}/decide`)
+      .set(auth(customer.token))
+      .send({ decision: 'approve' });
+    expect(approved.status).toBe(200);
+    expect(Number(approved.body.data.agreedPrice)).toBe(5750);
+
+    const repeated = await request(app)
+      .post(`/api/v1/cleaning-operations/jobs/${jobId}/materials/${materialId}/decide`)
+      .set(auth(customer.token))
+      .send({ decision: 'reject' });
+    expect(repeated.status).toBe(409);
+
+    const amendment = await request(app)
+      .post(`/api/v1/cleaning-operations/provider/jobs/${jobId}/amendments`)
+      .set(auth(provider.token))
+      .send({ reason: 'Clean balcony', additionalCost: 500 });
+    expect(amendment.status).toBe(201);
+    const amendmentId = amendment.body.data.amendments[amendment.body.data.amendments.length - 1].id as string;
+
+    const repeatedAmendment = await request(app)
+      .post(`/api/v1/cleaning-operations/provider/jobs/${jobId}/amendments`)
+      .set(auth(provider.token))
+      .send({ reason: 'Clean balcony', additionalCost: 500 });
+    expect(repeatedAmendment.status).toBe(409);
+
+    const approvedAmendment = await request(app)
+      .post(`/api/v1/cleaning-operations/jobs/${jobId}/amendments/${amendmentId}/decide`)
+      .set(auth(customer.token))
+      .send({ decision: 'approve' });
+    expect(approvedAmendment.status).toBe(200);
+    expect(Number(approvedAmendment.body.data.agreedPrice)).toBe(6250);
+
+    const repeatedDecision = await request(app)
+      .post(`/api/v1/cleaning-operations/jobs/${jobId}/amendments/${amendmentId}/decide`)
+      .set(auth(customer.token))
+      .send({ decision: 'reject' });
+    expect(repeatedDecision.status).toBe(409);
+  });
+
+  it('11. saved Cleaning service locations are owner-scoped and use canonical details', async () => {
+    const customer = await newCustomer();
+    const otherCustomer = await newCustomer();
+    const otherLocation = await pool.query<{ id: string }>(
+      `INSERT INTO saved_locations
+         (user_id, location_type, latitude, longitude, formatted_address, county, city, location_source)
+       VALUES ($1, 'personal_residential', -1.2, 36.8, 'Other Road', 'Nairobi', 'Nairobi', 'text_entry')
+       RETURNING id`,
+      [otherCustomer.id],
+    );
+    const body = {
+      categoryId: 'clean_home',
+      description: 'Clean my home using saved service location',
+      details: { propertyType: 'residential' },
+      savedLocationId: otherLocation.rows[0]!.id,
+      serviceAddress: 'Forged location',
+      serviceCounty: 'Forged county',
+    };
+    const forbidden = await request(app)
+      .post('/api/v1/marketplace/requests')
+      .set(auth(customer.token))
+      .send(body);
+    expect(forbidden.status).toBe(403);
+
+    const ownLocation = await pool.query<{ id: string }>(
+      `INSERT INTO saved_locations
+         (user_id, location_type, latitude, longitude, formatted_address, county, city, location_source)
+       VALUES ($1, 'personal_residential', -1.3, 36.9, 'Saved Home Road', 'Kiambu', 'Ruiru', 'text_entry')
+       RETURNING id`,
+      [customer.id],
+    );
+    const createdRequest = await request(app)
+      .post('/api/v1/marketplace/requests')
+      .set(auth(customer.token))
+      .send({
+        ...body,
+        savedLocationId: ownLocation.rows[0]!.id,
+      });
+    expect(createdRequest.status, JSON.stringify(createdRequest.body)).toBe(201);
+    expect(createdRequest.body.data.serviceAddress).toBe('Saved Home Road');
+    expect(createdRequest.body.data.serviceCounty).toBe('Kiambu');
+    expect(createdRequest.body.data.serviceCity).toBe('Ruiru');
+  });
+
+  it('12. Pest Control requires an authorized property or landlord approval workflow', async () => {
+    const customer = await newCustomer();
+    const createdRequest = await request(app).post('/api/v1/marketplace/requests').set(auth(customer.token)).send({
+      categoryId: 'pest_control_general',
+      description: 'Inspection for suspected termites',
+      details: {
+        pestType: 'termite',
+        affectedAreas: 'Roof and kitchen',
+        severity: 'high',
+        propertyOccupied: true,
+        treatmentType: 'inspection',
+        preferredDate: '2026-12-20',
+      },
+      serviceCounty: 'Nairobi',
+    });
+    expect(createdRequest.status).toBe(403);
+    expect(createdRequest.body.message).toContain('authorized property or landlord approval workflow');
+    const stored = await pool.query<{ count: string }>(
+      'SELECT COUNT(*)::text AS count FROM service_requests WHERE customer_user_id = $1',
+      [customer.id],
+    );
+    expect(Number(stored.rows[0]!.count)).toBe(0);
+  });
+
+  it('13. Landscaping requires an authorized property or landlord approval workflow', async () => {
+    const customer = await newCustomer();
+    const createdRequest = await request(app).post('/api/v1/marketplace/requests').set(auth(customer.token)).send({
+      categoryId: 'landscaping_general',
+      description: 'Garden landscaping and lawn maintenance',
+      details: {
+        workType: 'maintenance',
+        areaSize: '200 sq m',
+        vegetation: 'Long grass and mature shrubs',
+        requestedTasks: ['mowing', 'trimming'],
+        frequency: 'fortnightly',
+        siteConditions: 'Narrow side access',
+        hazardsOrSpecialRequirements: 'Avoid planted beds',
+        preferredDate: '2026-12-22',
+      },
+      serviceCounty: 'Nairobi',
+    });
+    expect(createdRequest.status).toBe(403);
+    expect(createdRequest.body.message).toContain('authorized property or landlord approval workflow');
+    const stored = await pool.query<{ count: string }>(
+      'SELECT COUNT(*)::text AS count FROM service_requests WHERE customer_user_id = $1',
+      [customer.id],
+    );
+    expect(Number(stored.rows[0]!.count)).toBe(0);
   });
 });

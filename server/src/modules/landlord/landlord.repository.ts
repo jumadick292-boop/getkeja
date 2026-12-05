@@ -7,6 +7,56 @@ import {
   classifyEventType,
 } from '../auth/transactional-outbox.service.js';
 import { enqueueSearchAlert } from '../house-seeker/search-alert.worker.js';
+import { ConflictError, HttpError } from '../../shared/errors.js';
+import { validateListingPublication } from './publication.js';
+
+export async function findAccessiblePropertyIds(userId: string): Promise<string[]> {
+  const result = await pool.query<{ propertyId: string }>(
+    `SELECT DISTINCT p.id AS "propertyId"
+       FROM properties p
+      WHERE EXISTS (
+        SELECT 1 FROM property_ownerships po
+        WHERE po.property_id = p.id
+          AND po.user_id = $1
+          AND po.status = 'active'
+          AND (po.effective_to IS NULL OR po.effective_to > NOW())
+      )
+      OR EXISTS (
+        SELECT 1 FROM property_assignments pa
+        WHERE pa.property_id = p.id
+          AND pa.user_id = $1
+          AND pa.status = 'active'
+          AND pa.assignment_type IN ('property_manager', 'letting_agent')
+          AND (pa.effective_from IS NULL OR pa.effective_from <= NOW())
+          AND (pa.effective_to IS NULL OR pa.effective_to > NOW())
+      )
+      OR EXISTS (
+        SELECT 1
+          FROM property_ownerships po
+          JOIN organisation_members om
+            ON om.organisation_id = po.organisation_id
+          WHERE po.property_id = p.id
+            AND po.organisation_id IS NOT NULL
+            AND po.status = 'active'
+            AND (po.effective_to IS NULL OR po.effective_to > NOW())
+            AND om.user_id = $1
+            AND om.status = 'active'
+            AND om.role IN ('owner', 'admin')
+      )
+      OR EXISTS (
+        SELECT 1
+          FROM organisation_members om
+          WHERE p.organisation_id IS NOT NULL
+            AND om.organisation_id = p.organisation_id
+            AND om.user_id = $1
+            AND om.status = 'active'
+            AND om.role IN ('owner', 'admin')
+      )
+     ORDER BY "propertyId"`,
+    [userId],
+  );
+  return result.rows.map((row) => row.propertyId);
+}
 
 // ============================================================================
 // LISTING REPOSITORY
@@ -16,11 +66,15 @@ export interface Listing {
   id: string;
   propertyId: string;
   unitId: string | null;
+  studentRoomId?: string | null;
+  studentBedId?: string | null;
   title: string;
   description: string | null;
   status: string;
   rentAmount: number | null;
   depositAmount: number;
+  pricingFrequency?: string;
+  availabilityStatus?: string;
   availableFrom: Date | null;
   availableTo: Date | null;
   furnished: boolean;
@@ -44,10 +98,14 @@ export interface Listing {
 export async function createListing(data: {
   propertyId: string;
   unitId: string | null;
+  studentRoomId?: string | null;
+  studentBedId?: string | null;
   title: string;
   description: string | null;
   rentAmount: number;
   depositAmount: number;
+  pricingFrequency?: string;
+  availabilityStatus?: string;
   availableFrom: Date | null;
   availableTo: Date | null;
   furnished: boolean;
@@ -62,15 +120,19 @@ export async function createListing(data: {
 }): Promise<Listing> {
   const result = await pool.query<Listing>(
     `INSERT INTO property_listings (
-      property_id, unit_id, title, description, status, rent_amount, deposit_amount,
+      property_id, unit_id, student_room_id, student_bed_id, title, description, status, rent_amount, deposit_amount,
+      pricing_frequency, availability_status,
       available_from, available_to, furnished, pet_policy, smoking_allowed,
       features, amenities, images, floor_plan_url, virtual_tour_url, created_by
     ) VALUES (
-      $1, $2, $3, $4, 'draft', $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17
+      $1, $2, $3, $4, $5, $6, 'draft', $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17, $18, $19, $20, $21
     )
     RETURNING
-      id, property_id as "propertyId", unit_id as "unitId", title, description, status,
+      id, property_id as "propertyId", unit_id as "unitId",
+      student_room_id as "studentRoomId", student_bed_id as "studentBedId",
+      title, description, status,
       rent_amount as "rentAmount", deposit_amount as "depositAmount",
+      pricing_frequency as "pricingFrequency", availability_status as "availabilityStatus",
       available_from as "availableFrom", available_to as "availableTo", furnished,
       pet_policy as "petPolicy", smoking_allowed as "smokingAllowed",
       features, amenities, images, floor_plan_url as "floorPlanUrl",
@@ -79,8 +141,11 @@ export async function createListing(data: {
       paused_at as "pausedAt", withdrawn_at as "withdrawnAt",
       archived_at as "archivedAt", created_at as "createdAt", updated_at as "updatedAt"`,
     [
-      data.propertyId, data.unitId, data.title, data.description ?? null,
-      data.rentAmount, data.depositAmount, data.availableFrom ?? null,
+      data.propertyId, data.unitId, data.studentRoomId ?? null, data.studentBedId ?? null,
+      data.title, data.description ?? null,
+      data.rentAmount, data.depositAmount,
+      data.pricingFrequency ?? 'monthly', data.availabilityStatus ?? 'available',
+      data.availableFrom ?? null,
       data.availableTo ?? null, data.furnished, data.petPolicy ?? null,
       data.smokingAllowed, data.features ?? null, data.amenities ?? null,
       data.images ?? null, data.floorPlanUrl ?? null, data.virtualTourUrl ?? null,
@@ -90,11 +155,69 @@ export async function createListing(data: {
   return result.rows[0]!;
 }
 
+// Task 16.3 — validate that a listing's inventory references belong to the
+// same property (RMS unit via units.id, room via student_rooms.id, bed via
+// student_beds.id). Cross-property references are rejected before persistence.
+export async function assertListingInventoryBelongsToProperty(
+  propertyId: string,
+  refs: { unitId?: string | null; studentRoomId?: string | null; studentBedId?: string | null },
+): Promise<void> {
+  if (refs.unitId) {
+    const r = await pool.query('SELECT property_id FROM units WHERE id = $1', [refs.unitId]);
+    if (!r.rows[0] || r.rows[0].property_id !== propertyId) {
+      throw new HttpError('unitId does not belong to the property', 422);
+    }
+  }
+  if (refs.studentRoomId) {
+    const r = await pool.query('SELECT property_id FROM student_rooms WHERE id = $1', [refs.studentRoomId]);
+    if (!r.rows[0] || r.rows[0].property_id !== propertyId) {
+      throw new HttpError('studentRoomId does not belong to the property', 422);
+    }
+  }
+  if (refs.studentBedId) {
+    const r = await pool.query('SELECT property_id FROM student_beds WHERE id = $1', [refs.studentBedId]);
+    if (!r.rows[0] || r.rows[0].property_id !== propertyId) {
+      throw new HttpError('studentBedId does not belong to the property', 422);
+    }
+  }
+}
+
+// Task 16.3 — a listing may only be published while its referenced inventory
+// still exists and is eligible. Prevents advertising deleted/unavailable rooms,
+// beds or units.
+export async function assertListingInventoryPublishable(listingId: string): Promise<void> {
+  const l = await pool.query(
+    `SELECT unit_id, student_room_id, student_bed_id FROM property_listings WHERE id = $1`,
+    [listingId],
+  );
+  const row = l.rows[0];
+  if (!row) throw new HttpError('Listing not found', 404);
+  if (row.student_room_id) {
+    const r = await pool.query('SELECT status FROM student_rooms WHERE id = $1', [row.student_room_id]);
+    if (!r.rows[0] || r.rows[0].status !== 'available') {
+      throw new HttpError('The advertised room is no longer available', 422);
+    }
+  }
+  if (row.student_bed_id) {
+    const r = await pool.query('SELECT status FROM student_beds WHERE id = $1', [row.student_bed_id]);
+    if (!r.rows[0] || r.rows[0].status !== 'available') {
+      throw new HttpError('The advertised bed is no longer available', 422);
+    }
+  }
+  if (row.unit_id) {
+    const r = await pool.query('SELECT id FROM units WHERE id = $1', [row.unit_id]);
+    if (!r.rows[0]) throw new HttpError('The advertised unit no longer exists', 422);
+  }
+}
+
 export async function findListingById(listingId: string): Promise<Listing | undefined> {
   const result = await pool.query<Listing>(
     `SELECT
-      id, property_id as "propertyId", unit_id as "unitId", title, description, status,
+      id, property_id as "propertyId", unit_id as "unitId",
+      student_room_id as "studentRoomId", student_bed_id as "studentBedId",
+      title, description, status,
       rent_amount as "rentAmount", deposit_amount as "depositAmount",
+      pricing_frequency as "pricingFrequency", availability_status as "availabilityStatus",
       available_from as "availableFrom", available_to as "availableTo", furnished,
       pet_policy as "petPolicy", smoking_allowed as "smokingAllowed",
       features, amenities, images, floor_plan_url as "floorPlanUrl",
@@ -111,10 +234,16 @@ export async function findListingById(listingId: string): Promise<Listing | unde
 export async function updateListing(
   listingId: string,
   data: Partial<{
+    unitId: string | null;
+    inventoryUnitId: string | null;
+    studentRoomId: string | null;
+    studentBedId: string | null;
     title: string;
     description: string | null;
     rentAmount: number;
     depositAmount: number;
+    pricingFrequency: string;
+    availabilityStatus: string;
     availableFrom: Date | null;
     availableTo: Date | null;
     furnished: boolean;
@@ -133,10 +262,15 @@ export async function updateListing(
   let paramIndex = 1;
 
   const columnMap: Record<string, string> = {
+    unitId: 'unit_id',
+    studentRoomId: 'student_room_id',
+    studentBedId: 'student_bed_id',
     title: 'title',
     description: 'description',
     rentAmount: 'rent_amount',
     depositAmount: 'deposit_amount',
+    pricingFrequency: 'pricing_frequency',
+    availabilityStatus: 'availability_status',
     availableFrom: 'available_from',
     availableTo: 'available_to',
     furnished: 'furnished',
@@ -165,8 +299,11 @@ export async function updateListing(
   const result = await pool.query<Listing>(
     `UPDATE property_listings SET ${fields.join(', ')} WHERE id = $${paramIndex}
     RETURNING
-      id, property_id as "propertyId", unit_id as "unitId", title, description, status,
+      id, property_id as "propertyId", unit_id as "unitId",
+      student_room_id as "studentRoomId", student_bed_id as "studentBedId",
+      title, description, status,
       rent_amount as "rentAmount", deposit_amount as "depositAmount",
+      pricing_frequency as "pricingFrequency", availability_status as "availabilityStatus",
       available_from as "availableFrom", available_to as "availableTo", furnished,
       pet_policy as "petPolicy", smoking_allowed as "smokingAllowed",
       features, amenities, images, floor_plan_url as "floorPlanUrl",
@@ -203,8 +340,11 @@ export async function setListingStatus(
   const result = await pool.query<Listing>(
     `UPDATE property_listings SET ${fields.join(', ')} WHERE id = $${paramIndex}
     RETURNING
-      id, property_id as "propertyId", unit_id as "unitId", title, description, status,
+      id, property_id as "propertyId", unit_id as "unitId",
+      student_room_id as "studentRoomId", student_bed_id as "studentBedId",
+      title, description, status,
       rent_amount as "rentAmount", deposit_amount as "depositAmount",
+      pricing_frequency as "pricingFrequency", availability_status as "availabilityStatus",
       available_from as "availableFrom", available_to as "availableTo", furnished,
       pet_policy as "petPolicy", smoking_allowed as "smokingAllowed",
       features, amenities, images, floor_plan_url as "floorPlanUrl",
@@ -227,12 +367,227 @@ export async function setListingStatus(
   return listing;
 }
 
-// ============================================================================
-// LISTING REPOSITORY (continued - findListings)
-// ============================================================================
+// Task 16.8 — atomic publish: validate + transition in one transaction with a
+// row lock so concurrent publish attempts cannot race. Throws a 422 HttpError
+// carrying structured `details` when validation fails; the draft is preserved.
+export async function publishListingAtomic(
+  listingId: string,
+  updatedBy: string,
+): Promise<Listing | undefined> {
+  return transaction(async (client) => {
+    const current = await client.query(
+      `SELECT id FROM property_listings WHERE id = $1 FOR UPDATE`,
+      [listingId],
+    );
+    if (!current.rows[0]) return undefined;
+
+    const validation = await validateListingPublication(client, listingId);
+    if (!validation.ok) {
+      throw new HttpError(
+        'Listing does not meet publication requirements',
+        422,
+        validation.details,
+        'PUBLICATION_VALIDATION_FAILED',
+      );
+    }
+
+    const result = await client.query<Listing>(
+      `UPDATE property_listings
+          SET status = 'published', published_at = NOW(), updated_by = $2, updated_at = NOW()
+        WHERE id = $1
+        RETURNING
+          id, property_id as "propertyId", unit_id as "unitId",
+          student_room_id as "studentRoomId", student_bed_id as "studentBedId",
+          title, description, status,
+          rent_amount as "rentAmount", deposit_amount as "depositAmount",
+          pricing_frequency as "pricingFrequency", availability_status as "availabilityStatus",
+          available_from as "availableFrom", available_to as "availableTo", furnished,
+          pet_policy as "petPolicy", smoking_allowed as "smokingAllowed",
+          features, amenities, images, floor_plan_url as "floorPlanUrl",
+          virtual_tour_url as "virtualTourUrl", created_by as "createdBy",
+          updated_by as "updatedBy", published_at as "publishedAt",
+          paused_at as "pausedAt", withdrawn_at as "withdrawnAt",
+          archived_at as "archivedAt", created_at as "createdAt", updated_at as "updatedAt"`,
+      [listingId, updatedBy],
+    );
+    return result.rows[0];
+  });
+}
+
+// Task 16.11 — serialize moderation decisions and persist their audit atomically.
+export async function decideListingModeration(
+  listingId: string,
+  reviewerId: string,
+  decision: 'approved' | 'rejected',
+  reason: string | null,
+): Promise<Listing | undefined> {
+  return transaction(async (client) => {
+    const current = await client.query<{ id: string; status: string }>(
+      `SELECT id, status FROM property_listings WHERE id = $1 FOR UPDATE`,
+      [listingId],
+    );
+    if (!current.rows[0]) return undefined;
+    if (current.rows[0].status !== 'pending_review') {
+      throw new ConflictError(
+        decision === 'approved'
+          ? 'Only listings pending review can be approved'
+          : 'Only listings pending review can be rejected',
+      );
+    }
+
+    if (decision === 'approved') {
+      const validation = await validateListingPublication(client, listingId);
+      if (!validation.ok) {
+        throw new HttpError(
+          'Listing does not meet publication requirements',
+          422,
+          validation.details,
+          'PUBLICATION_VALIDATION_FAILED',
+        );
+      }
+    }
+
+    const result = await client.query<Listing>(
+      `UPDATE property_listings
+          SET status = $3::listing_status,
+              published_at = CASE WHEN $3::listing_status = 'published'::listing_status
+                                   THEN NOW() ELSE published_at END,
+              updated_by = $2,
+              updated_at = NOW()
+        WHERE id = $1 AND status = 'pending_review'
+        RETURNING
+          id, property_id as "propertyId", unit_id as "unitId",
+          student_room_id as "studentRoomId", student_bed_id as "studentBedId",
+          title, description, status,
+          rent_amount as "rentAmount", deposit_amount as "depositAmount",
+          pricing_frequency as "pricingFrequency", availability_status as "availabilityStatus",
+          available_from as "availableFrom", available_to as "availableTo", furnished,
+          pet_policy as "petPolicy", smoking_allowed as "smokingAllowed",
+          features, amenities, images, floor_plan_url as "floorPlanUrl",
+          virtual_tour_url as "virtualTourUrl", created_by as "createdBy",
+          updated_by as "updatedBy", published_at as "publishedAt",
+          paused_at as "pausedAt", withdrawn_at as "withdrawnAt",
+          archived_at as "archivedAt", created_at as "createdAt", updated_at as "updatedAt"`,
+      [listingId, reviewerId, decision === 'approved' ? 'published' : 'rejected'],
+    );
+    const listing = result.rows[0];
+    if (!listing) {
+      throw new ConflictError(
+        decision === 'approved'
+          ? 'Only listings pending review can be approved'
+          : 'Only listings pending review can be rejected',
+      );
+    }
+
+    await client.query(
+      `INSERT INTO listing_moderation_reviews (listing_id, reviewer_id, decision, reason)
+       VALUES ($1, $2, $3, $4)`,
+      [listingId, reviewerId, decision, reason],
+    );
+    return listing;
+  });
+}
+
+export async function findModerationReviews(listingId: string) {
+  const result = await pool.query(
+    `SELECT id, listing_id as "listingId", reviewer_id as "reviewerId",
+            decision, reason, created_at as "createdAt"
+       FROM listing_moderation_reviews
+      WHERE listing_id = $1
+      ORDER BY created_at DESC`,
+    [listingId],
+  );
+  return result.rows;
+}
+
+// Task 16.11 — paginated moderation queue (pending_review by default). Never
+// loads all listings; the client pages through this authorized endpoint.
+const MODERATION_QUEUE_SELECT = `
+  pl.id AS "listingId",
+  pl.title,
+  pl.description,
+  pl.status,
+  pl.rent_amount AS "rentAmount",
+  pl.pricing_frequency AS "pricingFrequency",
+  pl.created_at AS "createdAt",
+  pl.updated_at AS "updatedAt",
+  p.id AS "propertyId",
+  p.title AS "propertyTitle",
+  p.city,
+  p.county,
+  p.market_category AS "marketCategory",
+  p.property_type_key AS "propertyTypeKey",
+  p.listing_intent AS "listingIntent",
+  p.intended_audience AS "intendedAudience",
+  CASE
+    WHEN pl.student_bed_id IS NOT NULL THEN 'bed'
+    WHEN pl.student_room_id IS NOT NULL THEN 'room'
+    WHEN pl.unit_id IS NOT NULL THEN 'unit'
+    ELSE 'property' END AS "listingScope",
+  (SELECT amount FROM property_pricing pp
+     WHERE pp.property_id = p.id AND pp.status = 'active'
+       AND pp.subject_type IN ('property', 'land')
+       AND pp.subject_id IS NULL
+     ORDER BY pp.created_at DESC LIMIT 1) AS "advertisedAmount",
+  (SELECT currency FROM property_pricing pp
+     WHERE pp.property_id = p.id AND pp.status = 'active'
+       AND pp.subject_type IN ('property', 'land')
+       AND pp.subject_id IS NULL
+     ORDER BY pp.created_at DESC LIMIT 1) AS "advertisedCurrency"`;
+
+export async function findModerationQueue(query: {
+  status?: string;
+  limit?: number;
+  offset?: number;
+}): Promise<{ items: unknown[]; total: number }> {
+  const status = query.status ?? 'pending_review';
+  const limit = Math.min(Math.max(query.limit ?? 20, 1), 100);
+  const offset = Math.max(query.offset ?? 0, 0);
+  const countRes = await pool.query<{ count: string }>(
+    `SELECT COUNT(*) AS count FROM property_listings WHERE status = $1`,
+    [status],
+  );
+  const total = Number(countRes.rows[0]?.count ?? 0);
+  const result = await pool.query(
+    `SELECT ${MODERATION_QUEUE_SELECT}
+       FROM property_listings pl
+       JOIN properties p ON p.id = pl.property_id
+      WHERE pl.status = $1
+      ORDER BY pl.updated_at DESC
+      LIMIT $2 OFFSET $3`,
+    [status, limit, offset],
+  );
+  return { items: result.rows, total };
+}
+
+// Task 16.11 — full listing + property + active pricing for moderator review.
+export async function findListingForModeration(listingId: string) {
+  const listing = await findListingById(listingId);
+  if (!listing) return null;
+  const property = await findPropertyById(listing.propertyId);
+  const pricing = await pool.query(
+    `SELECT id, property_id AS "propertyId", subject_type AS "subjectType",
+            subject_id AS "subjectId", listing_intent AS "listingIntent",
+            amount, currency, price_basis AS "priceBasis",
+            price_frequency AS "priceFrequency", negotiable, status
+       FROM property_pricing
+      WHERE property_id = $1 AND status = 'active'
+      ORDER BY created_at DESC`,
+    [listing.propertyId],
+  );
+  const history = await findModerationReviews(listingId);
+  return { listing, property, pricing: pricing.rows, history };
+}
+
+// Task 16.11 — run publication validation outside a request transaction so the
+// moderator detail can surface actionable status without mutating anything.
+export async function checkListingPublication(listingId: string) {
+  return transaction(async (client) => validateListingPublication(client, listingId));
+}
 
 export async function findListings(query: {
   propertyId?: string;
+  propertyIds?: string[];
   unitId?: string;
   status?: string;
   propertyType?: string;
@@ -262,6 +617,11 @@ export async function findListings(query: {
   const params: unknown[] = [];
   let paramIndex = 1;
 
+  if (query.propertyIds) {
+    if (query.propertyIds.length === 0) return [];
+    sql += ` AND pl.property_id = ANY($${paramIndex++}::uuid[])`;
+    params.push(query.propertyIds);
+  }
   if (query.propertyId) {
     sql += ` AND pl.property_id = $${paramIndex++}`;
     params.push(query.propertyId);
@@ -329,6 +689,7 @@ export interface SiteVisit {
   status: string;
   hostedByUserId: string | null;
   hostedByOrganisationId: string | null;
+  assignedToUserId: string | null;
   visitorNotes: string | null;
   hostNotes: string | null;
   outcome: string | null;
@@ -347,6 +708,7 @@ export async function findSiteVisitById(visitId: string): Promise<SiteVisit | un
       duration_minutes as "durationMinutes", status,
       hosted_by_user_id as "hostedByUserId",
       hosted_by_organisation_id as "hostedByOrganisationId",
+      assigned_to_user_id as "assignedToUserId",
       visitor_notes as "visitorNotes", host_notes as "hostNotes", outcome,
       created_by as "createdBy", updated_by as "updatedBy",
       created_at as "createdAt", updated_at as "updatedAt"
@@ -354,6 +716,65 @@ export async function findSiteVisitById(visitId: string): Promise<SiteVisit | un
     [visitId],
   );
   return result.rows[0];
+}
+
+export async function findSiteVisits({
+  propertyId,
+  unitId,
+  status,
+  assignedToUserId,
+  limit = 20,
+  offset = 0,
+}: {
+  propertyId?: string;
+  unitId?: string;
+  status?: string;
+  assignedToUserId?: string;
+  limit?: number;
+  offset?: number;
+}): Promise<SiteVisit[]> {
+  const conditions: string[] = [];
+  const values: unknown[] = [];
+  let paramIndex = 1;
+
+  if (propertyId) {
+    conditions.push(`property_id = $${paramIndex++}`);
+    values.push(propertyId);
+  }
+  if (unitId) {
+    conditions.push(`unit_id = $${paramIndex++}`);
+    values.push(unitId);
+  }
+  if (status) {
+    conditions.push(`status = $${paramIndex++}`);
+    values.push(status);
+  }
+  if (assignedToUserId) {
+    conditions.push(`assigned_to_user_id = $${paramIndex++}`);
+    values.push(assignedToUserId);
+  }
+
+  const whereClause = conditions.length > 0 ? `WHERE ${conditions.join(' AND ')}` : '';
+  values.push(limit, offset);
+
+  const result = await pool.query<SiteVisit>(
+    `SELECT
+      id, property_id as "propertyId", unit_id as "unitId", user_id as "userId",
+      visitor_name as "visitorName", visitor_email as "visitorEmail",
+      visitor_phone as "visitorPhone", scheduled_at as "scheduledAt",
+      duration_minutes as "durationMinutes", status,
+      hosted_by_user_id as "hostedByUserId",
+      hosted_by_organisation_id as "hostedByOrganisationId",
+      assigned_to_user_id as "assignedToUserId",
+      visitor_notes as "visitorNotes", host_notes as "hostNotes", outcome,
+      created_by as "createdBy", updated_by as "updatedBy",
+      created_at as "createdAt", updated_at as "updatedAt"
+    FROM site_visits ${whereClause}
+    ORDER BY created_at DESC
+    LIMIT $${paramIndex++} OFFSET $${paramIndex++}`,
+    values,
+  );
+  return result.rows;
 }
 
 export async function updateSiteVisitStatus(
@@ -365,6 +786,7 @@ export async function updateSiteVisitStatus(
     outcome: string | null;
     scheduledAt: Date | null;
     durationMinutes: number | null;
+    assignedToUserId: string | null;
   }> = {},
 ): Promise<SiteVisit | undefined> {
   const fields: string[] = ['status = $1', 'updated_by = $2', 'updated_at = NOW()'];
@@ -387,6 +809,10 @@ export async function updateSiteVisitStatus(
     fields.push(`duration_minutes = $${paramIndex++}`);
     values.push(updates.durationMinutes);
   }
+  if (updates.assignedToUserId !== undefined) {
+    fields.push(`assigned_to_user_id = $${paramIndex++}`);
+    values.push(updates.assignedToUserId);
+  }
 
   values.push(visitId);
 
@@ -399,6 +825,7 @@ export async function updateSiteVisitStatus(
       duration_minutes as "durationMinutes", status,
       hosted_by_user_id as "hostedByUserId",
       hosted_by_organisation_id as "hostedByOrganisationId",
+      assigned_to_user_id as "assignedToUserId",
       visitor_notes as "visitorNotes", host_notes as "hostNotes", outcome,
       created_by as "createdBy", updated_by as "updatedBy",
       created_at as "createdAt", updated_at as "updatedAt"`,
@@ -852,12 +1279,15 @@ export async function deleteTenant(tenantId: string): Promise<void> {
 
 export async function findTenants(query: {
   propertyId?: string;
+  propertyIds?: string[];
   unitId?: string;
   tenancyId?: string;
   status?: string;
   limit: number;
   offset: number;
 }): Promise<Tenant[]> {
+  if (query.propertyIds && query.propertyIds.length === 0) return [];
+
   let sql = `
     SELECT
       id, user_id as "userId", property_id as "propertyId", unit_id as "unitId",
@@ -880,6 +1310,10 @@ export async function findTenants(query: {
     sql += ` AND property_id = $${paramIndex++}`;
     params.push(query.propertyId);
   }
+  if (query.propertyIds) {
+    sql += ` AND property_id = ANY($${paramIndex++}::uuid[])`;
+    params.push(query.propertyIds);
+  }
   if (query.unitId) {
     sql += ` AND unit_id = $${paramIndex++}`;
     params.push(query.unitId);
@@ -898,6 +1332,13 @@ export async function findTenants(query: {
 
   const result = await pool.query<Tenant>(sql, params);
   return result.rows;
+}
+
+export async function findTenantPropertyIds(): Promise<string[]> {
+  const result = await pool.query<{ propertyId: string }>(
+    `SELECT DISTINCT property_id AS "propertyId" FROM tenants`,
+  );
+  return result.rows.map((row) => row.propertyId);
 }
 
 // ============================================================================
@@ -1442,10 +1883,20 @@ export interface DashboardStats {
 }
 export async function getDashboardStats(
   propertyId?: string,
+  propertyIds?: string[],
 ): Promise<DashboardStats> {
-  const propertyFilter = propertyId ? `AND property_id = $1` : '';
-  const idFilter = propertyId ? `AND id = $1` : '';
-  const params: unknown[] = propertyId ? [propertyId] : [];
+  const propertyFilter = propertyId
+    ? `AND property_id = $1`
+    : propertyIds
+      ? `AND property_id = ANY($1::uuid[])`
+      : '';
+  const idFilter = propertyId
+    ? `AND id = $1`
+    : propertyIds
+      ? `AND id = ANY($1::uuid[])`
+      : '';
+  const params: unknown[] =
+    propertyId ? [propertyId] : propertyIds ? [propertyIds] : [];
 
   const propertyResult = await pool.query<{ count: string }>(
     `SELECT COUNT(*) as count FROM properties WHERE 1 = 1 ${idFilter}`,
@@ -1534,6 +1985,16 @@ export interface Property {
   archivedAt: Date | null;
   createdAt: Date;
   updatedAt: Date;
+  listingIntent?: string;
+  marketCategory?: string | null;
+  propertyTypeKey?: string | null;
+  intendedAudience?: string;
+  residentialDetails?: Record<string, unknown> | null;
+  commercialDetails?: Record<string, unknown> | null;
+  studentDetails?: Record<string, unknown> | null;
+  shortStayDetails?: Record<string, unknown> | null;
+  landDetails?: Record<string, unknown> | null;
+  isMixedUse?: boolean;
 }
 
 export async function createProperty(data: {
@@ -1551,6 +2012,16 @@ export async function createProperty(data: {
   features: Record<string, unknown> | null;
   images: Record<string, unknown> | null;
   status: string;
+  listingIntent?: string;
+  marketCategory?: string | null;
+  propertyTypeKey?: string | null;
+  intendedAudience?: string;
+  residentialDetails?: Record<string, unknown> | null;
+  commercialDetails?: Record<string, unknown> | null;
+  studentDetails?: Record<string, unknown> | null;
+  shortStayDetails?: Record<string, unknown> | null;
+  landDetails?: Record<string, unknown> | null;
+  isMixedUse?: boolean;
   createdBy: string;
 }): Promise<Property> {
   const client = await pool.connect();
@@ -1559,20 +2030,32 @@ export async function createProperty(data: {
     const result = await client.query<Property>(
       `INSERT INTO properties (
         title, description, property_type, status, address, city, county, country,
-        latitude, longitude, total_units, amenities, features, images, created_by
+        latitude, longitude, total_units, amenities, features, images,
+        listing_intent, market_category, property_type_key, intended_audience, residential_details, commercial_details, student_details, short_stay_details, land_details, is_mixed_use, created_by
       ) VALUES (
-        $1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15
+        $1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14,
+        $15, $16, $17, $18, $19, $20, $21, $22, $23, $24, $25
       )
       RETURNING
         id, organisation_id as "organisationId", title, description, property_type as "propertyType",
         status, address, city, county, country, latitude, longitude, total_units as "totalUnits",
         amenities, features, images, created_by as "createdBy", updated_by as "updatedBy",
         published_at as "publishedAt", archived_at as "archivedAt",
+        listing_intent as "listingIntent", market_category as "marketCategory",
+        property_type_key as "propertyTypeKey", intended_audience as "intendedAudience",
+        residential_details as "residentialDetails", commercial_details as "commercialDetails",
+        student_details as "studentDetails", short_stay_details as "shortStayDetails",
+        land_details as "landDetails",
+        is_mixed_use as "isMixedUse",
         created_at as "createdAt", updated_at as "updatedAt"`,
       [
         data.title, data.description, data.propertyType, data.status, data.address,
         data.city, data.county, data.country, data.latitude, data.longitude,
-        data.totalUnits, data.amenities, data.features, data.images, data.createdBy,
+        data.totalUnits, data.amenities, data.features, data.images,
+        data.listingIntent ?? 'rent', data.marketCategory ?? null,
+        data.propertyTypeKey ?? null, data.intendedAudience ?? 'general',
+        data.residentialDetails ?? null, data.commercialDetails ?? null, data.studentDetails ?? null,
+        data.shortStayDetails ?? null, data.landDetails ?? null, data.isMixedUse ?? false, data.createdBy,
       ],
     );
     const property = result.rows[0]!;
@@ -1599,6 +2082,13 @@ export async function findPropertyById(propertyId: string): Promise<Property | u
       status, address, city, county, country, latitude, longitude, total_units as "totalUnits",
       amenities, features, images, created_by as "createdBy", updated_by as "updatedBy",
       published_at as "publishedAt", archived_at as "archivedAt",
+      listing_intent as "listingIntent", market_category as "marketCategory",
+      property_type_key as "propertyTypeKey", intended_audience as "intendedAudience",
+      residential_details as "residentialDetails", commercial_details as "commercialDetails",
+        student_details as "studentDetails",
+        short_stay_details as "shortStayDetails",
+        land_details as "landDetails",
+      is_mixed_use as "isMixedUse",
       created_at as "createdAt", updated_at as "updatedAt"
     FROM properties WHERE id = $1`,
     [propertyId],
@@ -1607,6 +2097,7 @@ export async function findPropertyById(propertyId: string): Promise<Property | u
 }
 
 export async function findProperties({
+  userId,
   status,
   propertyType,
   city,
@@ -1614,6 +2105,7 @@ export async function findProperties({
   limit = 20,
   offset = 0,
 }: {
+  userId: string;
   status?: string;
   propertyType?: string;
   city?: string;
@@ -1621,28 +2113,49 @@ export async function findProperties({
   limit?: number;
   offset?: number;
 }): Promise<Property[]> {
-  const conditions: string[] = [];
-  const values: unknown[] = [];
-  let paramIndex = 1;
+  const conditions: string[] = [
+    `(
+      EXISTS (
+        SELECT 1 FROM property_ownerships po
+        WHERE po.property_id = p.id AND po.user_id = $1 AND po.status = 'active'
+      )
+      OR EXISTS (
+        SELECT 1 FROM property_assignments pa
+        WHERE pa.property_id = p.id AND pa.user_id = $1 AND pa.status = 'active'
+      )
+      OR EXISTS (
+        SELECT 1 FROM units u
+        JOIN unit_access_assignments uaa ON uaa.unit_id = u.id
+        WHERE u.property_id = p.id AND uaa.user_id = $1 AND uaa.status = 'active'
+      )
+      OR EXISTS (
+        SELECT 1 FROM organisation_members om
+        WHERE om.organisation_id = p.organisation_id
+          AND om.user_id = $1 AND om.status = 'active'
+      )
+    )`,
+  ];
+  const values: unknown[] = [userId];
+  let paramIndex = 2;
 
   if (status) {
-    conditions.push(`status = $${paramIndex++}`);
+    conditions.push(`p.status = $${paramIndex++}`);
     values.push(status);
   }
   if (propertyType) {
-    conditions.push(`property_type = $${paramIndex++}`);
+    conditions.push(`p.property_type = $${paramIndex++}`);
     values.push(propertyType);
   }
   if (city) {
-    conditions.push(`city ILIKE $${paramIndex++}`);
+    conditions.push(`p.city ILIKE $${paramIndex++}`);
     values.push(`%${city}%`);
   }
   if (county) {
-    conditions.push(`county ILIKE $${paramIndex++}`);
+    conditions.push(`p.county ILIKE $${paramIndex++}`);
     values.push(`%${county}%`);
   }
 
-  const whereClause = conditions.length > 0 ? `WHERE ${conditions.join(' AND ')}` : '';
+  const whereClause = `WHERE ${conditions.join(' AND ')}`;
   values.push(limit, offset);
 
   const result = await pool.query<Property>(
@@ -1651,9 +2164,16 @@ export async function findProperties({
       status, address, city, county, country, latitude, longitude, total_units as "totalUnits",
       amenities, features, images, created_by as "createdBy", updated_by as "updatedBy",
       published_at as "publishedAt", archived_at as "archivedAt",
+      listing_intent as "listingIntent", market_category as "marketCategory",
+      property_type_key as "propertyTypeKey", intended_audience as "intendedAudience",
+      residential_details as "residentialDetails", commercial_details as "commercialDetails",
+        student_details as "studentDetails",
+        short_stay_details as "shortStayDetails",
+        land_details as "landDetails",
+      is_mixed_use as "isMixedUse",
       created_at as "createdAt", updated_at as "updatedAt"
-    FROM properties ${whereClause}
-    ORDER BY created_at DESC
+    FROM properties p ${whereClause}
+    ORDER BY p.created_at DESC
     LIMIT $${paramIndex++} OFFSET $${paramIndex++}`,
     values,
   );
@@ -1677,6 +2197,16 @@ export async function updateProperty(
     features: Record<string, unknown> | null;
     images: Record<string, unknown> | null;
     status: string;
+    listingIntent: string;
+    marketCategory: string | null;
+    propertyTypeKey: string | null;
+    intendedAudience: string;
+    residentialDetails: Record<string, unknown> | null;
+    commercialDetails: Record<string, unknown> | null;
+    studentDetails: Record<string, unknown> | null;
+    shortStayDetails: Record<string, unknown> | null;
+    landDetails: Record<string, unknown> | null;
+    isMixedUse: boolean;
   }>,
   updatedBy: string,
 ): Promise<Property | undefined> {
@@ -1685,15 +2215,34 @@ export async function updateProperty(
   let paramIndex = 2;
 
   const fieldMap: Record<string, string> = {
-    title: 'title', description: 'description', propertyType: 'property_type',
-    status: 'status', address: 'address', city: 'city', county: 'county',
-    country: 'country', latitude: 'latitude', longitude: 'longitude',
-    totalUnits: 'total_units', amenities: 'amenities', features: 'features',
+    title: 'title',
+    description: 'description',
+    propertyType: 'property_type',
+    address: 'address',
+    city: 'city',
+    county: 'county',
+    country: 'country',
+    latitude: 'latitude',
+    longitude: 'longitude',
+    totalUnits: 'total_units',
+    amenities: 'amenities',
+    features: 'features',
     images: 'images',
+    status: 'status',
+    listingIntent: 'listing_intent',
+    marketCategory: 'market_category',
+    propertyTypeKey: 'property_type_key',
+    intendedAudience: 'intended_audience',
+    residentialDetails: 'residential_details',
+    commercialDetails: 'commercial_details',
+    studentDetails: 'student_details',
+    shortStayDetails: 'short_stay_details',
+    landDetails: 'land_details',
+    isMixedUse: 'is_mixed_use',
   };
 
   for (const [key, value] of Object.entries(data)) {
-    if (value === undefined || value === null) continue;
+    if (value === undefined) continue;
     const col = fieldMap[key];
     if (!col) continue;
     fields.push(`${col} = $${paramIndex++}`);
@@ -1708,6 +2257,13 @@ export async function updateProperty(
       status, address, city, county, country, latitude, longitude, total_units as "totalUnits",
       amenities, features, images, created_by as "createdBy", updated_by as "updatedBy",
       published_at as "publishedAt", archived_at as "archivedAt",
+      listing_intent as "listingIntent", market_category as "marketCategory",
+      property_type_key as "propertyTypeKey", intended_audience as "intendedAudience",
+      residential_details as "residentialDetails", commercial_details as "commercialDetails",
+        student_details as "studentDetails",
+        short_stay_details as "shortStayDetails",
+        land_details as "landDetails",
+      is_mixed_use as "isMixedUse",
       created_at as "createdAt", updated_at as "updatedAt"`,
     values,
   );
@@ -1912,6 +2468,454 @@ export async function deleteUnit(unitId: string): Promise<void> {
 }
 
 // ============================================================================
+// STUDENT ACCOMMODATION ROOM + BED REPOSITORY (Task 15.4)
+// ============================================================================
+
+export interface StudentRoom {
+  id: string;
+  propertyId: string;
+  unitId: string | null;
+  inventoryUnitId: string | null;
+  roomNumber: string | null;
+  block: string | null;
+  floor: number | null;
+  occupancyType: string;
+  maxOccupancy: number;
+  totalBeds: number;
+  availableBeds: number;
+  occupiedBeds: number;
+  reservedBeds: number;
+  pricePerRoom: number | null;
+  pricePerBed: number | null;
+  priceUnit: string;
+  priceFrequency: string;
+  currency: string;
+  status: string;
+  characteristics: Record<string, unknown> | null;
+  createdBy: string;
+  updatedBy: string | null;
+  createdAt: Date;
+  updatedAt: Date;
+}
+
+export interface StudentBed {
+  id: string;
+  roomId: string;
+  propertyId: string;
+  inventoryUnitId: string | null;
+  label: string | null;
+  bedType: string | null;
+  status: string;
+  price: number | null;
+  priceUnit: string | null;
+  occupantRef: string | null;
+  createdBy: string;
+  updatedBy: string | null;
+  createdAt: Date;
+  updatedAt: Date;
+}
+
+const STUDENT_ROOM_COLUMNS = `
+  id, property_id as "propertyId", unit_id as "unitId", inventory_unit_id as "inventoryUnitId",
+  room_number as "roomNumber",
+  block, floor_number as "floor", occupancy_type as "occupancyType",
+  max_occupancy as "maxOccupancy", total_beds as "totalBeds",
+  available_beds as "availableBeds", occupied_beds as "occupiedBeds", reserved_beds as "reservedBeds",
+  price_per_room as "pricePerRoom", price_per_bed as "pricePerBed",
+  price_unit as "priceUnit", price_frequency as "priceFrequency", currency, status,
+  characteristics, created_by as "createdBy", updated_by as "updatedBy",
+  created_at as "createdAt", updated_at as "updatedAt"`;
+
+const STUDENT_BED_COLUMNS = `
+  id, room_id as "roomId", property_id as "propertyId", inventory_unit_id as "inventoryUnitId",
+  label, bed_type as "bedType",
+  status, price, price_unit as "priceUnit", occupant_ref as "occupantRef",
+  created_by as "createdBy", updated_by as "updatedBy",
+  created_at as "createdAt", updated_at as "updatedAt"`;
+
+export async function createStudentRoom(data: {
+  propertyId: string;
+  unitId: string | null;
+  inventoryUnitId: string | null;
+  roomNumber: string | null;
+  block: string | null;
+  floorNumber: number | null;
+  occupancyType: string;
+  maxOccupancy: number;
+  totalBeds: number;
+  availableBeds: number;
+  occupiedBeds: number;
+  reservedBeds: number;
+  pricePerRoom: number | null;
+  pricePerBed: number | null;
+  priceUnit: string;
+  priceFrequency: string;
+  currency: string;
+  status: string;
+  characteristics: Record<string, unknown> | null;
+  createdBy: string;
+}): Promise<StudentRoom> {
+  const result = await pool.query<StudentRoom>(
+    `INSERT INTO student_rooms (
+      property_id, unit_id, inventory_unit_id, room_number, block, floor_number, occupancy_type,
+      max_occupancy, total_beds, available_beds, occupied_beds, reserved_beds,
+      price_per_room, price_per_bed, price_unit, price_frequency, currency, status, characteristics, created_by
+    ) VALUES (
+      $1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17, $18, $19, $20
+    )
+    RETURNING ${STUDENT_ROOM_COLUMNS}`,
+    [
+      data.propertyId, data.unitId, data.inventoryUnitId, data.roomNumber, data.block, data.floorNumber, data.occupancyType,
+      data.maxOccupancy, data.totalBeds, data.availableBeds, data.occupiedBeds, data.reservedBeds,
+      data.pricePerRoom, data.pricePerBed, data.priceUnit, data.priceFrequency, data.currency,
+      data.status, data.characteristics, data.createdBy,
+    ],
+  );
+  return result.rows[0]!;
+}
+
+export async function findStudentRoomById(roomId: string): Promise<StudentRoom | undefined> {
+  const result = await pool.query<StudentRoom>(
+    `SELECT ${STUDENT_ROOM_COLUMNS} FROM student_rooms WHERE id = $1`,
+    [roomId],
+  );
+  return result.rows[0];
+}
+
+export async function findStudentRooms(query: {
+  propertyId?: string;
+  limit?: number;
+  offset?: number;
+}): Promise<StudentRoom[]> {
+  const conditions: string[] = [];
+  const values: unknown[] = [];
+  let i = 1;
+  if (query.propertyId) {
+    conditions.push(`property_id = $${i++}`);
+    values.push(query.propertyId);
+  }
+  const where = conditions.length ? `WHERE ${conditions.join(' AND ')}` : '';
+  values.push(query.limit ?? 50, query.offset ?? 0);
+  const result = await pool.query<StudentRoom>(
+    `SELECT ${STUDENT_ROOM_COLUMNS} FROM student_rooms ${where}
+     ORDER BY created_at ASC
+     LIMIT $${i++} OFFSET $${i++}`,
+    values,
+  );
+  return result.rows;
+}
+
+export async function updateStudentRoom(
+  roomId: string,
+  data: Partial<{
+    unitId: string | null;
+    inventoryUnitId: string | null;
+    roomNumber: string | null;
+    block: string | null;
+    floorNumber: number | null;
+    occupancyType: string;
+    maxOccupancy: number;
+    totalBeds: number;
+    availableBeds: number;
+    occupiedBeds: number;
+    reservedBeds: number;
+    pricePerRoom: number | null;
+    pricePerBed: number | null;
+    priceUnit: string;
+    priceFrequency: string;
+    currency: string;
+    status: string;
+    characteristics: Record<string, unknown> | null;
+  }>,
+  updatedBy: string,
+): Promise<StudentRoom | undefined> {
+  const fields: string[] = ['updated_by = $1', 'updated_at = NOW()'];
+  const values: unknown[] = [updatedBy];
+  let i = 2;
+  const fieldMap: Record<string, string> = {
+    unitId: 'unit_id', inventoryUnitId: 'inventory_unit_id', roomNumber: 'room_number', block: 'block', floorNumber: 'floor_number',
+    occupancyType: 'occupancy_type', maxOccupancy: 'max_occupancy', totalBeds: 'total_beds',
+    availableBeds: 'available_beds', occupiedBeds: 'occupied_beds', reservedBeds: 'reserved_beds',
+    pricePerRoom: 'price_per_room', pricePerBed: 'price_per_bed', priceUnit: 'price_unit',
+    priceFrequency: 'price_frequency', currency: 'currency', status: 'status',
+    characteristics: 'characteristics',
+  };
+  for (const [key, value] of Object.entries(data)) {
+    if (value === undefined) continue;
+    const col = fieldMap[key];
+    if (!col) continue;
+    fields.push(`${col} = $${i++}`);
+    values.push(value);
+  }
+  values.push(roomId);
+  const result = await pool.query<StudentRoom>(
+    `UPDATE student_rooms SET ${fields.join(', ')} WHERE id = $${i}
+     RETURNING ${STUDENT_ROOM_COLUMNS}`,
+    values,
+  );
+  return result.rows[0];
+}
+
+export async function deleteStudentRoom(roomId: string): Promise<void> {
+  await pool.query('DELETE FROM student_rooms WHERE id = $1', [roomId]);
+}
+
+export async function createStudentBed(data: {
+  roomId: string;
+  propertyId: string;
+  inventoryUnitId: string | null;
+  label: string | null;
+  bedType: string | null;
+  status: string;
+  price: number | null;
+  priceUnit: string | null;
+  occupantRef: string | null;
+  createdBy: string;
+}): Promise<StudentBed> {
+  const result = await pool.query<StudentBed>(
+    `INSERT INTO student_beds (
+      room_id, property_id, inventory_unit_id, label, bed_type, status, price, price_unit, occupant_ref, created_by
+    ) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10)
+    RETURNING ${STUDENT_BED_COLUMNS}`,
+    [
+      data.roomId, data.propertyId, data.inventoryUnitId, data.label, data.bedType, data.status,
+      data.price, data.priceUnit, data.occupantRef, data.createdBy,
+    ],
+  );
+  return result.rows[0]!;
+}
+
+export async function findStudentBedById(bedId: string): Promise<StudentBed | undefined> {
+  const result = await pool.query<StudentBed>(
+    `SELECT ${STUDENT_BED_COLUMNS} FROM student_beds WHERE id = $1`,
+    [bedId],
+  );
+  return result.rows[0];
+}
+
+export async function findStudentBeds(query: {
+  roomId?: string;
+  propertyId?: string;
+  status?: string;
+  limit?: number;
+  offset?: number;
+}): Promise<StudentBed[]> {
+  const conditions: string[] = [];
+  const values: unknown[] = [];
+  let i = 1;
+  if (query.roomId) {
+    conditions.push(`room_id = $${i++}`);
+    values.push(query.roomId);
+  }
+  if (query.propertyId) {
+    conditions.push(`property_id = $${i++}`);
+    values.push(query.propertyId);
+  }
+  if (query.status) {
+    conditions.push(`status = $${i++}`);
+    values.push(query.status);
+  }
+  const where = conditions.length ? `WHERE ${conditions.join(' AND ')}` : '';
+  values.push(query.limit ?? 100, query.offset ?? 0);
+  const result = await pool.query<StudentBed>(
+    `SELECT ${STUDENT_BED_COLUMNS} FROM student_beds ${where}
+     ORDER BY created_at ASC
+     LIMIT $${i++} OFFSET $${i++}`,
+    values,
+  );
+  return result.rows;
+}
+
+export async function updateStudentBed(
+  bedId: string,
+  data: Partial<{
+    label: string | null;
+    inventoryUnitId: string | null;
+    bedType: string | null;
+    status: string;
+    price: number | null;
+    priceUnit: string | null;
+    occupantRef: string | null;
+  }>,
+  updatedBy: string,
+): Promise<StudentBed | undefined> {
+  const fields: string[] = ['updated_by = $1', 'updated_at = NOW()'];
+  const values: unknown[] = [updatedBy];
+  let i = 2;
+  const fieldMap: Record<string, string> = {
+    label: 'label', inventoryUnitId: 'inventory_unit_id', bedType: 'bed_type', status: 'status', price: 'price',
+    priceUnit: 'price_unit', occupantRef: 'occupant_ref',
+  };
+  for (const [key, value] of Object.entries(data)) {
+    if (value === undefined) continue;
+    const col = fieldMap[key];
+    if (!col) continue;
+    fields.push(`${col} = $${i++}`);
+    values.push(value);
+  }
+  values.push(bedId);
+  const result = await pool.query<StudentBed>(
+    `UPDATE student_beds SET ${fields.join(', ')} WHERE id = $${i}
+     RETURNING ${STUDENT_BED_COLUMNS}`,
+    values,
+  );
+  return result.rows[0];
+}
+
+export async function deleteStudentBed(bedId: string): Promise<void> {
+  await pool.query('DELETE FROM student_beds WHERE id = $1', [bedId]);
+}
+
+// Aggregate available/occupied/reserved bed counts for a property's rooms.
+export async function getStudentInventorySummary(propertyId: string): Promise<{
+  roomCount: number;
+  totalBeds: number;
+  availableBeds: number;
+  occupiedBeds: number;
+  reservedBeds: number;
+}> {
+  const result = await pool.query(
+    `SELECT
+       count(*)::int AS "roomCount",
+       COALESCE(sum(total_beds), 0)::int AS "totalBeds",
+       COALESCE(sum(available_beds), 0)::int AS "availableBeds",
+       COALESCE(sum(occupied_beds), 0)::int AS "occupiedBeds",
+       COALESCE(sum(reserved_beds), 0)::int AS "reservedBeds"
+     FROM student_rooms WHERE property_id = $1`,
+    [propertyId],
+  );
+  return result.rows[0] as {
+    roomCount: number;
+    totalBeds: number;
+    availableBeds: number;
+    occupiedBeds: number;
+    reservedBeds: number;
+  };
+}
+
+// ============================================================================
+// SHORT-STAY ADVERTISED AVAILABILITY REPOSITORY (Task 15.5)
+// Marketing availability only — a row never represents a confirmed booking.
+// ============================================================================
+
+export interface ShortStayAvailability {
+  id: string;
+  propertyId: string;
+  unitId: string | null;
+  startDate: string;
+  endDate: string;
+  status: string;
+  note: string | null;
+  createdBy: string;
+  updatedBy: string | null;
+  createdAt: Date;
+  updatedAt: Date;
+}
+
+const SHORT_STAY_AVAILABILITY_COLUMNS = `
+  id, property_id as "propertyId", unit_id as "unitId",
+  to_char(start_date, 'YYYY-MM-DD') as "startDate",
+  to_char(end_date, 'YYYY-MM-DD') as "endDate",
+  status, note, created_by as "createdBy", updated_by as "updatedBy",
+  created_at as "createdAt", updated_at as "updatedAt"`;
+
+export async function createShortStayAvailability(data: {
+  propertyId: string;
+  unitId: string | null;
+  startDate: string;
+  endDate: string;
+  status: string;
+  note: string | null;
+  createdBy: string;
+}): Promise<ShortStayAvailability> {
+  const result = await pool.query<ShortStayAvailability>(
+    `INSERT INTO short_stay_availability (
+      property_id, unit_id, start_date, end_date, status, note, created_by
+    ) VALUES ($1, $2, $3, $4, $5, $6, $7)
+    RETURNING ${SHORT_STAY_AVAILABILITY_COLUMNS}`,
+    [data.propertyId, data.unitId, data.startDate, data.endDate, data.status, data.note, data.createdBy],
+  );
+  return result.rows[0]!;
+}
+
+export async function findShortStayAvailabilityById(id: string): Promise<ShortStayAvailability | undefined> {
+  const result = await pool.query<ShortStayAvailability>(
+    `SELECT ${SHORT_STAY_AVAILABILITY_COLUMNS} FROM short_stay_availability WHERE id = $1`,
+    [id],
+  );
+  return result.rows[0];
+}
+
+export async function findShortStayAvailability(query: {
+  propertyId?: string;
+  status?: string;
+  limit?: number;
+  offset?: number;
+}): Promise<ShortStayAvailability[]> {
+  const conditions: string[] = [];
+  const values: unknown[] = [];
+  let i = 1;
+  if (query.propertyId) {
+    conditions.push(`property_id = $${i++}`);
+    values.push(query.propertyId);
+  }
+  if (query.status) {
+    conditions.push(`status = $${i++}`);
+    values.push(query.status);
+  }
+  const where = conditions.length ? `WHERE ${conditions.join(' AND ')}` : '';
+  values.push(query.limit ?? 50, query.offset ?? 0);
+  const result = await pool.query<ShortStayAvailability>(
+    `SELECT ${SHORT_STAY_AVAILABILITY_COLUMNS} FROM short_stay_availability ${where}
+     ORDER BY start_date ASC
+     LIMIT $${i++} OFFSET $${i++}`,
+    values,
+  );
+  return result.rows;
+}
+
+export async function updateShortStayAvailability(
+  id: string,
+  data: Partial<{
+    unitId: string | null;
+    startDate: string;
+    endDate: string;
+    status: string;
+    note: string | null;
+  }>,
+  updatedBy: string,
+): Promise<ShortStayAvailability | undefined> {
+  const fields: string[] = ['updated_by = $1', 'updated_at = NOW()'];
+  const values: unknown[] = [updatedBy];
+  let i = 2;
+  const fieldMap: Record<string, string> = {
+    unitId: 'unit_id',
+    startDate: 'start_date',
+    endDate: 'end_date',
+    status: 'status',
+    note: 'note',
+  };
+  for (const [key, value] of Object.entries(data)) {
+    if (value === undefined) continue;
+    const col = fieldMap[key];
+    if (!col) continue;
+    fields.push(`${col} = $${i++}`);
+    values.push(value);
+  }
+  values.push(id);
+  const result = await pool.query<ShortStayAvailability>(
+    `UPDATE short_stay_availability SET ${fields.join(', ')} WHERE id = $${i}
+     RETURNING ${SHORT_STAY_AVAILABILITY_COLUMNS}`,
+    values,
+  );
+  return result.rows[0];
+}
+
+export async function deleteShortStayAvailability(id: string): Promise<void> {
+  await pool.query('DELETE FROM short_stay_availability WHERE id = $1', [id]);
+}
+
+// ============================================================================
 // PROPERTY DOCUMENT REPOSITORY
 // ============================================================================
 
@@ -2097,8 +3101,30 @@ export async function findEnquiryById(enquiryId: string): Promise<Enquiry | unde
   return result.rows[0];
 }
 
+export async function findEnquiryByIdWithClient(
+  client: PoolClient,
+  enquiryId: string,
+): Promise<Enquiry | undefined> {
+  const result = await client.query<Enquiry>(
+    `SELECT
+      id, property_id as "propertyId", unit_id as "unitId", listing_id as "listingId",
+      prospective_renter_id as "prospectiveRenterId", prospective_renter_name as "prospectiveRenterName",
+      prospective_renter_email as "prospectiveRenterEmail", prospective_renter_phone as "prospectiveRenterPhone",
+      enquiry_source as "enquirySource", message, status,
+      assigned_to_user_id as "assignedToUserId", assigned_to_organisation_id as "assignedToOrganisationId",
+      follow_up_date as "followUpDate", internal_notes as "internalNotes",
+      last_contact_at as "lastContactAt", converted_to_tenant_id as "convertedToTenantId",
+      converted_to_tenancy_id as "convertedToTenancyId", created_by as "createdBy",
+      updated_by as "updatedBy", created_at as "createdAt", updated_at as "updatedAt"
+    FROM property_enquiries WHERE id = $1 FOR UPDATE`,
+    [enquiryId],
+  );
+  return result.rows[0];
+}
+
 export async function findEnquiries({
   propertyId,
+  propertyIds,
   unitId,
   listingId,
   status,
@@ -2108,6 +3134,7 @@ export async function findEnquiries({
   offset = 0,
 }: {
   propertyId?: string;
+  propertyIds?: string[];
   unitId?: string;
   listingId?: string;
   status?: string;
@@ -2120,6 +3147,11 @@ export async function findEnquiries({
   const values: unknown[] = [];
   let paramIndex = 1;
 
+  if (propertyIds) {
+    if (propertyIds.length === 0) return [];
+    conditions.push(`property_id = ANY($${paramIndex++}::uuid[])`);
+    values.push(propertyIds);
+  }
   if (propertyId) {
     conditions.push(`property_id = $${paramIndex++}`);
     values.push(propertyId);
@@ -2206,6 +3238,62 @@ export async function updateEnquiry(
 
   values.push(enquiryId);
   const result = await pool.query<Enquiry>(
+    `UPDATE property_enquiries SET ${fields.join(', ')} WHERE id = $${paramIndex}
+    RETURNING
+      id, property_id as "propertyId", unit_id as "unitId", listing_id as "listingId",
+      prospective_renter_id as "prospectiveRenterId", prospective_renter_name as "prospectiveRenterName",
+      prospective_renter_email as "prospectiveRenterEmail", prospective_renter_phone as "prospectiveRenterPhone",
+      enquiry_source as "enquirySource", message, status,
+      assigned_to_user_id as "assignedToUserId", assigned_to_organisation_id as "assignedToOrganisationId",
+      follow_up_date as "followUpDate", internal_notes as "internalNotes",
+      last_contact_at as "lastContactAt", converted_to_tenant_id as "convertedToTenantId",
+      converted_to_tenancy_id as "convertedToTenancyId", created_by as "createdBy",
+      updated_by as "updatedBy", created_at as "createdAt", updated_at as "updatedAt"`,
+    values,
+  );
+  return result.rows[0];
+}
+
+export async function updateEnquiryWithClient(
+  client: PoolClient,
+  enquiryId: string,
+  data: Partial<{
+    unitId: string | null;
+    listingId: string | null;
+    prospectiveRenterName: string;
+    prospectiveRenterEmail: string | null;
+    prospectiveRenterPhone: string;
+    enquirySource: string;
+    message: string | null;
+    status: string;
+    assignedToUserId: string | null;
+    followUpDate: Date | null;
+    internalNotes: string | null;
+  }>,
+  updatedBy: string,
+): Promise<Enquiry | undefined> {
+  const fields: string[] = ['updated_by = $1', 'updated_at = NOW()'];
+  const values: unknown[] = [updatedBy];
+  let paramIndex = 2;
+
+  const fieldMap: Record<string, string> = {
+    unitId: 'unit_id', listingId: 'listing_id', prospectiveRenterName: 'prospective_renter_name',
+    prospectiveRenterEmail: 'prospective_renter_email', prospectiveRenterPhone: 'prospective_renter_phone',
+    enquirySource: 'enquiry_source', message: 'message', status: 'status',
+    assignedToUserId: 'assigned_to_user_id', followUpDate: 'follow_up_date',
+    internalNotes: 'internal_notes',
+  };
+
+  for (const [key, value] of Object.entries(data)) {
+    if (value === undefined) continue;
+    const col = fieldMap[key];
+    if (!col) continue;
+    fields.push(`${col} = $${paramIndex++}`);
+    values.push(value);
+  }
+
+  values.push(enquiryId);
+  const result = await client.query<Enquiry>(
     `UPDATE property_enquiries SET ${fields.join(', ')} WHERE id = $${paramIndex}
     RETURNING
       id, property_id as "propertyId", unit_id as "unitId", listing_id as "listingId",
@@ -2561,6 +3649,7 @@ export async function findRentalProposalById(proposalId: string): Promise<Rental
 
 export async function findRentalProposals({
   propertyId,
+  propertyIds,
   unitId,
   prospectiveRenterId,
   status,
@@ -2569,6 +3658,7 @@ export async function findRentalProposals({
   offset = 0,
 }: {
   propertyId?: string;
+  propertyIds?: string[];
   unitId?: string;
   prospectiveRenterId?: string;
   status?: string;
@@ -2580,6 +3670,11 @@ export async function findRentalProposals({
   const values: unknown[] = [];
   let paramIndex = 1;
 
+  if (propertyIds) {
+    if (propertyIds.length === 0) return [];
+    conditions.push(`property_id = ANY($${paramIndex++}::uuid[])`);
+    values.push(propertyIds);
+  }
   if (propertyId) {
     conditions.push(`property_id = $${paramIndex++}`);
     values.push(propertyId);
@@ -2953,6 +4048,7 @@ export async function findInvoiceById(invoiceId: string): Promise<Invoice | unde
 
 export async function findInvoices({
   propertyId,
+  propertyIds,
   unitId,
   tenantId,
   tenancyId,
@@ -2963,6 +4059,7 @@ export async function findInvoices({
   offset = 0,
 }: {
   propertyId?: string;
+  propertyIds?: string[];
   unitId?: string;
   tenantId?: string;
   tenancyId?: string;
@@ -2976,6 +4073,11 @@ export async function findInvoices({
   const values: unknown[] = [];
   let paramIndex = 1;
 
+  if (propertyIds) {
+    if (propertyIds.length === 0) return [];
+    conditions.push(`property_id = ANY($${paramIndex++}::uuid[])`);
+    values.push(propertyIds);
+  }
   if (propertyId) {
     conditions.push(`property_id = $${paramIndex++}`);
     values.push(propertyId);
@@ -3112,6 +4214,207 @@ export async function createPaymentTransaction(data: {
     ],
   );
   return result.rows[0]!;
+}
+
+export async function recordManualPayment(data: {
+  invoiceId: string;
+  propertyId: string;
+  tenantId: string | null;
+  tenancyId: string | null;
+  unitId: string | null;
+  amount: number;
+  currency: string;
+  provider: string;
+  transactionReference: string;
+  paymentDate: Date;
+  idempotencyKey: string | null;
+  notes: string | null;
+  createdBy: string;
+}): Promise<PaymentTransaction> {
+  return transaction(async (client) => {
+    if (!Number.isFinite(data.amount) || data.amount <= 0) {
+      throw new HttpError('Payment amount must be positive', 422);
+    }
+    if (Math.abs(data.amount * 100 - Math.round(data.amount * 100)) > 1e-8) {
+      throw new HttpError('Payment amount must use at most two decimal places', 422);
+    }
+
+    if (data.idempotencyKey) {
+      const existing = await client.query<PaymentTransaction>(
+        `SELECT id, transaction_reference as "transactionReference",
+                invoice_id as "invoiceId", tenant_id as "tenantId",
+                property_id as "propertyId", amount, currency, provider,
+                provider_transaction_id as "providerTransactionId", status,
+                payment_date as "paymentDate", callback_payload as "callbackPayload",
+                idempotency_key as "idempotencyKey", created_by as "createdBy",
+                created_at as "createdAt", updated_at as "updatedAt"
+           FROM payment_transactions
+          WHERE idempotency_key = $1
+          LIMIT 1`,
+        [data.idempotencyKey],
+      );
+      if (existing.rows[0]) {
+        const row = existing.rows[0];
+        if (
+          row.invoiceId !== data.invoiceId ||
+          row.propertyId !== data.propertyId ||
+          Number(row.amount) !== data.amount
+        ) {
+          throw new ConflictError('Idempotency key was already used for a different payment');
+        }
+        return row;
+      }
+    }
+
+    const invoice = await client.query<{
+      id: string;
+      propertyId: string;
+      tenantId: string | null;
+      tenancyId: string | null;
+      unitId: string | null;
+      currency: string;
+      status: string;
+      amountOutstanding: number;
+      amountPaid: number;
+    }>(
+      `SELECT id, property_id as "propertyId", tenant_id as "tenantId",
+              tenancy_id as "tenancyId", unit_id as "unitId", currency, status,
+              amount_outstanding as "amountOutstanding", amount_paid as "amountPaid"
+         FROM invoices
+        WHERE id = $1
+        FOR UPDATE`,
+      [data.invoiceId],
+    );
+    const inv = invoice.rows[0];
+    if (!inv) throw new HttpError('Invoice not found', 404);
+    if (inv.propertyId !== data.propertyId) {
+      throw new HttpError('Payment invoice does not belong to this property', 403);
+    }
+    const effectiveTenantId = data.tenantId ?? inv.tenantId;
+    if (inv.tenantId && effectiveTenantId !== inv.tenantId) {
+      throw new HttpError('Payment tenant does not match the invoice tenant', 422);
+    }
+    if (inv.status === 'cancelled' || inv.status === 'void' || inv.status === 'refunded') {
+      throw new ConflictError(`Invoice is ${inv.status} and cannot be paid`);
+    }
+    if (inv.currency !== data.currency) {
+      throw new HttpError('Payment currency does not match the invoice', 422);
+    }
+    const outstanding = Number(inv.amountOutstanding);
+    if (!Number.isFinite(outstanding) || outstanding <= 0) {
+      throw new ConflictError('Invoice has no outstanding balance');
+    }
+    if (data.amount > outstanding) {
+      throw new HttpError(
+        `Payment amount ${data.amount} exceeds outstanding balance ${outstanding}`,
+        422,
+      );
+    }
+
+    const payment = await client.query<PaymentTransaction>(
+      `INSERT INTO payment_transactions (
+        transaction_reference, invoice_id, tenant_id, property_id, amount, currency,
+        provider, provider_transaction_id, status, payment_date, callback_payload,
+        idempotency_key, notes, created_by
+      ) VALUES (
+        $1, $2, $3, $4, $5, $6, $7, NULL, 'completed', $8, NULL,
+        $9, $10, $11
+      )
+      ON CONFLICT (idempotency_key) WHERE idempotency_key IS NOT NULL
+      DO NOTHING
+      RETURNING
+        id, transaction_reference as "transactionReference",
+        invoice_id as "invoiceId", tenant_id as "tenantId",
+        property_id as "propertyId", amount, currency, provider,
+        provider_transaction_id as "providerTransactionId", status,
+        payment_date as "paymentDate", callback_payload as "callbackPayload",
+        idempotency_key as "idempotencyKey", created_by as "createdBy",
+        created_at as "createdAt", updated_at as "updatedAt"`,
+      [
+        data.transactionReference, data.invoiceId, data.tenantId ?? inv.tenantId,
+        data.propertyId, data.amount, inv.currency, data.provider,
+        data.paymentDate, data.idempotencyKey, data.notes, data.createdBy,
+      ],
+    );
+    let recorded = payment.rows[0];
+    if (!recorded) {
+      const conflict = await client.query<PaymentTransaction>(
+        `SELECT id, transaction_reference as "transactionReference",
+                invoice_id as "invoiceId", tenant_id as "tenantId",
+                property_id as "propertyId", amount, currency, provider,
+                provider_transaction_id as "providerTransactionId", status,
+                payment_date as "paymentDate", callback_payload as "callbackPayload",
+                idempotency_key as "idempotencyKey", created_by as "createdBy",
+                created_at as "createdAt", updated_at as "updatedAt"
+           FROM payment_transactions
+          WHERE idempotency_key = $1`,
+        [data.idempotencyKey],
+      );
+      recorded = conflict.rows[0];
+      if (!recorded) throw new ConflictError('Payment could not be recorded');
+      if (recorded.invoiceId !== data.invoiceId || recorded.propertyId !== data.propertyId ||
+          Number(recorded.amount) !== data.amount) {
+        throw new ConflictError('Idempotency key was already used for a different payment');
+      }
+      return recorded;
+    }
+
+    const amountPaid = Number(inv.amountPaid) + data.amount;
+    const amountOutstanding = Math.max(0, outstanding - data.amount);
+    const status = amountOutstanding <= 0 ? 'paid' : 'partially_paid';
+
+    await client.query(
+      `UPDATE invoices
+          SET status = $1, amount_paid = $2, amount_outstanding = $3,
+              updated_by = $4, updated_at = NOW()
+        WHERE id = $5`,
+      [status, amountPaid, amountOutstanding, data.createdBy, data.invoiceId],
+    );
+
+    await client.query(
+      `INSERT INTO payment_allocations (
+        invoice_id, payment_transaction_id, amount_allocated, currency, status,
+        idempotency_key, source_event, notes, allocated_by, allocated_at
+      ) VALUES ($1, $2, $3, $4, 'active', $5, $6, $7, $8, NOW())
+      ON CONFLICT (idempotency_key) WHERE idempotency_key IS NOT NULL DO NOTHING`,
+      [
+        data.invoiceId,
+        recorded.id,
+        data.amount,
+        inv.currency,
+        data.idempotencyKey,
+        `manual-payment:${recorded.id}`,
+        data.notes,
+        data.createdBy,
+      ],
+    );
+
+    const journal = await client.query<{ id: string }>(
+      `INSERT INTO journal_entries (
+        source_type, source_event_id, currency, description, posted_by
+      ) VALUES ('manual', $1, $2, $3, $4)
+      ON CONFLICT (source_type, source_event_id) DO NOTHING
+      RETURNING id`,
+      [
+        recorded.id,
+        inv.currency,
+        `Manual payment for invoice ${data.invoiceId}`,
+        data.createdBy,
+      ],
+    );
+    if (journal.rows[0]) {
+      await client.query(
+        `INSERT INTO journal_entry_lines (
+          journal_entry_id, account_code, debit, credit, currency, memo
+        ) VALUES
+          ($1, 'CASH', $2, 0, $3, 'Manual payment received'),
+          ($1, 'RENTAL_RECEIVABLE', 0, $2, $3, 'Invoice balance reduced')`,
+        [journal.rows[0].id, data.amount, inv.currency],
+      );
+    }
+
+    return recorded;
+  });
 }
 
 export interface RentLedgerEntry {
@@ -3308,22 +4611,35 @@ export async function findIssueById(issueId: string): Promise<PropertyIssue | un
   return result.rows[0];
 }
 
+export async function findIssuePropertyIds(): Promise<string[]> {
+  const result = await pool.query<{ propertyId: string }>(
+    `SELECT DISTINCT property_id AS "propertyId" FROM property_issues`,
+  );
+  return result.rows.map((row) => row.propertyId);
+}
+
 export async function findIssues({
   propertyId,
+  propertyIds,
   unitId,
   tenancyId,
   category,
   priority,
   status,
+  dateFrom,
+  dateTo,
   limit = 20,
   offset = 0,
 }: {
   propertyId?: string;
+  propertyIds?: string[];
   unitId?: string;
   tenancyId?: string;
   category?: string;
   priority?: string;
   status?: string;
+  dateFrom?: string;
+  dateTo?: string;
   limit?: number;
   offset?: number;
 }): Promise<PropertyIssue[]> {
@@ -3334,6 +4650,10 @@ export async function findIssues({
   if (propertyId) {
     conditions.push(`property_id = $${paramIndex++}`);
     values.push(propertyId);
+  } else if (propertyIds) {
+    if (propertyIds.length === 0) return [];
+    conditions.push(`property_id = ANY($${paramIndex++}::uuid[])`);
+    values.push(propertyIds);
   }
   if (unitId) {
     conditions.push(`unit_id = $${paramIndex++}`);
@@ -3355,6 +4675,14 @@ export async function findIssues({
     conditions.push(`status = $${paramIndex++}`);
     values.push(status);
   }
+  if (dateFrom) {
+    conditions.push(`created_at >= $${paramIndex++}::timestamptz`);
+    values.push(`${dateFrom}T00:00:00Z`);
+  }
+  if (dateTo) {
+    conditions.push(`created_at < ($${paramIndex++}::date + INTERVAL '1 day')`);
+    values.push(dateTo);
+  }
 
   const whereClause = conditions.length > 0 ? `WHERE ${conditions.join(' AND ')}` : '';
   values.push(limit, offset);
@@ -3375,6 +4703,62 @@ export async function findIssues({
     values,
   );
   return result.rows;
+}
+
+export async function recordIssueAssignmentHistory(
+  issueId: string,
+  propertyId: string,
+  assigneeUserId: string | null,
+  assignedBy: string,
+): Promise<void> {
+  void propertyId;
+  await transaction(async (client) => {
+    const maintenanceRequest = await client.query<{ id: string }>(
+      `SELECT id FROM maintenance_requests WHERE issue_id = $1 ORDER BY created_at DESC LIMIT 1`,
+      [issueId],
+    );
+    let maintenanceRequestId = maintenanceRequest.rows[0]?.id;
+    if (!maintenanceRequestId) {
+      const created = await client.query<{ id: string }>(
+        `INSERT INTO maintenance_requests
+           (issue_id, property_id, maintenance_type, description, status, assigned_to_user_id, created_by)
+         SELECT id, property_id, 'repair', description,
+                CASE WHEN $2::uuid IS NULL THEN status ELSE 'assigned' END,
+                $2, $3
+         FROM property_issues WHERE id = $1
+         RETURNING id`,
+        [issueId, assigneeUserId, assignedBy],
+      );
+      maintenanceRequestId = created.rows[0]?.id;
+    } else if (assigneeUserId !== null) {
+      await client.query(
+        `UPDATE maintenance_requests SET assigned_to_user_id = $1, status = 'assigned', updated_by = $2, updated_at = NOW()
+         WHERE id = $3`,
+        [assigneeUserId, assignedBy, maintenanceRequestId],
+      );
+    } else {
+      await client.query(
+        `UPDATE maintenance_requests SET assigned_to_user_id = NULL, status = 'new', updated_by = $1, updated_at = NOW()
+         WHERE id = $2`,
+        [assignedBy, maintenanceRequestId],
+      );
+    }
+
+    await client.query(
+      `UPDATE maintenance_assignments
+       SET revoked_at = NOW(), revoked_reason = 'Reassigned or unassigned'
+       WHERE maintenance_request_id = $1 AND revoked_at IS NULL`,
+      [maintenanceRequestId],
+    );
+    if (assigneeUserId) {
+      await client.query(
+        `INSERT INTO maintenance_assignments
+           (maintenance_request_id, user_id, assigned_by)
+         VALUES ($1,$2,$3)`,
+        [maintenanceRequestId, assigneeUserId, assignedBy],
+      );
+    }
+  });
 }
 
 export async function updateIssue(
@@ -4014,4 +5398,615 @@ export async function getExtendedDashboardStats(propertyId?: string): Promise<Ex
     collectedRent: Number(row?.collected ?? 0),
     outstandingRent: Number(row?.outstanding ?? 0),
   };
+}
+
+// ============================================================================
+// PROPERTY MEDIA
+// ============================================================================
+
+export interface PropertyMedia {
+  id: string;
+  propertyId: string;
+  type: 'image' | 'video';
+  url: string;
+  publicId: string;
+  mimeType: string | null;
+  fileSizeBytes: number | null;
+  durationSeconds: number | null;
+  width: number | null;
+  height: number | null;
+  cover: boolean;
+  sortOrder: number;
+  uploadedBy: string;
+  createdAt: Date;
+  updatedAt: Date;
+}
+
+export interface CreatePropertyMediaInput {
+  propertyId: string;
+  type: 'image' | 'video';
+  url: string;
+  publicId: string;
+  mimeType: string | null;
+  fileSizeBytes: number | null;
+  durationSeconds: number | null;
+  width: number | null;
+  height: number | null;
+  cover: boolean;
+  sortOrder: number;
+  uploadedBy: string;
+}
+
+export interface UpdatePropertyMediaInput {
+  cover?: boolean;
+  sortOrder?: number;
+}
+
+export async function createPropertyMedia(
+  data: CreatePropertyMediaInput,
+  executor: PoolClient | typeof pool = pool,
+): Promise<PropertyMedia> {
+  await executor.query(
+    `UPDATE properties SET managed_media_enabled = TRUE WHERE id = $1`,
+    [data.propertyId],
+  );
+  const result = await executor.query<PropertyMedia>(
+    `INSERT INTO property_media (
+      property_id, type, url, public_id, mime_type, file_size_bytes,
+      duration_seconds, width, height, cover, sort_order, uploaded_by
+    ) VALUES (
+      $1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12
+    )
+    RETURNING
+      id, property_id as "propertyId", type, url, public_id as "publicId",
+      mime_type as "mimeType", file_size_bytes as "fileSizeBytes",
+      duration_seconds as "durationSeconds", width, height, cover,
+      sort_order as "sortOrder", uploaded_by as "uploadedBy",
+      created_at as "createdAt", updated_at as "updatedAt"`,
+    [
+      data.propertyId, data.type, data.url, data.publicId, data.mimeType ?? null,
+      data.fileSizeBytes ?? null, data.durationSeconds ?? null,
+      data.width ?? null, data.height ?? null, data.cover, data.sortOrder,
+      data.uploadedBy,
+    ],
+  );
+  return result.rows[0]!;
+}
+
+export async function listPropertyMedia(
+  propertyId: string,
+  executor: PoolClient | typeof pool = pool,
+): Promise<PropertyMedia[]> {
+  const result = await executor.query<PropertyMedia>(
+    `SELECT
+      id, property_id as "propertyId", type, url, public_id as "publicId",
+      mime_type as "mimeType", file_size_bytes as "fileSizeBytes",
+      duration_seconds as "durationSeconds", width, height, cover,
+      sort_order as "sortOrder", uploaded_by as "uploadedBy",
+      created_at as "createdAt", updated_at as "updatedAt"
+    FROM property_media
+    WHERE property_id = $1
+    ORDER BY type = 'video' ASC, sort_order ASC, created_at ASC`,
+    [propertyId],
+  );
+  return result.rows;
+}
+
+export async function updatePropertyMedia(
+  mediaId: string,
+  propertyId: string,
+  data: UpdatePropertyMediaInput,
+): Promise<PropertyMedia | undefined> {
+  return transaction(async (client) => {
+    await client.query(`SELECT pg_advisory_xact_lock(hashtext($1))`, [`property-media:${propertyId}`]);
+    if (data.cover === true) {
+      await client.query(
+        `UPDATE property_media SET cover = FALSE
+         WHERE property_id = $1 AND type = 'image' AND id <> $2`,
+        [propertyId, mediaId],
+      );
+    }
+
+  const sets: string[] = [];
+  const params: unknown[] = [];
+  let paramIndex = 1;
+
+  if (data.cover !== undefined) {
+    sets.push(`cover = $${paramIndex++}`);
+    params.push(data.cover);
+  }
+  if (data.sortOrder !== undefined) {
+    sets.push(`sort_order = $${paramIndex++}`);
+    params.push(data.sortOrder);
+  }
+  if (sets.length === 0) return undefined;
+
+  params.push(mediaId, propertyId);
+  const result = await client.query<PropertyMedia>(
+    `UPDATE property_media
+     SET ${sets.join(', ')}
+     WHERE id = $${paramIndex++} AND property_id = $${paramIndex++}
+     RETURNING
+       id, property_id as "propertyId", type, url, public_id as "publicId",
+       mime_type as "mimeType", file_size_bytes as "fileSizeBytes",
+       duration_seconds as "durationSeconds", width, height, cover,
+       sort_order as "sortOrder", uploaded_by as "uploadedBy",
+       created_at as "createdAt", updated_at as "updatedAt"`,
+    params,
+  );
+    return result.rows[0];
+  });
+}
+
+export async function deletePropertyMedia(mediaId: string, propertyId: string): Promise<PropertyMedia | undefined> {
+  const result = await pool.query<PropertyMedia>(
+    `DELETE FROM property_media
+     WHERE id = $1 AND property_id = $2
+     RETURNING
+       id, property_id as "propertyId", type, url, public_id as "publicId",
+       mime_type as "mimeType", file_size_bytes as "fileSizeBytes",
+       duration_seconds as "durationSeconds", width, height, cover,
+       sort_order as "sortOrder", uploaded_by as "uploadedBy",
+       created_at as "createdAt", updated_at as "updatedAt"`,
+    [mediaId, propertyId],
+  );
+  return result.rows[0];
+}
+
+export async function getPropertyMediaAsset(mediaId: string): Promise<{ publicId: string; type: 'image' | 'video'; propertyId: string } | undefined> {
+  const result = await pool.query<{ publicId: string; type: 'image' | 'video'; propertyId: string }>(
+    `SELECT public_id as "publicId", type, property_id as "propertyId"
+     FROM property_media
+     WHERE id = $1`,
+    [mediaId],
+  );
+  return result.rows[0];
+}
+
+// ============================================================================
+// UNIFIED PROPERTY INVENTORY REPOSITORY (Task 15.6)
+// Physical inventory: sections (floors/blocks) + rentable/manageable units.
+// Additive layer; RMS `units` remain the canonical operational rentable record
+// and are linked via property_inventory_units.rms_unit_id (never duplicated).
+// ============================================================================
+
+export interface InventorySection {
+  id: string;
+  propertyId: string;
+  sectionType: string;
+  name: string;
+  label: string | null;
+  floor: number | null;
+  sortOrder: number;
+  status: string;
+  createdBy: string;
+  updatedBy: string | null;
+  createdAt: Date;
+  updatedAt: Date;
+}
+
+export interface InventoryUnit {
+  id: string;
+  propertyId: string;
+  sectionId: string | null;
+  rmsUnitId: string | null;
+  category: string;
+  unitType: string | null;
+  label: string;
+  block: string | null;
+  floor: number | null;
+  status: string;
+  availabilityStatus: string;
+  details: Record<string, unknown> | null;
+  sortOrder: number;
+  createdBy: string;
+  updatedBy: string | null;
+  createdAt: Date;
+  updatedAt: Date;
+}
+
+const INVENTORY_SECTION_COLUMNS = `
+  id, property_id as "propertyId", section_type as "sectionType", name, label,
+  floor_number as "floor", sort_order as "sortOrder", status,
+  created_by as "createdBy", updated_by as "updatedBy",
+  created_at as "createdAt", updated_at as "updatedAt"`;
+
+const INVENTORY_UNIT_COLUMNS = `
+  id, property_id as "propertyId", section_id as "sectionId", rms_unit_id as "rmsUnitId",
+  category, unit_type as "unitType", label, block, floor_number as "floor",
+  status, availability_status as "availabilityStatus", details, sort_order as "sortOrder",
+  created_by as "createdBy", updated_by as "updatedBy",
+  created_at as "createdAt", updated_at as "updatedAt"`;
+
+export async function createInventorySection(data: {
+  propertyId: string;
+  sectionType: string;
+  name: string;
+  label: string | null;
+  floor: number | null;
+  sortOrder: number;
+  status: string;
+  createdBy: string;
+}): Promise<InventorySection> {
+  const result = await pool.query<InventorySection>(
+    `INSERT INTO property_inventory_sections (
+      property_id, section_type, name, label, floor_number, sort_order, status, created_by
+    ) VALUES ($1, $2, $3, $4, $5, $6, $7, $8)
+    RETURNING ${INVENTORY_SECTION_COLUMNS}`,
+    [data.propertyId, data.sectionType, data.name, data.label, data.floor, data.sortOrder, data.status, data.createdBy],
+  );
+  return result.rows[0]!;
+}
+
+export async function findInventorySectionById(sectionId: string): Promise<InventorySection | undefined> {
+  const result = await pool.query<InventorySection>(
+    `SELECT ${INVENTORY_SECTION_COLUMNS} FROM property_inventory_sections WHERE id = $1`,
+    [sectionId],
+  );
+  return result.rows[0];
+}
+
+export async function findInventorySections({
+  propertyId,
+  status,
+  limit = 50,
+  offset = 0,
+}: {
+  propertyId?: string;
+  status?: string;
+  limit?: number;
+  offset?: number;
+}): Promise<InventorySection[]> {
+  const conditions: string[] = [];
+  const values: unknown[] = [];
+  let i = 1;
+  if (propertyId) { conditions.push(`property_id = $${i++}`); values.push(propertyId); }
+  if (status) { conditions.push(`status = $${i++}`); values.push(status); }
+  const where = conditions.length ? `WHERE ${conditions.join(' AND ')}` : '';
+  values.push(limit, offset);
+  const result = await pool.query<InventorySection>(
+    `SELECT ${INVENTORY_SECTION_COLUMNS} FROM property_inventory_sections ${where}
+     ORDER BY sort_order, name LIMIT $${i++} OFFSET $${i++}`,
+    values,
+  );
+  return result.rows;
+}
+
+export async function updateInventorySection(
+  sectionId: string,
+  data: Partial<{
+    sectionType: string;
+    name: string;
+    label: string | null;
+    floor: number | null;
+    sortOrder: number;
+    status: string;
+  }>,
+  updatedBy: string,
+): Promise<InventorySection | undefined> {
+  const fields: string[] = ['updated_by = $1', 'updated_at = NOW()'];
+  const values: unknown[] = [updatedBy];
+  let i = 2;
+  const map: Record<string, string> = {
+    sectionType: 'section_type', name: 'name', label: 'label',
+    floor: 'floor_number', sortOrder: 'sort_order', status: 'status',
+  };
+  for (const [key, value] of Object.entries(data)) {
+    if (value === undefined) continue;
+    const col = map[key];
+    if (!col) continue;
+    fields.push(`${col} = $${i++}`);
+    values.push(value);
+  }
+  values.push(sectionId);
+  const result = await pool.query<InventorySection>(
+    `UPDATE property_inventory_sections SET ${fields.join(', ')} WHERE id = $${i}
+     RETURNING ${INVENTORY_SECTION_COLUMNS}`,
+    values,
+  );
+  return result.rows[0];
+}
+
+export async function deleteInventorySection(sectionId: string): Promise<void> {
+  // Sections are referenced by units via ON DELETE SET NULL, so deleting a
+  // section never destroys units or tenancy/financial records.
+  await pool.query('DELETE FROM property_inventory_sections WHERE id = $1', [sectionId]);
+}
+
+export async function createInventoryUnit(data: {
+  propertyId: string;
+  sectionId: string | null;
+  rmsUnitId: string | null;
+  category: string;
+  unitType: string | null;
+  label: string;
+  block: string | null;
+  floor: number | null;
+  status: string;
+  availabilityStatus: string;
+  details: Record<string, unknown> | null;
+  sortOrder: number;
+  createdBy: string;
+}): Promise<InventoryUnit> {
+  const result = await pool.query<InventoryUnit>(
+    `INSERT INTO property_inventory_units (
+      property_id, section_id, rms_unit_id, category, unit_type, label, block,
+      floor_number, status, availability_status, details, sort_order, created_by
+    ) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13)
+    RETURNING ${INVENTORY_UNIT_COLUMNS}`,
+    [
+      data.propertyId, data.sectionId, data.rmsUnitId, data.category, data.unitType,
+      data.label, data.block, data.floor, data.status, data.availabilityStatus,
+      data.details, data.sortOrder, data.createdBy,
+    ],
+  );
+  return result.rows[0]!;
+}
+
+export async function findInventoryUnitById(unitId: string): Promise<InventoryUnit | undefined> {
+  const result = await pool.query<InventoryUnit>(
+    `SELECT ${INVENTORY_UNIT_COLUMNS} FROM property_inventory_units WHERE id = $1`,
+    [unitId],
+  );
+  return result.rows[0];
+}
+
+export async function findInventoryUnits({
+  propertyId,
+  sectionId,
+  category,
+  status,
+  limit = 50,
+  offset = 0,
+}: {
+  propertyId?: string;
+  sectionId?: string;
+  category?: string;
+  status?: string;
+  limit?: number;
+  offset?: number;
+}): Promise<InventoryUnit[]> {
+  const conditions: string[] = [];
+  const values: unknown[] = [];
+  let i = 1;
+  if (propertyId) { conditions.push(`property_id = $${i++}`); values.push(propertyId); }
+  if (sectionId) { conditions.push(`section_id = $${i++}`); values.push(sectionId); }
+  if (category) { conditions.push(`category = $${i++}`); values.push(category); }
+  if (status) { conditions.push(`status = $${i++}`); values.push(status); }
+  const where = conditions.length ? `WHERE ${conditions.join(' AND ')}` : '';
+  values.push(limit, offset);
+  const result = await pool.query<InventoryUnit>(
+    `SELECT ${INVENTORY_UNIT_COLUMNS} FROM property_inventory_units ${where}
+     ORDER BY sort_order, label LIMIT $${i++} OFFSET $${i++}`,
+    values,
+  );
+  return result.rows;
+}
+
+export async function updateInventoryUnit(
+  unitId: string,
+  data: Partial<{
+    sectionId: string | null;
+    rmsUnitId: string | null;
+    category: string;
+    unitType: string | null;
+    label: string;
+    block: string | null;
+    floor: number | null;
+    status: string;
+    availabilityStatus: string;
+    details: Record<string, unknown> | null;
+    sortOrder: number;
+  }>,
+  updatedBy: string,
+): Promise<InventoryUnit | undefined> {
+  const fields: string[] = ['updated_by = $1', 'updated_at = NOW()'];
+  const values: unknown[] = [updatedBy];
+  let i = 2;
+  const map: Record<string, string> = {
+    sectionId: 'section_id', rmsUnitId: 'rms_unit_id', category: 'category',
+    unitType: 'unit_type', label: 'label', block: 'block', floor: 'floor_number',
+    status: 'status', availabilityStatus: 'availability_status', details: 'details',
+    sortOrder: 'sort_order',
+  };
+  for (const [key, value] of Object.entries(data)) {
+    if (value === undefined) continue;
+    const col = map[key];
+    if (!col) continue;
+    fields.push(`${col} = $${i++}`);
+    values.push(value);
+  }
+  values.push(unitId);
+  const result = await pool.query<InventoryUnit>(
+    `UPDATE property_inventory_units SET ${fields.join(', ')} WHERE id = $${i}
+     RETURNING ${INVENTORY_UNIT_COLUMNS}`,
+    values,
+  );
+  return result.rows[0];
+}
+
+export async function deleteInventoryUnit(unitId: string): Promise<void> {
+  // Hard delete is safe: rms_unit_id is ON DELETE SET NULL on the unit side and
+  // the inventory row is the physical catalog only. Tenancy/financial records
+  // live on `units`/`tenancies` and are never cascaded from here.
+  await pool.query('DELETE FROM property_inventory_units WHERE id = $1', [unitId]);
+}
+
+// Full inventory overview for a property: sections + units + counts by category
+// and status. Used by the provider inventory screen.
+export async function getPropertyInventoryOverview(propertyId: string): Promise<{
+  sections: InventorySection[];
+  units: InventoryUnit[];
+  counts: { total: number; active: number; byCategory: Record<string, number> };
+}> {
+  const [sections, units] = await Promise.all([
+    findInventorySections({ propertyId, limit: 200 }),
+    findInventoryUnits({ propertyId, limit: 500 }),
+  ]);
+  const byCategory: Record<string, number> = {};
+  let active = 0;
+  for (const u of units) {
+    byCategory[u.category] = (byCategory[u.category] ?? 0) + 1;
+    if (u.status === 'active') active += 1;
+  }
+  return { sections, units, counts: { total: units.length, active, byCategory } };
+}
+
+// ============================================================================
+// ADVERTISED PROPERTY PRICING REPOSITORY (Task 15.7)
+// Inventory-scoped advertised pricing + structured charges + utilities.
+// Never writes to tenancies/invoices/payments/units; not a financial record.
+// ============================================================================
+
+export interface PropertyPricing {
+  id: string;
+  propertyId: string;
+  subjectType: string;
+  subjectId: string | null;
+  listingIntent: string;
+  amount: number;
+  currency: string;
+  priceBasis: string;
+  priceFrequency: string;
+  negotiable: boolean;
+  charges: Record<string, unknown>[] | null;
+  utilities: Record<string, unknown> | null;
+  notes: string | null;
+  status: string;
+  createdBy: string;
+  updatedBy: string | null;
+  createdAt: Date;
+  updatedAt: Date;
+}
+
+const PRICING_COLUMNS = `
+  id, property_id as "propertyId", subject_type as "subjectType", subject_id as "subjectId",
+  listing_intent as "listingIntent", amount, currency, price_basis as "priceBasis",
+  price_frequency as "priceFrequency", negotiable, charges, utilities, notes, status,
+  created_by as "createdBy", updated_by as "updatedBy",
+  created_at as "createdAt", updated_at as "updatedAt"`;
+
+export async function createPropertyPricing(data: {
+  propertyId: string;
+  subjectType: string;
+  subjectId: string | null;
+  listingIntent: string;
+  amount: number;
+  currency: string;
+  priceBasis: string;
+  priceFrequency: string;
+  negotiable: boolean;
+  charges: Record<string, unknown>[] | null;
+  utilities: Record<string, unknown> | null;
+  notes: string | null;
+  createdBy: string;
+}): Promise<PropertyPricing> {
+  const result = await pool.query<PropertyPricing>(
+    `INSERT INTO property_pricing (
+      property_id, subject_type, subject_id, listing_intent, amount, currency,
+      price_basis, price_frequency, negotiable, charges, utilities, notes, created_by
+    ) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13)
+    RETURNING ${PRICING_COLUMNS}`,
+    [
+      data.propertyId, data.subjectType, data.subjectId, data.listingIntent,
+      data.amount, data.currency, data.priceBasis, data.priceFrequency,
+      data.negotiable,
+      data.charges === null ? null : JSON.stringify(data.charges),
+      data.utilities === null ? null : JSON.stringify(data.utilities),
+      data.notes, data.createdBy,
+    ],
+  );
+  return result.rows[0]!;
+}
+
+export async function findPropertyPricingById(id: string): Promise<PropertyPricing | undefined> {
+  const result = await pool.query<PropertyPricing>(
+    `SELECT ${PRICING_COLUMNS} FROM property_pricing WHERE id = $1`,
+    [id],
+  );
+  return result.rows[0];
+}
+
+export async function findPropertyPricing({
+  propertyId,
+  subjectType,
+  listingIntent,
+  status,
+  limit = 50,
+  offset = 0,
+}: {
+  propertyId?: string;
+  subjectType?: string;
+  listingIntent?: string;
+  status?: string;
+  limit?: number;
+  offset?: number;
+}): Promise<PropertyPricing[]> {
+  const conditions: string[] = [];
+  const values: unknown[] = [];
+  let i = 1;
+  if (propertyId) { conditions.push(`property_id = $${i++}`); values.push(propertyId); }
+  if (subjectType) { conditions.push(`subject_type = $${i++}`); values.push(subjectType); }
+  if (listingIntent) { conditions.push(`listing_intent = $${i++}`); values.push(listingIntent); }
+  if (status) { conditions.push(`status = $${i++}`); values.push(status); }
+  const where = conditions.length ? `WHERE ${conditions.join(' AND ')}` : '';
+  values.push(limit, offset);
+  const result = await pool.query<PropertyPricing>(
+    `SELECT ${PRICING_COLUMNS} FROM property_pricing ${where}
+     ORDER BY created_at DESC LIMIT $${i++} OFFSET $${i++}`,
+    values,
+  );
+  return result.rows;
+}
+
+export async function updatePropertyPricing(
+  id: string,
+  data: Partial<{
+    subjectType: string;
+    subjectId: string | null;
+    listingIntent: string;
+    amount: number;
+    currency: string;
+    priceBasis: string;
+    priceFrequency: string;
+    negotiable: boolean;
+    charges: Record<string, unknown>[] | null;
+    utilities: Record<string, unknown> | null;
+    notes: string | null;
+    status: string;
+  }>,
+  updatedBy: string,
+): Promise<PropertyPricing | undefined> {
+  const fields: string[] = ['updated_by = $1', 'updated_at = NOW()'];
+  const values: unknown[] = [updatedBy];
+  let i = 2;
+  const map: Record<string, string> = {
+    subjectType: 'subject_type', subjectId: 'subject_id', listingIntent: 'listing_intent',
+    amount: 'amount', currency: 'currency', priceBasis: 'price_basis',
+    priceFrequency: 'price_frequency', negotiable: 'negotiable', charges: 'charges',
+    utilities: 'utilities', notes: 'notes', status: 'status',
+  };
+  for (const [key, value] of Object.entries(data)) {
+    if (value === undefined) continue;
+    const col = map[key];
+    if (!col) continue;
+    fields.push(`${col} = $${i++}`);
+    // JSONB columns must be stringified (pg treats raw arrays/objects as arrays).
+    if (key === 'charges' || key === 'utilities') {
+      values.push(value === null ? null : JSON.stringify(value));
+    } else {
+      values.push(value);
+    }
+  }
+  values.push(id);
+  const result = await pool.query<PropertyPricing>(
+    `UPDATE property_pricing SET ${fields.join(', ')} WHERE id = $${i}
+     RETURNING ${PRICING_COLUMNS}`,
+    values,
+  );
+  return result.rows[0];
+}
+
+export async function deletePropertyPricing(id: string): Promise<void> {
+  await pool.query('DELETE FROM property_pricing WHERE id = $1', [id]);
 }

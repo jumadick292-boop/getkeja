@@ -11,4 +11,7 @@ abstract class TenancyRepository {
 
   /// Fetch a single tenancy by ID.
   Future<TenancyDetailResponse?> getTenancyById(String tenancyId);
+
+  Future<List<LandlordTenantModel>> getLandlordTenants(String propertyId);
+  Future<List<TenancyModel>> getLandlordTenancies(String propertyId);
 }

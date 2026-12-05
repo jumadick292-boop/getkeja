@@ -11,8 +11,6 @@ import 'package:get_keja_mobile/features/house_seeker/presentation/pages/house_s
 import 'package:get_keja_mobile/features/house_seeker/presentation/state/house_seeker_state.dart';
 import 'package:get_keja_mobile/l10n/generated/app_localizations.dart';
 
-import 'house_seeker_test_utils.dart';
-
 Widget _app({
   required HouseSeekerRepository repository,
   Locale locale = const Locale('en'),
@@ -41,6 +39,7 @@ class VisitFakeRepository implements HouseSeekerRepository {
     String? q,
     String? city,
     String? county,
+    String? neighbourhood,
     String? propertyType,
     num? rentMin,
     num? rentMax,
@@ -48,15 +47,29 @@ class VisitFakeRepository implements HouseSeekerRepository {
     int? bathrooms,
     String? furnished,
     String? amenities,
+    String? intent,
+    String? marketCategory,
+    String? intendedAudience,
+    num? floorAreaMin,
+    num? landAreaMin,
+    num? landAreaMax,
+    String? landAreaUnit,
+    num? floorAreaMax,
+    int? maxGuestsMin,
+    int? maxGuestsMax,
+    int? minAvailableBeds,
+    String? studentPriceBasis,
+    String? shortStayPriceBasis,
+    String? facilities,
     String sort = 'relevance',
     int limit = 20,
     int offset = 0,
   }) async => SearchResultModel(
-        items: <ListingCardModel>[],
-        total: 0,
-        limit: limit,
-        offset: offset,
-      );
+    items: <ListingCardModel>[],
+    total: 0,
+    limit: limit,
+    offset: offset,
+  );
 
   @override
   Future<List<ListingCardModel>> getFeatured() async => <ListingCardModel>[];
@@ -76,14 +89,29 @@ class VisitFakeRepository implements HouseSeekerRepository {
     num? rentMin,
     num? rentMax,
     int? bedrooms,
+    String? intent,
+    String? marketCategory,
+    String? intendedAudience,
+    String? furnished,
+    num? floorAreaMin,
+    num? landAreaMin,
+    num? landAreaMax,
+    String? landAreaUnit,
+    num? floorAreaMax,
+    int? maxGuestsMin,
+    int? maxGuestsMax,
+    int? minAvailableBeds,
+    String? studentPriceBasis,
+    String? shortStayPriceBasis,
+    String? facilities,
     int limit = 100,
   }) async => <ListingCardModel>[];
 
   @override
   Future<FilterFacetsModel> getFilterFacets() async => FilterFacetsModel(
-        propertyTypes: const <String>[],
-        counties: const <String>[],
-      );
+    propertyTypes: const <String>[],
+    counties: const <String>[],
+  );
 
   @override
   Future<ListingDetailModel> getListingDetail(String listingId) async =>
@@ -110,7 +138,8 @@ class VisitFakeRepository implements HouseSeekerRepository {
   }) async => <SavedListingModel>[];
 
   @override
-  Future<List<SavedSearchModel>> getSavedSearches() async => <SavedSearchModel>[];
+  Future<List<SavedSearchModel>> getSavedSearches() async =>
+      <SavedSearchModel>[];
 
   @override
   Future<SavedSearchModel> createSavedSearch({
@@ -118,14 +147,13 @@ class VisitFakeRepository implements HouseSeekerRepository {
     required Map<String, dynamic> criteria,
     bool alertsEnabled = true,
     String? alertFrequency,
-  }) async =>
-      SavedSearchModel(
-        id: 's-1',
-        name: name,
-        criteria: criteria,
-        alertsEnabled: alertsEnabled,
-        alertFrequency: alertFrequency,
-      );
+  }) async => SavedSearchModel(
+    id: 's-1',
+    name: name,
+    criteria: criteria,
+    alertsEnabled: alertsEnabled,
+    alertFrequency: alertFrequency,
+  );
 
   @override
   Future<void> deleteSavedSearch(String searchId) async {}
@@ -137,21 +165,20 @@ class VisitFakeRepository implements HouseSeekerRepository {
     Map<String, dynamic>? criteria,
     bool? alertsEnabled,
     String? alertFrequency,
-  }) async =>
-      SavedSearchModel(
-        id: searchId,
-        name: name ?? '',
-        criteria: criteria ?? const <String, dynamic>{},
-        alertsEnabled: alertsEnabled ?? true,
-      );
+  }) async => SavedSearchModel(
+    id: searchId,
+    name: name ?? '',
+    criteria: criteria ?? const <String, dynamic>{},
+    alertsEnabled: alertsEnabled ?? true,
+  );
 
   @override
-  Future<SavedSearchModel> runSavedSearch(String searchId) async =>
-      SavedSearchModel(
-        id: searchId,
-        name: '',
-        criteria: const <String, dynamic>{},
-        alertsEnabled: true,
+  Future<SearchResultModel> runSavedSearch(String searchId) async =>
+      SearchResultModel(
+        items: const <ListingCardModel>[],
+        total: 0,
+        limit: 20,
+        offset: 0,
       );
 
   @override
@@ -161,18 +188,19 @@ class VisitFakeRepository implements HouseSeekerRepository {
     String? unitId,
     required String message,
     String? phone,
-  }) async =>
-      EnquiryModel(
-        id: 'enq-new',
-        propertyId: propertyId,
-        listingId: listingId,
-        message: message,
-        status: 'new',
-      );
+  }) async => EnquiryModel(
+    id: 'enq-new',
+    propertyId: propertyId,
+    listingId: listingId,
+    message: message,
+    status: 'new',
+  );
 
   @override
-  Future<List<EnquiryModel>> getEnquiries({int limit = 20, int offset = 0}) async =>
-      <EnquiryModel>[];
+  Future<List<EnquiryModel>> getEnquiries({
+    int limit = 20,
+    int offset = 0,
+  }) async => <EnquiryModel>[];
 
   @override
   Future<void> withdrawEnquiry(String enquiryId) async {}
@@ -199,26 +227,27 @@ class VisitFakeRepository implements HouseSeekerRepository {
     int durationMinutes = 30,
     String? visitorNotes,
     String? phone,
-  }) async =>
-      SiteVisitModel(
-        id: 'visit-new',
-        propertyId: propertyId,
-        unitId: unitId,
-        visitorName: 'Test Seeker',
-        visitorPhone: phone,
-        visitorEmail: null,
-        scheduledAt: scheduledAt,
-        durationMinutes: durationMinutes,
-        status: 'scheduled',
-        visitorNotes: visitorNotes,
-        hostNotes: null,
-        outcome: null,
-        createdAt: scheduledAt,
-      );
+  }) async => SiteVisitModel(
+    id: 'visit-new',
+    propertyId: propertyId,
+    unitId: unitId,
+    visitorName: 'Test Seeker',
+    visitorPhone: phone,
+    visitorEmail: null,
+    scheduledAt: scheduledAt,
+    durationMinutes: durationMinutes,
+    status: 'scheduled',
+    visitorNotes: visitorNotes,
+    hostNotes: null,
+    outcome: null,
+    createdAt: scheduledAt,
+  );
 
   @override
-  Future<List<SiteVisitModel>> getSiteVisits({int limit = 20, int offset = 0}) =>
-      Future.value(visits);
+  Future<List<SiteVisitModel>> getSiteVisits({
+    int limit = 20,
+    int offset = 0,
+  }) => Future.value(visits);
 
   @override
   Future<void> cancelSiteVisit(String visitId) async {
@@ -233,14 +262,15 @@ class VisitFakeRepository implements HouseSeekerRepository {
     rescheduledIds.add(visitId);
   }
 
-  @override
   Future<SiteVisitModel> getSiteVisit(String visitId) async =>
-      visits.firstWhere((v) => v.id == visitId,
-          orElse: () => throw Exception('Visit not found'));
+      visits.firstWhere(
+        (v) => v.id == visitId,
+        orElse: () => throw Exception('Visit not found'),
+      );
   @override
   Future<StartConversationResult> startConversation({
     required String propertyId,
-    String landlordUserId = '',
+    String? landlordUserId,
     String? listingId,
     String? unitId,
     String? subject,
@@ -266,6 +296,7 @@ class VisitFakeRepository implements HouseSeekerRepository {
   Future<MessageModel> sendMessage({
     required String conversationId,
     required String content,
+    String? clientMessageId,
   }) async => throw UnimplementedError();
 
   @override
@@ -316,8 +347,12 @@ class VisitFakeRepository implements HouseSeekerRepository {
   Future<ComparisonListModel> getComparison({
     int limit = 20,
     int offset = 0,
-  }) async =>
-      ComparisonListModel(items: <ComparisonListingModel>[], total: 0, limit: 20, offset: 0);
+  }) async => ComparisonListModel(
+    items: <ComparisonListingModel>[],
+    total: 0,
+    limit: 20,
+    offset: 0,
+  );
 
   @override
   Future<ComparisonAddResult> addToComparison(String listingId) async =>
@@ -339,17 +374,16 @@ SiteVisitModel sampleSiteVisit({
   int? durationMinutes,
   String? visitorNotes,
   String? hostNotes,
-}) =>
-    SiteVisitModel(
-      id: id,
-      propertyId: 'prop-1',
-      status: status,
-      scheduledAt: scheduledAt,
-      durationMinutes: durationMinutes ?? 30,
-      visitorNotes: visitorNotes,
-      hostNotes: hostNotes,
-      createdAt: scheduledAt,
-    );
+}) => SiteVisitModel(
+  id: id,
+  propertyId: 'prop-1',
+  status: status,
+  scheduledAt: scheduledAt,
+  durationMinutes: durationMinutes ?? 30,
+  visitorNotes: visitorNotes,
+  hostNotes: hostNotes,
+  createdAt: scheduledAt,
+);
 
 void main() {
   group('HouseSeekerVisitsPage', () {

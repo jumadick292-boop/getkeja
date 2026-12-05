@@ -88,10 +88,15 @@ export interface GeneratedInvoiceRow {
   dueDate: string;
   totalAmount: string;
   currency: string;
+  billingScheduleId: string | null;
+  source: string;
   status: string;
   issuedAt: Date;
   unitId: string;
   tenancyId: string;
+  tenantId: string | null;
+  amountPaid: string;
+  amountOutstanding: string;
 }
 
 const SCHEDULE_COLUMNS = `
@@ -106,7 +111,7 @@ const SCHEDULE_COLUMNS = `
   approved_by AS "approvedBy", approved_at AS "approvedAt",
   created_at AS "createdAt", updated_at AS "updatedAt"`;
 
-const INVOICE_COLUMNS = `
+export const INVOICE_COLUMNS = `
   id, invoice_number AS "invoiceNumber", property_id AS "propertyId",
   unit_id AS "unitId", tenant_id AS "tenantId", tenancy_id AS "tenancyId",
   billing_schedule_id AS "billingScheduleId", source, status, currency,
@@ -467,6 +472,10 @@ export interface GenerationResult {
   invoicesCreated: number;
   invoicesSkipped: number;
   overdueMarked: number;
+  /** Schedules whose processing failed (isolated; other schedules still run). */
+  failed: number;
+  /** Per-schedule failure detail for observability (never contains secrets). */
+  failures: Array<{ scheduleId: string; error: string }>;
 }
 
 /**
@@ -474,22 +483,58 @@ export interface GenerationResult {
  * unique index uq_invoices_schedule_period guarantees at most one invoice per
  * (schedule, period); concurrent workers serialise on the schedule row lock.
  */
-export async function generateDueInvoices(options?: { lookbackDays?: number; now?: Date }): Promise<GenerationResult> {
+export async function generateDueInvoices(options?: {
+  lookbackDays?: number;
+  now?: Date;
+  /**
+   * Test-only fault injection: force the listed schedule ids to fail so the
+   * per-schedule isolation + retry path can be exercised deterministically.
+   * Never set in production (mirrors the `now` test seam).
+   */
+  failScheduleIds?: string[];
+}): Promise<GenerationResult> {
   const today = options?.now
     ? new Intl.DateTimeFormat('en-CA', { timeZone: 'Africa/Nairobi' }).format(options.now)
     : nairobiToday();
-  const result: GenerationResult = { schedulesProcessed: 0, invoicesCreated: 0, invoicesSkipped: 0, overdueMarked: 0 };
+  const failSet = new Set(options?.failScheduleIds ?? []);
+  const result: GenerationResult = {
+    schedulesProcessed: 0,
+    invoicesCreated: 0,
+    invoicesSkipped: 0,
+    overdueMarked: 0,
+    failed: 0,
+    failures: [],
+  };
 
   const schedules = await pool.query<{ id: string }>(
     `SELECT id FROM rental_billing_schedules WHERE status = 'active' ORDER BY next_billing_date ASC`,
   );
 
   for (const { id } of schedules.rows) {
-    // eslint-disable-next-line no-await-in-loop
-    const outcome = await processSchedule(id, today);
-    result.invoicesCreated += outcome.created;
-    result.invoicesSkipped += outcome.skipped;
-    if (outcome.processed) result.schedulesProcessed += 1;
+    // Isolate per-schedule failures: one poison schedule must not abort the
+    // whole batch or silently count as success. The failed run is recorded and
+    // the schedule is retried on the next tick (idempotent).
+    try {
+      // eslint-disable-next-line no-await-in-loop
+      const outcome = await processSchedule(id, today, failSet.has(id));
+      result.invoicesCreated += outcome.created;
+      result.invoicesSkipped += outcome.skipped;
+      if (outcome.processed) result.schedulesProcessed += 1;
+    } catch (error) {
+      result.failed += 1;
+      const message = error instanceof Error ? error.name : 'unknown';
+      result.failures.push({ scheduleId: id, error: message });
+      // Best-effort failure record in its own transaction (the schedule txn
+      // already rolled back). Never leak sensitive data.
+      try {
+        // eslint-disable-next-line no-await-in-loop
+        await transaction(async (client) => {
+          await recordBillingRun(client, id, today, today, 'failed', null, message);
+        });
+      } catch {
+        // Recording the failure must never mask the original error.
+      }
+    }
   }
 
   result.overdueMarked = await markOverdueInvoices(today);
@@ -499,7 +544,12 @@ export async function generateDueInvoices(options?: { lookbackDays?: number; now
 async function processSchedule(
   scheduleId: string,
   today: string,
+  forceFail = false,
 ): Promise<{ created: number; skipped: number; processed: boolean }> {
+  if (forceFail) {
+    // Test-only fault injection point (see generateDueInvoices options).
+    throw new Error('forced_billing_failure');
+  }
   return transaction(async (client) => {
     // Lock the schedule so concurrent workers do not double-advance.
     const schedRes = await client.query<BillingSchedule>(
@@ -629,12 +679,13 @@ async function recordBillingRun(
   alreadyExists = false,
 ): Promise<void> {
   await client.query(
-    `INSERT INTO billing_runs (billing_schedule_id, billing_period_start, billing_period_end, status, invoice_id, error_message)
-     VALUES ($1,$2,$3,$4,$5,$6)
+    `INSERT INTO billing_runs (billing_schedule_id, billing_period_start, billing_period_end, status, invoice_id, error_message, attempt_count)
+     VALUES ($1,$2,$3,$4,$5,$6,1)
      ON CONFLICT (billing_schedule_id, billing_period_start) DO UPDATE
        SET status = EXCLUDED.status,
            invoice_id = COALESCE(EXCLUDED.invoice_id, billing_runs.invoice_id),
            error_message = EXCLUDED.error_message,
+           attempt_count = billing_runs.attempt_count + 1,
            updated_at = NOW()`,
     [scheduleId, periodStart, periodEnd, status, invoiceId, errorMessage],
   );

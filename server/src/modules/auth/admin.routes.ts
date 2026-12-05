@@ -6,29 +6,28 @@ import * as authSchema from './auth.schema.js';
 
 const router = Router();
 
-// All routes require authentication and admin permissions
+// Each Admin endpoint requires only the permission for its own operation.
 router.use(requireAuth);
-router.use(requirePermission('admin.roles.manage'));
 
 // Roles
-router.get('/roles', adminController.getRoles);
-router.post('/roles', validate(authSchema.createRoleSchema), adminController.createRole);
-router.patch('/roles/:roleId', validate(authSchema.updateRoleSchema), adminController.updateRole);
-router.delete('/roles/:roleId', adminController.deleteRole);
-router.get('/roles/:roleId/permissions', adminController.getRolePermissions);
-router.post('/roles/:roleId/permissions/:permissionId', adminController.assignPermissionToRole);
-router.delete('/roles/:roleId/permissions/:permissionId', adminController.removePermissionFromRole);
-router.put('/roles/:roleId/permissions', adminController.setRolePermissions);
+router.get('/roles', requirePermission('admin.roles.manage'), adminController.getRoles);
+router.post('/roles', requirePermission('admin.roles.manage'), validate(authSchema.createRoleSchema), adminController.createRole);
+router.patch('/roles/:roleId', requirePermission('admin.roles.manage'), validate(authSchema.updateRoleSchema), adminController.updateRole);
+router.delete('/roles/:roleId', requirePermission('admin.roles.manage'), adminController.deleteRole);
+router.get('/roles/:roleId/permissions', requirePermission('admin.roles.manage'), adminController.getRolePermissions);
+router.post('/roles/:roleId/permissions/:permissionId', requirePermission('admin.permissions.manage'), adminController.assignPermissionToRole);
+router.delete('/roles/:roleId/permissions/:permissionId', requirePermission('admin.permissions.manage'), adminController.removePermissionFromRole);
+router.put('/roles/:roleId/permissions', requirePermission('admin.permissions.manage'), adminController.setRolePermissions);
 
 // Permissions
-router.get('/permissions', adminController.getPermissions);
-router.post('/permissions', validate(authSchema.createPermissionSchema), adminController.createPermission);
+router.get('/permissions', requirePermission('admin.roles.manage'), adminController.getPermissions);
+router.post('/permissions', requirePermission('admin.permissions.manage'), validate(authSchema.createPermissionSchema), adminController.createPermission);
 
 // User role assignments
-router.post('/users/:targetUserId/roles', validate(authSchema.assignRoleToUserSchema), adminController.assignRoleToUser);
-router.delete('/users/:targetUserId/roles/:assignmentId', adminController.removeRoleFromUser);
+router.post('/users/:targetUserId/roles', requirePermission('admin.roles.manage'), validate(authSchema.assignRoleToUserSchema), adminController.assignRoleToUser);
+router.delete('/users/:targetUserId/roles/:assignmentId', requirePermission('admin.roles.manage'), adminController.removeRoleFromUser);
 
 // Audit
-router.get('/audit', validate(authSchema.auditQuerySchema), adminController.getAuthorizationAudit);
+router.get('/audit', requirePermission('admin.audit.view'), validate(authSchema.auditQuerySchema), adminController.getAuthorizationAudit);
 
 export default router;

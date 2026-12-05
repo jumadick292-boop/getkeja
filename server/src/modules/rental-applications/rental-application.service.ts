@@ -49,7 +49,7 @@ import {
   listApplicationNotes,
   listManagedApplications,
 } from './rental-application.repository.js';
-import { initiateOnboarding } from './rental-onboarding.service.js';
+import { initiateOnboarding, initiateOnboardingWithClient } from './rental-onboarding.service.js';
 
 const notifications = new NotificationService();
 
@@ -80,7 +80,14 @@ async function assertEligibleProperty(
 }
 
 // A unit that cannot receive a new application.
-const UNAVAILABLE_UNIT_STATUSES = new Set(['occupied', 'unavailable', 'under_maintenance']);
+const UNAVAILABLE_UNIT_STATUSES = new Set([
+  'occupied',
+  'reserved',
+  'unavailable',
+  'under_maintenance',
+  'temporarily_unavailable',
+  'archived',
+]);
 
 async function assertUnitAvailable(
   client: PoolClient | typeof pool,
@@ -224,6 +231,7 @@ export interface CreateApplicationInput {
   guarantorEmail?: string | null;
   guarantorPhone?: string | null;
   guarantorRelationship?: string | null;
+  documents?: Record<string, unknown> | null;
 }
 
 async function loadContact(userId: string): Promise<{ name: string; email: string; phone: string }> {
@@ -254,21 +262,143 @@ export async function createApplication(
   const contact = await loadContact(userId);
 
   return transaction(async (client) => {
-    // Serialise concurrent submissions for the same opportunity.
-    const lockKey = `app:${userId}:${input.propertyId}:${input.unitId ?? 'none'}`;
-    await client.query(`SELECT pg_advisory_xact_lock(hashtext($1))`, [lockKey]);
-
     // Resolve and validate the property/listing (eligibility).
     let propertyId = input.propertyId;
+    let unitId = input.unitId ?? null;
+    let studentRoomId: string | null = null;
+    let studentBedId: string | null = null;
     if (input.listingId) {
-      const lr = await client.query<{ property_id: string; status: string }>(
-        `SELECT property_id, status FROM property_listings WHERE id = $1`,
+      const lr = await client.query<{
+        property_id: string;
+        status: string;
+        unit_id: string | null;
+        student_room_id: string | null;
+        student_bed_id: string | null;
+      }>(
+        `SELECT property_id, status, unit_id, student_room_id, student_bed_id
+           FROM property_listings WHERE id = $1`,
         [input.listingId],
       );
       const row = lr.rows[0];
       if (!row) throw new NotFoundError('Listing not found');
       if (row.status !== 'published') throw new ConflictError('Listing is not available');
+      if (row.property_id !== input.propertyId) {
+        throw new ValidationError('Listing does not belong to the selected property');
+      }
       propertyId = row.property_id;
+      if (row.student_room_id && row.student_bed_id) {
+        throw new ConflictError('This listing has an invalid student inventory scope');
+      }
+
+      if (row.student_bed_id) {
+        const selected = await client.query<{
+          property_id: string;
+          room_id: string;
+          bed_status: string;
+          room_status: string;
+          available_beds: number;
+          inventory_status: string | null;
+          inventory_property_id: string | null;
+          inventory_category: string | null;
+          unit_id: string | null;
+        }>(
+          `SELECT b.property_id, b.room_id, b.status AS bed_status,
+                  r.status AS room_status, r.available_beds,
+                  piu.status AS inventory_status, piu.property_id AS inventory_property_id,
+                  piu.category AS inventory_category, piu.rms_unit_id AS unit_id
+             FROM student_beds b
+             JOIN student_rooms r ON r.id = b.room_id
+             LEFT JOIN property_inventory_units piu ON piu.id = b.inventory_unit_id
+            WHERE b.id = $1
+            FOR UPDATE OF b, r`,
+          [row.student_bed_id],
+        );
+        const bed = selected.rows[0];
+        if (!bed || bed.property_id !== propertyId || bed.room_status === undefined) {
+          throw new NotFoundError('Student bed not found for this listing');
+        }
+        if (
+          bed.bed_status !== 'available' ||
+          !['available', 'occupied'].includes(bed.room_status) ||
+          Number(bed.available_beds) < 1
+        ) {
+          throw new ConflictError('The selected student bed is no longer available');
+        }
+        if (
+          !bed.unit_id ||
+          bed.inventory_property_id !== propertyId ||
+          bed.inventory_category !== 'student' ||
+          bed.inventory_status !== 'active'
+        ) {
+          throw new ConflictError(
+            'The selected student bed is not linked to an active RMS unit. Link its student inventory record before accepting applications.',
+          );
+        }
+        studentRoomId = bed.room_id;
+        studentBedId = row.student_bed_id;
+        if (unitId && unitId !== bed.unit_id) {
+          throw new ValidationError('The selected bed does not match the requested RMS unit');
+        }
+        unitId = bed.unit_id;
+      } else if (row.student_room_id) {
+        const selected = await client.query<{
+          property_id: string;
+          status: string;
+          unit_id: string | null;
+          inventory_status: string | null;
+          inventory_property_id: string | null;
+          inventory_category: string | null;
+          inventory_unit_id: string | null;
+          inventory_rms_unit_id: string | null;
+        }>(
+          `SELECT sr.property_id, sr.status, sr.unit_id,
+                  piu.status AS inventory_status, piu.property_id AS inventory_property_id,
+                  piu.category AS inventory_category, sr.inventory_unit_id,
+                  piu.rms_unit_id AS inventory_rms_unit_id
+             FROM student_rooms sr
+             LEFT JOIN property_inventory_units piu ON piu.id = sr.inventory_unit_id
+            WHERE sr.id = $1
+            FOR UPDATE OF sr`,
+          [row.student_room_id],
+        );
+        const room = selected.rows[0];
+        if (!room || room.property_id !== propertyId) {
+          throw new NotFoundError('Student room not found for this listing');
+        }
+        if (room.status !== 'available') {
+          throw new ConflictError('The selected student room is no longer available');
+        }
+        if (
+          room.unit_id &&
+          room.inventory_rms_unit_id &&
+          room.unit_id !== room.inventory_rms_unit_id
+        ) {
+          throw new ConflictError('The student room has conflicting RMS unit mappings');
+        }
+        const mappedUnitId = room.inventory_rms_unit_id;
+        if (
+          !room.inventory_unit_id ||
+          !room.inventory_rms_unit_id ||
+          room.inventory_property_id !== propertyId ||
+          room.inventory_category !== 'student' ||
+          room.inventory_status !== 'active' ||
+          (room.unit_id && room.unit_id !== room.inventory_rms_unit_id)
+        ) {
+          throw new ConflictError(
+            'The selected student room is not linked to an active RMS unit. Link its student inventory record before accepting applications.',
+          );
+        }
+        if (unitId && unitId !== mappedUnitId) {
+          throw new ValidationError('The selected room does not match the requested RMS unit');
+        }
+        studentRoomId = row.student_room_id;
+        unitId = mappedUnitId;
+      } else if (row.unit_id) {
+        if (unitId && unitId !== row.unit_id) {
+          throw new ValidationError('The requested RMS unit does not match this listing');
+        }
+        unitId = row.unit_id;
+      }
     } else {
       const eligible = await client.query(
         `SELECT 1 FROM property_listings WHERE property_id = $1 AND status = 'published' LIMIT 1`,
@@ -277,10 +407,15 @@ export async function createApplication(
       if (!eligible.rows[0]) throw new ConflictError('Property is not currently listed');
     }
 
-    if (input.unitId) {
+    // Serialise concurrent submissions for the same applicant and physical RMS
+    // opportunity after resolving listing-scoped student inventory.
+    const lockKey = `app:${userId}:${propertyId}:${unitId ?? 'none'}`;
+    await client.query(`SELECT pg_advisory_xact_lock(hashtext($1))`, [lockKey]);
+
+    if (unitId) {
       const unit = await client.query<{ property_id: string; status: string }>(
         `SELECT property_id, status FROM units WHERE id = $1`,
-        [input.unitId],
+        [unitId],
       );
       if (!unit.rows[0]) throw new NotFoundError('Unit not found');
       if (unit.rows[0]!.property_id !== propertyId) {
@@ -289,16 +424,21 @@ export async function createApplication(
       if (UNAVAILABLE_UNIT_STATUSES.has(unit.rows[0]!.status)) {
         throw new ConflictError('This unit is not available to receive applications');
       }
+      if ((studentRoomId || studentBedId) && unit.rows[0]!.status !== 'vacant') {
+        throw new ConflictError('The selected student inventory RMS unit is not vacant');
+      }
     }
 
     // Duplicate active application prevention (only for real submissions).
-    if (!asDraft && (await hasActiveApplication(client, userId, propertyId, input.unitId ?? null))) {
+    if (!asDraft && (await hasActiveApplication(client, userId, propertyId, unitId))) {
       throw new ConflictError('You already have an active application for this property/unit');
     }
 
     const data: InsertApplicationData = {
       propertyId,
-      unitId: input.unitId ?? null,
+      unitId,
+      studentRoomId,
+      studentBedId,
       userId,
       applicantName: contact.name,
       applicantEmail: contact.email,
@@ -316,6 +456,7 @@ export async function createApplication(
       guarantorEmail: input.guarantorEmail ?? null,
       guarantorPhone: input.guarantorPhone ?? null,
       guarantorRelationship: input.guarantorRelationship ?? null,
+      documents: input.documents ?? null,
     };
 
     const application = await insertApplication(client, data);
@@ -390,6 +531,9 @@ export async function transitionApplication(input: TransitionInput): Promise<Tra
   const eventType = TRANSITION_EVENT_MAP[action];
   // Critical events must be persisted atomically with the state change.
   const isCritical = eventType ? classifyEventType(eventType) === 'critical' : false;
+  let onboardingResult:
+    | { tenancyId: string; tenantId: string; unitId: string; alreadyOnboarded: boolean }
+    | undefined;
 
   const application = await transaction(async (client) => {
     const app = await findApplication(client, applicationId, true);
@@ -414,13 +558,87 @@ export async function transitionApplication(input: TransitionInput): Promise<Tra
     // Approval requires the unit to still be available and uncontested.
     if (action === 'approve') {
       if (app.unitId) {
-        await client.query(`SELECT 1 FROM units WHERE id = $1 FOR UPDATE`, [app.unitId]);
         const unit = await client.query<{ status: string }>(
-          `SELECT status FROM units WHERE id = $1`,
+          `SELECT status FROM units WHERE id = $1 FOR UPDATE`,
           [app.unitId],
         );
-        if (unit.rows[0]?.status === 'occupied') {
+        if (!unit.rows[0]) throw new NotFoundError('Application RMS unit not found');
+        if (UNAVAILABLE_UNIT_STATUSES.has(unit.rows[0].status)) {
           throw new ConflictError('This unit is no longer available');
+        }
+        if (
+          (app.studentRoomId || app.studentBedId) &&
+          unit.rows[0].status !== 'vacant'
+        ) {
+          throw new ConflictError('The selected student inventory RMS unit is no longer vacant');
+        }
+        if (app.studentBedId) {
+          const bed = await client.query<{
+            property_id: string;
+            room_id: string;
+            status: string;
+            room_status: string;
+            available_beds: number;
+            rms_unit_id: string | null;
+            inventory_status: string | null;
+          }>(
+            `SELECT b.property_id, b.room_id, b.status, r.status AS room_status,
+                    r.available_beds, piu.rms_unit_id, piu.status AS inventory_status
+               FROM student_beds b
+               JOIN student_rooms r ON r.id = b.room_id
+               LEFT JOIN property_inventory_units piu ON piu.id = b.inventory_unit_id
+              WHERE b.id = $1
+              FOR UPDATE OF b, r`,
+            [app.studentBedId],
+          );
+          const selected = bed.rows[0];
+          if (
+            !selected ||
+            selected.property_id !== app.propertyId ||
+            selected.room_id !== app.studentRoomId ||
+            selected.status !== 'available' ||
+            !['available', 'occupied'].includes(selected.room_status) ||
+            Number(selected.available_beds) < 1 ||
+            selected.rms_unit_id !== app.unitId ||
+            selected.inventory_status !== 'active'
+          ) {
+            throw new ConflictError('The selected student bed is no longer available or correctly mapped');
+          }
+        } else if (app.studentRoomId) {
+          const room = await client.query<{
+            property_id: string;
+            status: string;
+            unit_id: string | null;
+            rms_unit_id: string | null;
+            inventory_status: string | null;
+            inventory_property_id: string | null;
+            inventory_category: string | null;
+            inventory_unit_id: string | null;
+          }>(
+            `SELECT sr.property_id, sr.status, sr.unit_id, piu.rms_unit_id,
+                    piu.status AS inventory_status, piu.property_id AS inventory_property_id,
+                    piu.category AS inventory_category, sr.inventory_unit_id
+               FROM student_rooms sr
+               LEFT JOIN property_inventory_units piu ON piu.id = sr.inventory_unit_id
+              WHERE sr.id = $1
+              FOR UPDATE OF sr`,
+            [app.studentRoomId],
+          );
+          const selected = room.rows[0];
+          if (
+            !selected ||
+            selected.property_id !== app.propertyId ||
+            selected.status !== 'available' ||
+            !selected.inventory_unit_id ||
+            selected.inventory_property_id !== app.propertyId ||
+            selected.inventory_category !== 'student' ||
+            selected.inventory_status !== 'active' ||
+            selected.rms_unit_id !== app.unitId ||
+            (selected.unit_id && selected.rms_unit_id && selected.unit_id !== selected.rms_unit_id) ||
+            !selected.rms_unit_id
+          ) {
+            throw new ConflictError('The selected student room is no longer available or correctly mapped');
+          }
         }
         if (await hasCompetingApproved(client, app.unitId, app.id)) {
           throw new ConflictError('Another application is already approved for this unit');
@@ -489,7 +707,11 @@ export async function transitionApplication(input: TransitionInput): Promise<Tra
       );
     }
 
-    return updatedApp;
+    if (action === 'approve') {
+      onboardingResult = await initiateOnboardingWithClient(client, applicationId, actorId);
+    }
+
+    return (await findApplication(client, applicationId)) ?? updatedApp;
   });
 
   // Post-commit: best-effort notifications + onboarding handoff.
@@ -504,15 +726,14 @@ export async function transitionApplication(input: TransitionInput): Promise<Tra
 
   const result: TransitionResult = { application };
 
-  if (action === 'approve') {
-    const onboarding = await initiateOnboarding(applicationId, actorId);
-    result.onboarding = onboarding;
+  if (action === 'approve' && onboardingResult) {
     await notifyStakeholders(
       application,
       'onboarding.initiated',
-      { applicationId: application.id, tenancyId: onboarding.tenancyId },
+      { applicationId: application.id, tenancyId: onboardingResult.tenancyId },
       { excludeUserId: actorId },
     );
+    result.onboarding = onboardingResult;
   }
 
   return result;

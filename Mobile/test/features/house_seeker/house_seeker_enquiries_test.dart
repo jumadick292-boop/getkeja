@@ -3,14 +3,11 @@ import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:get_keja_mobile/app/theme/app_theme.dart';
-import 'package:get_keja_mobile/core/widgets/design_widgets.dart';
 import 'package:get_keja_mobile/features/house_seeker/domain/entities/house_seeker_models.dart';
 import 'package:get_keja_mobile/features/house_seeker/domain/repositories/house_seeker_repository.dart';
 import 'package:get_keja_mobile/features/house_seeker/presentation/pages/house_seeker_enquiries_page.dart';
 import 'package:get_keja_mobile/features/house_seeker/presentation/state/house_seeker_state.dart';
 import 'package:get_keja_mobile/l10n/generated/app_localizations.dart';
-
-import 'house_seeker_test_utils.dart';
 
 Widget _app({
   required HouseSeekerRepository repository,
@@ -39,6 +36,7 @@ class EnquiryFakeRepository implements HouseSeekerRepository {
     String? q,
     String? city,
     String? county,
+    String? neighbourhood,
     String? propertyType,
     num? rentMin,
     num? rentMax,
@@ -46,6 +44,20 @@ class EnquiryFakeRepository implements HouseSeekerRepository {
     int? bathrooms,
     String? furnished,
     String? amenities,
+    String? intent,
+    String? marketCategory,
+    String? intendedAudience,
+    num? floorAreaMin,
+    num? landAreaMin,
+    num? landAreaMax,
+    String? landAreaUnit,
+    num? floorAreaMax,
+    int? maxGuestsMin,
+    int? maxGuestsMax,
+    int? minAvailableBeds,
+    String? studentPriceBasis,
+    String? shortStayPriceBasis,
+    String? facilities,
     String sort = 'relevance',
     int limit = 20,
     int offset = 0,
@@ -74,6 +86,21 @@ class EnquiryFakeRepository implements HouseSeekerRepository {
     num? rentMin,
     num? rentMax,
     int? bedrooms,
+    String? intent,
+    String? marketCategory,
+    String? intendedAudience,
+    String? furnished,
+    num? floorAreaMin,
+    num? landAreaMin,
+    num? landAreaMax,
+    String? landAreaUnit,
+    num? floorAreaMax,
+    int? maxGuestsMin,
+    int? maxGuestsMax,
+    int? minAvailableBeds,
+    String? studentPriceBasis,
+    String? shortStayPriceBasis,
+    String? facilities,
     int limit = 100,
   }) async => <ListingCardModel>[];
 
@@ -143,12 +170,12 @@ class EnquiryFakeRepository implements HouseSeekerRepository {
   );
 
   @override
-  Future<SavedSearchModel> runSavedSearch(String searchId) async =>
-      SavedSearchModel(
-        id: searchId,
-        name: '',
-        criteria: const <String, dynamic>{},
-        alertsEnabled: true,
+  Future<SearchResultModel> runSavedSearch(String searchId) async =>
+      SearchResultModel(
+        items: const <ListingCardModel>[],
+        total: 0,
+        limit: 20,
+        offset: 0,
       );
 
   @override
@@ -244,6 +271,7 @@ class EnquiryFakeRepository implements HouseSeekerRepository {
   Future<MessageModel> sendMessage({
     required String conversationId,
     required String content,
+    String? clientMessageId,
   }) async => throw UnimplementedError();
 
   @override

@@ -25,6 +25,12 @@ const EMPTY_BY_CATEGORY: Record<ProviderCategory, string[]> = {
   moving_service_provider: [],
   garbage_collection_provider: [],
   laundry_service_provider: [],
+  cleaning_service_provider: [],
+  network_service_provider: [],
+  solar_service_provider: [],
+  finishing_service_provider: [],
+  technical_installation_service_provider: [],
+  pest_control_service_provider: [],
 };
 
 export async function resolveProviderContext(
@@ -87,6 +93,12 @@ export async function resolveProviderContext(
     moving_service_provider: [...EMPTY_BY_CATEGORY.moving_service_provider],
     garbage_collection_provider: [...EMPTY_BY_CATEGORY.garbage_collection_provider],
     laundry_service_provider: [...EMPTY_BY_CATEGORY.laundry_service_provider],
+    cleaning_service_provider: [...EMPTY_BY_CATEGORY.cleaning_service_provider],
+    network_service_provider: [...EMPTY_BY_CATEGORY.network_service_provider],
+    solar_service_provider: [...EMPTY_BY_CATEGORY.solar_service_provider],
+    finishing_service_provider: [...EMPTY_BY_CATEGORY.finishing_service_provider],
+    technical_installation_service_provider: [...EMPTY_BY_CATEGORY.technical_installation_service_provider],
+    pest_control_service_provider: [...EMPTY_BY_CATEGORY.pest_control_service_provider],
   };
   const effective = new Set<string>();
   for (const row of [...individual.rows, ...orgProfiles.rows]) {

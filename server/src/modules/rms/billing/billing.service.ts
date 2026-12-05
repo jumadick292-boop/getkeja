@@ -13,23 +13,32 @@ import * as repo from './billing.repository.js';
 import type { BillingFrequency } from './billing.calculations.js';
 import type { CreateScheduleInput, UpdateScheduleInput } from './billing.schema.js';
 
-async function assertCanManageProperty(userId: string, propertyId: string): Promise<void> {
+async function canManageBillingProperty(userId: string, propertyId: string): Promise<boolean> {
   const basic = await authz.canAccessProperty(userId, propertyId);
-  if (!basic.allowed) throw new ForbiddenError(basic.reason);
+  if (!basic.allowed) return false;
 
   const ownerships = await findPropertyOwnerships(propertyId);
   const isOwner = ownerships.some((o) => o.userId === userId && o.status === 'active');
-  if (isOwner) return;
+  if (isOwner) return true;
 
   const assignments = await findPropertyAssignments(propertyId);
+  const now = new Date();
   const isManager = assignments.some(
     (a) =>
       a.userId === userId &&
       a.status === 'active' &&
-      (a.assignment_type === 'property_manager' || a.assignment_type === 'letting_agent'),
+      a.assignmentType === 'property_manager' &&
+      (a.effectiveFrom === null || new Date(a.effectiveFrom) <= now) &&
+      (a.effectiveTo === null || new Date(a.effectiveTo) > now),
   );
-  if (!isManager) {
-    throw new ForbiddenError('Only the property owner or an assigned manager may manage billing');
+  return isManager;
+}
+
+async function assertCanManageProperty(userId: string, propertyId: string): Promise<void> {
+  if (!(await canManageBillingProperty(userId, propertyId))) {
+    const basic = await authz.canAccessProperty(userId, propertyId);
+    if (!basic.allowed) throw new ForbiddenError(basic.reason);
+    throw new ForbiddenError('Only the property owner or an assigned property manager may manage billing');
   }
 }
 
@@ -87,8 +96,7 @@ export async function listSchedules(userId: string, filters: Parameters<typeof r
   const visible: repo.BillingSchedule[] = [];
   for (const s of schedules) {
     // eslint-disable-next-line no-await-in-loop
-    const access = await authz.canAccessProperty(userId, s.propertyId);
-    if (access.allowed) visible.push(s);
+    if (await canManageBillingProperty(userId, s.propertyId)) visible.push(s);
   }
   return visible;
 }
@@ -96,8 +104,7 @@ export async function listSchedules(userId: string, filters: Parameters<typeof r
 export async function getSchedule(userId: string, scheduleId: string): Promise<repo.BillingSchedule> {
   const schedule = await repo.findScheduleById(scheduleId);
   if (!schedule) throw new NotFoundError('Billing schedule');
-  const access = await authz.canAccessProperty(userId, schedule.propertyId);
-  if (!access.allowed) throw new ForbiddenError(access.reason);
+  await assertCanManageProperty(userId, schedule.propertyId);
   return schedule;
 }
 
@@ -168,8 +175,7 @@ export async function listInvoices(userId: string, filters: Parameters<typeof re
   const visible: repo.GeneratedInvoiceRow[] = [];
   for (const inv of invoices) {
     // eslint-disable-next-line no-await-in-loop
-    const access = await authz.canAccessProperty(userId, inv.propertyId);
-    if (access.allowed) visible.push(inv);
+    if (await canManageBillingProperty(userId, inv.propertyId)) visible.push(inv);
   }
   return visible;
 }
@@ -177,8 +183,7 @@ export async function listInvoices(userId: string, filters: Parameters<typeof re
 export async function getInvoice(userId: string, invoiceId: string): Promise<{ invoice: repo.GeneratedInvoiceRow; items: Array<Record<string, unknown>> }> {
   const invoice = await repo.findInvoiceById(invoiceId);
   if (!invoice) throw new NotFoundError('Invoice');
-  const access = await authz.canAccessProperty(userId, invoice.propertyId);
-  if (!access.allowed) throw new ForbiddenError(access.reason);
+  await assertCanManageProperty(userId, invoice.propertyId);
   const items = await repo.findInvoiceLineItems(invoiceId);
   return { invoice, items };
 }

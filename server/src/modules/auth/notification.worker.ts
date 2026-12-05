@@ -83,6 +83,7 @@ async function processRetryJob(job: { id: string; data: OutboxJobData; name: str
 
 async function processOutboxCronJob(): Promise<void> {
   await enqueuePendingOutboxEvents();
+  await notificationService.processPendingDeliveryAttempts(100);
 }
 
 async function startOutboxWorker(): Promise<void> {

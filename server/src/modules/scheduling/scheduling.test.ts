@@ -7,6 +7,7 @@ import { describe, expect, it, afterAll } from 'vitest';
 import request from 'supertest';
 import { createApp } from '../../app.js';
 import { pool } from '../../db/pool.js';
+import { authenticateExistingAccountWithMfa } from '../../test-fixtures/mfa-authenticated-account.js';
 
 const app = createApp({ nodeEnv: 'test' });
 const future = new Date(Date.now() + 7 * 24 * 60 * 60 * 1000).toISOString();
@@ -18,7 +19,7 @@ const endB = new Date(base + 90 * 60 * 1000).toISOString();
 const startC = new Date(base + 3 * 24 * 60 * 60 * 1000).toISOString();
 const endC = new Date(base + 3 * 24 * 60 * 60 * 1000 + 60 * 60 * 1000).toISOString();
 
-interface Session { id: string; token: string }
+interface Session { id: string; token: string; savedLocationId?: string }
 
 async function registerUser(role: string): Promise<Session> {
   const email = `sc_${role}_${Date.now()}_${Math.random().toString(36).slice(2)}@example.com`;
@@ -30,9 +31,13 @@ async function registerUser(role: string): Promise<Session> {
   const user = await pool.query<{ id: string }>('SELECT id FROM users WHERE email = $1', [email]);
   const userId = user.rows[0]!.id;
   await pool.query(`INSERT INTO user_roles (user_id, role_id) VALUES ($1, $2) ON CONFLICT DO NOTHING`, [userId, role]);
-  const login = await request(app).post('/api/auth/login/email').send({ email, password });
-  expect(login.status).toBe(200);
-  return { id: userId, token: login.headers['x-access-token'] as string };
+  const session = await authenticateExistingAccountWithMfa(app, {
+    userId,
+    email,
+    password,
+    provisionedRoles: [role],
+  });
+  return { id: userId, token: session.accessToken };
 }
 
 const auth = (token: string) => ({ Authorization: `Bearer ${token}` });
@@ -50,6 +55,7 @@ const created = { users: [] as string[], profiles: [] as string[] };
 afterAll(async () => {
   await pool.query(`DELETE FROM scheduling_activities WHERE provider_profile_id = ANY($1::uuid[]) OR customer_user_id = ANY($2::uuid[])`, [created.profiles, created.users]);
   await pool.query(`DELETE FROM laundry_orders WHERE provider_profile_id = ANY($1::uuid[]) OR customer_user_id = ANY($2::uuid[])`, [created.profiles, created.users]);
+  await pool.query(`DELETE FROM marketplace_operations_handoffs WHERE provider_profile_id = ANY($1::uuid[])`, [created.profiles]);
   for (const p of created.profiles) await pool.query(`DELETE FROM specialized_profiles WHERE id = $1`, [p]);
   for (const u of created.users) {
     await pool.query(`DELETE FROM service_requests WHERE customer_user_id = $1`, [u]);
@@ -70,11 +76,18 @@ async function newProvider() {
 async function newCustomer() {
   const { id, token } = await registerUser('tenant');
   created.users.push(id);
-  return { id, token };
+  const location = await pool.query<{ id: string }>(
+    `INSERT INTO saved_locations
+       (user_id, location_type, latitude, longitude, formatted_address, county, city, location_source)
+     VALUES ($1, 'personal_residential', -1.29, 36.82, 'Scheduling Home', 'Nairobi', 'Nairobi', 'text_entry')
+     RETURNING id`,
+    [id],
+  );
+  return { id, token, savedLocationId: location.rows[0]!.id };
 }
 
 async function laundryOrder(customer: Session, provider: Session & { profileId: string }): Promise<string> {
-  const req = await request(app).post('/api/v1/marketplace/requests').set(auth(customer.token)).send({ categoryId: 'laundry_wash_fold', description: 'Wash and fold', details: { notes: 'weekly' }, serviceCounty: 'Nairobi' });
+  const req = await request(app).post('/api/v1/marketplace/requests').set(auth(customer.token)).send({ categoryId: 'laundry_wash_fold', description: 'Wash and fold', details: { notes: 'weekly' }, serviceCounty: 'Nairobi', savedLocationId: customer.savedLocationId });
   const requestId = req.body.data.id as string;
   const quote = await request(app).post(`/api/v1/marketplace/provider/requests/${requestId}/quotations`).set(auth(provider.token)).send({
     profileId: provider.profileId, items: [{ description: 'Wash', quantity: 5, unitPrice: 200, amount: 1000 }], subtotalAmount: 1000, totalAmount: 1000, validUntil: future, terms: 'Per order',

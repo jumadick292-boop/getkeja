@@ -2,6 +2,12 @@
 // Represents financial data returned by the /api/v1/payments and
 // /api/v1/tenant APIs.
 
+num _depositNumber(dynamic value) =>
+    value is num ? value : num.parse(value.toString());
+
+num? _nullableDepositNumber(dynamic value) =>
+    value == null ? null : _depositNumber(value);
+
 class PaymentTransactionModel {
   PaymentTransactionModel({
     required this.id,
@@ -55,7 +61,7 @@ class PaymentTransactionModel {
       id: json['id'] as String,
       checkoutRequestId: json['checkoutRequestId'] as String?,
       status: json['status'] as String,
-      amount: json['amount'] as num,
+      amount: _depositNumber(json['amount']),
       currency: json['currency'] as String,
       transactionReference: json['transactionReference'] as String?,
       providerReceipt: json['providerReceipt'] as String?,
@@ -72,7 +78,8 @@ class PaymentTransactionModel {
       'status': status,
       'amount': amount,
       'currency': currency,
-      if (transactionReference != null) 'transactionReference': transactionReference,
+      if (transactionReference != null)
+        'transactionReference': transactionReference,
       if (providerReceipt != null) 'providerReceipt': providerReceipt,
       if (failureReason != null) 'failureReason': failureReason,
       if (createdAt != null) 'createdAt': createdAt,
@@ -117,7 +124,7 @@ class InvoiceItemModel {
       billingPeriodEnd: json['billingPeriodEnd'] as String?,
       quantity: json['quantity'] as num,
       unitPrice: json['unitPrice'] as num,
-      createdAt: json['createdAt'] as String,
+      createdAt: json['createdAt'] as String? ?? '',
     );
   }
 }
@@ -156,7 +163,11 @@ class InvoiceModel {
 
   bool get isFullyPaid => status == 'paid';
   bool get isCancelled => status == 'cancelled';
-  bool get isPayable => status != 'paid' && status != 'cancelled' && status != 'void' && status != 'refunded';
+  bool get isPayable =>
+      status != 'paid' &&
+      status != 'cancelled' &&
+      status != 'void' &&
+      status != 'refunded';
 
   factory InvoiceModel.fromJson(Map<String, dynamic> json) {
     return InvoiceModel(
@@ -180,10 +191,7 @@ class InvoiceModel {
 }
 
 class InvoiceListResponse {
-  InvoiceListResponse({
-    required this.success,
-    required this.invoices,
-  });
+  InvoiceListResponse({required this.success, required this.invoices});
 
   final bool success;
   final List<InvoiceModel> invoices;
@@ -200,10 +208,7 @@ class InvoiceListResponse {
 }
 
 class InvoiceDetailResponse {
-  InvoiceDetailResponse({
-    required this.success,
-    required this.invoice,
-  });
+  InvoiceDetailResponse({required this.success, required this.invoice});
 
   final bool success;
   final InvoiceModel invoice;
@@ -256,7 +261,8 @@ class PaymentProviderModel {
       requiresPhoneNumber: json['requiresPhoneNumber'] as bool? ?? false,
       businessShortCode: json['businessShortCode'] as String?,
       accountReferenceLabel: json['accountReferenceLabel'] as String?,
-      accountReferencePlaceholder: json['accountReferencePlaceholder'] as String?,
+      accountReferencePlaceholder:
+          json['accountReferencePlaceholder'] as String?,
       description: json['description'] as String,
       instruction: json['instruction'] as String?,
     );
@@ -264,10 +270,7 @@ class PaymentProviderModel {
 }
 
 class ProvidersResponse {
-  ProvidersResponse({
-    required this.success,
-    required this.providers,
-  });
+  ProvidersResponse({required this.success, required this.providers});
 
   final bool success;
   final List<PaymentProviderModel> providers;
@@ -326,10 +329,7 @@ class PaymentHistoryModel {
 }
 
 class PaymentHistoryResponse {
-  PaymentHistoryResponse({
-    required this.success,
-    required this.payments,
-  });
+  PaymentHistoryResponse({required this.success, required this.payments});
 
   final bool success;
   final List<PaymentHistoryModel> payments;
@@ -391,10 +391,7 @@ class TenantDashboardModel {
 }
 
 class TenantDashboardResponse {
-  TenantDashboardResponse({
-    required this.success,
-    required this.dashboard,
-  });
+  TenantDashboardResponse({required this.success, required this.dashboard});
 
   final bool success;
   final TenantDashboardModel dashboard;
@@ -532,6 +529,20 @@ class DepositModel {
     this.refundDueDate,
     this.refundAmount,
     this.refundedAt,
+    this.recordedBalance,
+    this.paymentStatus,
+    this.propertyId,
+    this.propertyTitle,
+    this.tenancyId,
+    this.unitId,
+    this.tenantName,
+    this.settlementStatus,
+    this.payments = const [],
+    this.deductions = const [],
+    this.settlements = const [],
+    this.transactions = const [],
+    this.eligibility,
+    this.workflowEvents = const [],
     required this.createdAt,
     required this.updatedAt,
   });
@@ -547,6 +558,20 @@ class DepositModel {
   final String? refundDueDate;
   final num? refundAmount;
   final String? refundedAt;
+  final num? recordedBalance;
+  final String? paymentStatus;
+  final String? propertyId;
+  final String? propertyTitle;
+  final String? tenancyId;
+  final String? unitId;
+  final String? tenantName;
+  final String? settlementStatus;
+  final List<DepositPaymentModel> payments;
+  final List<DepositDeductionModel> deductions;
+  final List<DepositSettlementModel> settlements;
+  final List<DepositTransactionModel> transactions;
+  final DepositEligibilityModel? eligibility;
+  final List<DepositWorkflowEventModel> workflowEvents;
   final String createdAt;
   final String updatedAt;
 
@@ -555,18 +580,247 @@ class DepositModel {
   factory DepositModel.fromJson(Map<String, dynamic> json) {
     return DepositModel(
       id: json['id'] as String,
-      expectedAmount: json['expectedAmount'] as num,
-      receivedAmount: json['receivedAmount'] as num,
-      outstandingAmount: json['outstandingAmount'] as num,
+      expectedAmount: _depositNumber(json['expectedAmount']),
+      receivedAmount: _depositNumber(json['receivedAmount']),
+      outstandingAmount: _depositNumber(json['outstandingAmount']),
       currency: json['currency'] as String,
       status: json['status'] as String,
       depositSchemeReference: json['depositSchemeReference'] as String?,
       heldBy: json['heldBy'] as String?,
       refundDueDate: json['refundDueDate'] as String?,
-      refundAmount: json['refundAmount'] as num?,
+      refundAmount: _nullableDepositNumber(json['refundAmount']),
       refundedAt: json['refundedAt'] as String?,
+      recordedBalance: _nullableDepositNumber(json['recordedBalance']),
+      paymentStatus: json['paymentStatus'] as String?,
+      propertyId: json['propertyId'] as String?,
+      propertyTitle: json['propertyTitle'] as String?,
+      tenancyId: json['tenancyId'] as String?,
+      unitId: json['unitId'] as String?,
+      tenantName: json['tenantName'] as String?,
+      settlementStatus: json['settlementStatus'] as String?,
+      payments: _depositModels(json['payments'], DepositPaymentModel.fromJson),
+      deductions: _depositModels(
+        json['deductions'],
+        DepositDeductionModel.fromJson,
+      ),
+      settlements: _depositModels(
+        json['settlements'],
+        DepositSettlementModel.fromJson,
+      ),
+      transactions: _depositModels(
+        json['transactions'],
+        DepositTransactionModel.fromJson,
+      ),
+      eligibility: json['eligibility'] is Map<String, dynamic>
+          ? DepositEligibilityModel.fromJson(
+              json['eligibility'] as Map<String, dynamic>,
+            )
+          : null,
+      workflowEvents: _depositModels(
+        json['workflowEvents'],
+        DepositWorkflowEventModel.fromJson,
+      ),
       createdAt: json['createdAt'] as String,
       updatedAt: json['updatedAt'] as String,
+    );
+  }
+}
+
+List<T> _depositModels<T>(
+  dynamic raw,
+  T Function(Map<String, dynamic>) fromJson,
+) {
+  if (raw is! List) return const [];
+  return raw
+      .whereType<Map<String, dynamic>>()
+      .map(fromJson)
+      .toList(growable: false);
+}
+
+class DepositPaymentModel {
+  const DepositPaymentModel({
+    required this.id,
+    required this.amount,
+    required this.currency,
+    required this.status,
+    required this.createdAt,
+    this.provider,
+    this.providerTransactionId,
+    this.receiptId,
+    this.receiptNumber,
+    this.receiptReference,
+    this.receiptDate,
+  });
+
+  final String id;
+  final num amount;
+  final String currency;
+  final String status;
+  final String createdAt;
+  final String? provider;
+  final String? providerTransactionId;
+  final String? receiptId;
+  final String? receiptNumber;
+  final String? receiptReference;
+  final String? receiptDate;
+
+  factory DepositPaymentModel.fromJson(Map<String, dynamic> json) {
+    return DepositPaymentModel(
+      id: json['id'] as String,
+      amount: _depositNumber(json['amount']),
+      currency: json['currency'] as String,
+      status: json['status'] as String,
+      createdAt: json['createdAt'] as String,
+      provider: json['provider'] as String?,
+      providerTransactionId: json['providerTransactionId'] as String?,
+      receiptId: json['receiptId'] as String?,
+      receiptNumber: json['receiptNumber'] as String?,
+      receiptReference: json['receiptReference'] as String?,
+      receiptDate: json['receiptDate'] as String?,
+    );
+  }
+}
+
+class DepositDeductionModel {
+  const DepositDeductionModel({
+    required this.id,
+    required this.amount,
+    required this.currency,
+    required this.reason,
+    required this.description,
+    required this.status,
+    required this.createdAt,
+    this.evidenceReference,
+    this.tenantResponse,
+    this.respondedAt,
+  });
+
+  final String id;
+  final num amount;
+  final String currency;
+  final String reason;
+  final String description;
+  final String status;
+  final String createdAt;
+  final String? evidenceReference;
+  final String? tenantResponse;
+  final String? respondedAt;
+
+  factory DepositDeductionModel.fromJson(Map<String, dynamic> json) {
+    return DepositDeductionModel(
+      id: json['id'] as String,
+      amount: _depositNumber(json['amount']),
+      currency: json['currency'] as String,
+      reason: json['reason'] as String,
+      description: json['description'] as String,
+      status: json['status'] as String,
+      createdAt: json['createdAt'] as String,
+      evidenceReference: json['evidenceReference'] as String?,
+      tenantResponse: json['tenantResponse'] as String?,
+      respondedAt: json['respondedAt'] as String?,
+    );
+  }
+}
+
+class DepositSettlementModel {
+  const DepositSettlementModel({
+    required this.id,
+    required this.amount,
+    required this.currency,
+    required this.status,
+    required this.method,
+    required this.createdAt,
+    this.evidenceReference,
+    this.externalTransactionReference,
+    this.failureReason,
+    this.confirmedAt,
+  });
+
+  final String id;
+  final num amount;
+  final String currency;
+  final String status;
+  final String method;
+  final String createdAt;
+  final String? evidenceReference;
+  final String? externalTransactionReference;
+  final String? failureReason;
+  final String? confirmedAt;
+
+  factory DepositSettlementModel.fromJson(Map<String, dynamic> json) {
+    return DepositSettlementModel(
+      id: json['id'] as String,
+      amount: _depositNumber(json['amount']),
+      currency: json['currency'] as String,
+      status: json['status'] as String,
+      method: json['method'] as String,
+      createdAt: json['createdAt'] as String? ?? '',
+      evidenceReference: json['evidenceReference'] as String?,
+      externalTransactionReference:
+          json['externalTransactionReference'] as String?,
+      failureReason: json['failureReason'] as String?,
+      confirmedAt: json['confirmedAt'] as String?,
+    );
+  }
+}
+
+class DepositEligibilityModel {
+  const DepositEligibilityModel({
+    required this.eligible,
+    required this.reason,
+    required this.createdAt,
+    this.tenancyStatus,
+    this.outstandingRent,
+    this.inspectionId,
+  });
+
+  final bool eligible;
+  final String reason;
+  final String createdAt;
+  final String? tenancyStatus;
+  final num? outstandingRent;
+  final String? inspectionId;
+
+  factory DepositEligibilityModel.fromJson(Map<String, dynamic> json) {
+    return DepositEligibilityModel(
+      eligible: json['eligible'] as bool,
+      reason: json['reason'] as String,
+      createdAt: json['createdAt'] as String? ?? '',
+      tenancyStatus: json['tenancyStatus'] as String?,
+      outstandingRent: _nullableDepositNumber(json['outstandingRent']),
+      inspectionId: json['inspectionId'] as String?,
+    );
+  }
+}
+
+class DepositReconciliationModel {
+  const DepositReconciliationModel({
+    required this.depositId,
+    required this.reconciled,
+    required this.receivedAmount,
+    required this.transactionReceived,
+    required this.transactionBalance,
+    required this.recordedBalance,
+    required this.journalLiability,
+  });
+
+  final String depositId;
+  final bool reconciled;
+  final num receivedAmount;
+  final num transactionReceived;
+  final num transactionBalance;
+  final num recordedBalance;
+  final num journalLiability;
+
+  factory DepositReconciliationModel.fromJson(Map<String, dynamic> json) {
+    return DepositReconciliationModel(
+      depositId: json['depositId'] as String,
+      reconciled: json['reconciled'] as bool,
+      receivedAmount: _depositNumber(json['receivedAmount']),
+      transactionReceived: _depositNumber(json['transactionReceived']),
+      transactionBalance: _depositNumber(json['transactionBalance']),
+      recordedBalance: _depositNumber(json['recordedBalance']),
+      journalLiability: _depositNumber(json['journalLiability']),
     );
   }
 }
@@ -581,6 +835,8 @@ class DepositTransactionModel {
     required this.transactionDate,
     this.reference,
     this.notes,
+    this.reason,
+    this.evidenceReference,
     required this.createdAt,
   });
 
@@ -592,6 +848,8 @@ class DepositTransactionModel {
   final String transactionDate;
   final String? reference;
   final String? notes;
+  final String? reason;
+  final String? evidenceReference;
   final String createdAt;
 
   factory DepositTransactionModel.fromJson(Map<String, dynamic> json) {
@@ -599,12 +857,43 @@ class DepositTransactionModel {
       id: json['id'] as String,
       depositId: json['depositId'] as String,
       transactionType: json['transactionType'] as String,
-      amount: json['amount'] as num,
+      amount: _depositNumber(json['amount']),
       currency: json['currency'] as String,
       transactionDate: json['transactionDate'] as String,
       reference: json['reference'] as String?,
       notes: json['notes'] as String?,
+      reason: json['reason'] as String?,
+      evidenceReference: json['evidenceReference'] as String?,
       createdAt: json['createdAt'] as String,
+    );
+  }
+}
+
+class DepositWorkflowEventModel {
+  const DepositWorkflowEventModel({
+    required this.id,
+    required this.entityType,
+    required this.entityId,
+    required this.eventType,
+    required this.createdAt,
+    this.actorUserId,
+  });
+
+  final String id;
+  final String entityType;
+  final String entityId;
+  final String eventType;
+  final String createdAt;
+  final String? actorUserId;
+
+  factory DepositWorkflowEventModel.fromJson(Map<String, dynamic> json) {
+    return DepositWorkflowEventModel(
+      id: json['id'] as String,
+      entityType: json['entityType'] as String,
+      entityId: json['entityId'] as String,
+      eventType: json['eventType'] as String,
+      createdAt: json['createdAt'] as String,
+      actorUserId: json['actorUserId'] as String?,
     );
   }
 }
@@ -639,10 +928,7 @@ class MpesaInitiateRequest {
 }
 
 class MpesaInitiateResponse {
-  MpesaInitiateResponse({
-    required this.success,
-    required this.data,
-  });
+  MpesaInitiateResponse({required this.success, required this.data});
 
   final bool success;
   final PaymentInitiationData data;
@@ -696,10 +982,7 @@ class PaymentInitiationData {
 }
 
 class MpesaPaymentStatusResponse {
-  MpesaPaymentStatusResponse({
-    required this.success,
-    required this.data,
-  });
+  MpesaPaymentStatusResponse({required this.success, required this.data});
 
   final bool success;
   final PaymentTransactionModel data;
@@ -715,16 +998,12 @@ class MpesaPaymentStatusResponse {
 }
 
 class CallbackResponse {
-  CallbackResponse({
-    required this.status,
-  });
+  CallbackResponse({required this.status});
 
   final String status;
 
   factory CallbackResponse.fromJson(Map<String, dynamic> json) {
-    return CallbackResponse(
-      status: json['status'] as String,
-    );
+    return CallbackResponse(status: json['status'] as String);
   }
 }
 
@@ -749,10 +1028,7 @@ class SignedReceiptUrl {
 }
 
 class StatementResponse {
-  StatementResponse({
-    required this.success,
-    required this.data,
-  });
+  StatementResponse({required this.success, required this.data});
 
   final bool success;
   final StatementModel data;
@@ -779,13 +1055,16 @@ class DepositListResponse {
   final List<DepositTransactionModel> transactions;
 
   factory DepositListResponse.fromJson(Map<String, dynamic> json) {
+    final payload = json['data'] is Map<String, dynamic>
+        ? json['data'] as Map<String, dynamic>
+        : json;
     return DepositListResponse(
       success: json['success'] as bool? ?? false,
-      deposits: (json['deposits'] as List<dynamic>? ?? <dynamic>[])
+      deposits: (payload['deposits'] as List<dynamic>? ?? <dynamic>[])
           .whereType<Map<String, dynamic>>()
           .map(DepositModel.fromJson)
           .toList(growable: false),
-      transactions: (json['transactions'] as List<dynamic>? ?? <dynamic>[])
+      transactions: (payload['transactions'] as List<dynamic>? ?? <dynamic>[])
           .whereType<Map<String, dynamic>>()
           .map(DepositTransactionModel.fromJson)
           .toList(growable: false),
@@ -794,10 +1073,7 @@ class DepositListResponse {
 }
 
 class ReceiptListResponse {
-  ReceiptListResponse({
-    required this.success,
-    required this.receipts,
-  });
+  ReceiptListResponse({required this.success, required this.receipts});
 
   final bool success;
   final List<ReceiptModel> receipts;

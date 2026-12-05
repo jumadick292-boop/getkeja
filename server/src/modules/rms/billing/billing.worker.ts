@@ -22,10 +22,19 @@ async function initializeBoss(): Promise<void> {
 async function processBillingCron(): Promise<void> {
   try {
     const result = await generateDueInvoices();
-    if (result.invoicesCreated > 0 || result.overdueMarked > 0) {
+    if (result.invoicesCreated > 0 || result.overdueMarked > 0 || result.failed > 0) {
       console.log(
         `Recurring billing: ${result.invoicesCreated} invoice(s) created, ` +
-          `${result.invoicesSkipped} skipped, ${result.overdueMarked} marked overdue`,
+          `${result.invoicesSkipped} skipped, ${result.overdueMarked} marked overdue, ` +
+          `${result.failed} schedule(s) failed`,
+      );
+    }
+    if (result.failed > 0) {
+      // Surface the failing schedules (ids only, no secrets) so partial
+      // failures are observable and can be retried on the next tick.
+      console.warn(
+        'Recurring billing: schedules failed and will be retried:',
+        result.failures.map((f) => f.scheduleId).join(', '),
       );
     }
   } catch (error) {

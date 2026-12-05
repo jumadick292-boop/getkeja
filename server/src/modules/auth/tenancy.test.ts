@@ -11,6 +11,7 @@ import { describe, expect, it, beforeEach, afterEach } from 'vitest';
 import request from 'supertest';
 import { createApp } from '../../app.js';
 import { pool } from '../../db/pool.js';
+import { authenticateExistingAccountWithMfa } from '../../test-fixtures/mfa-authenticated-account.js';
 
 const app = createApp({ nodeEnv: 'test' });
 
@@ -20,6 +21,8 @@ let propertyId: string;
 let unitId: string;
 let seekerUserId: string;
 let seekerToken: string;
+const createdUserIds: string[] = [];
+const createdPropertyIds: string[] = [];
 
 async function registerAndLogin(role: string): Promise<{ id: string; token: string }> {
   const email = `test${Date.now()}${Math.floor(Math.random() * 100000)}@example.com`;
@@ -49,16 +52,19 @@ async function registerAndLogin(role: string): Promise<{ id: string; token: stri
 
   const user = await pool.query('SELECT id FROM users WHERE email = $1', [email]);
   const userId = user.rows[0].id;
+  createdUserIds.push(userId);
   await pool.query(
     `INSERT INTO user_roles (user_id, role_id) VALUES ($1, $2) ON CONFLICT DO NOTHING`,
     [userId, role],
   );
 
-  const login = await request(app).post('/api/auth/login/email').send({ email, password: 'password123' });
-  expect(login.status).toBe(200);
-  const token = login.headers['x-access-token'] as string;
-  expect(token).toBeDefined();
-  return { id: userId, token };
+  const session = await authenticateExistingAccountWithMfa(app, {
+    userId,
+    email,
+    password: 'password123',
+    provisionedRoles: [role],
+  });
+  return { id: userId, token: session.accessToken };
 }
 
 function authHeaders(token: string) {
@@ -73,6 +79,7 @@ async function createPropertyWithUnit(ownerId: string): Promise<{ propertyId: st
     [ownerId],
   );
   const pid = prop.rows[0].id;
+  createdPropertyIds.push(pid);
   await pool.query(
     `INSERT INTO property_ownerships (property_id, owner_type, user_id, ownership_share, status, created_by)
      VALUES ($1, 'individual', $2, 100.00, 'active', $2)`,
@@ -88,14 +95,39 @@ async function createPropertyWithUnit(ownerId: string): Promise<{ propertyId: st
 }
 
 async function cleanup(): Promise<void> {
-  await pool.query('DELETE FROM tenancy_participants');
-  await pool.query('DELETE FROM tenancy_history');
-  await pool.query('DELETE FROM tenancies');
-  await pool.query('DELETE FROM property_ownerships');
-  await pool.query('DELETE FROM units');
-  await pool.query('DELETE FROM properties');
-  await pool.query(`DELETE FROM user_roles WHERE role_id IN ('landlord', 'house_seeker')`);
-  await pool.query(`DELETE FROM users WHERE email LIKE 'test%@example.com'`);
+  const userIds = [...new Set(createdUserIds)];
+  const propertyIds = [...new Set(createdPropertyIds)];
+
+  if (propertyIds.length > 0 || userIds.length > 0) {
+    await pool.query(
+      `DELETE FROM tenancy_participant_history
+        WHERE tenancy_id IN (SELECT id FROM tenancies WHERE property_id = ANY($1::uuid[]))`,
+      [propertyIds],
+    );
+    await pool.query(
+      `DELETE FROM tenancy_participants
+        WHERE tenancy_id IN (SELECT id FROM tenancies WHERE property_id = ANY($1::uuid[]))`,
+      [propertyIds],
+    );
+    await pool.query(
+      `DELETE FROM tenancy_history
+        WHERE tenancy_id IN (SELECT id FROM tenancies WHERE property_id = ANY($1::uuid[]))`,
+      [propertyIds],
+    );
+    await pool.query(
+      'DELETE FROM tenants WHERE property_id = ANY($1::uuid[]) OR user_id = ANY($2::uuid[])',
+      [propertyIds, userIds],
+    );
+    await pool.query('DELETE FROM tenancies WHERE property_id = ANY($1::uuid[])', [propertyIds]);
+    await pool.query('DELETE FROM property_ownerships WHERE property_id = ANY($1::uuid[])', [propertyIds]);
+    await pool.query('DELETE FROM units WHERE property_id = ANY($1::uuid[])', [propertyIds]);
+    await pool.query('DELETE FROM properties WHERE id = ANY($1::uuid[])', [propertyIds]);
+    await pool.query('DELETE FROM user_roles WHERE user_id = ANY($1::uuid[])', [userIds]);
+    await pool.query('DELETE FROM users WHERE id = ANY($1::uuid[])', [userIds]);
+  }
+
+  createdUserIds.length = 0;
+  createdPropertyIds.length = 0;
 }
 
 beforeEach(async () => {

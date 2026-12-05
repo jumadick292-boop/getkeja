@@ -2,6 +2,7 @@ import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import request from 'supertest';
 import { createApp } from '../../app.js';
 import { pool } from '../../db/pool.js';
+import { createMfaAuthenticatedAccount } from '../../test-fixtures/mfa-authenticated-account.js';
 
 const app = createApp({ nodeEnv: 'test' });
 
@@ -10,41 +11,17 @@ function uniqueEmail(prefix = 'pid'): string {
   seq += 1;
   return `${prefix}${Date.now()}${seq}${Math.floor(Math.random() * 1e5)}@example.com`;
 }
-function uniquePhone(): string {
-  return `+2547${Math.floor(Math.random() * 900000000 + 100000000)}`;
-}
-
 async function registerUser(
   role = 'tenant',
   emailOverride?: string,
 ): Promise<{ id: string; token: string; email: string }> {
   const email = emailOverride ?? uniqueEmail();
-  const reg = await request(app).post('/api/auth/register/email').send({
-    firstName: 'Prov',
-    lastName: 'Ident',
+  const account = await createMfaAuthenticatedAccount(app, {
+    legacyRole: role,
+    provisionedRoles: role === 'house_seeker' ? [] : [role],
     email,
-    password: 'password123',
-    role,
-    termsAccepted: true,
   });
-  expect(reg.status, JSON.stringify(reg.body)).toBe(201);
-  await pool.query(
-    `UPDATE user_login_identities SET verified_at = NOW() WHERE identifier = $1 AND provider = 'email'`,
-    [email],
-  );
-  await pool.query(
-    `UPDATE users SET email_verified = TRUE, account_status = 'active', mfa_enrollment_required = FALSE WHERE email = $1`,
-    [email],
-  );
-  const user = await pool.query('SELECT id FROM users WHERE email = $1', [email]);
-  const userId = user.rows[0].id;
-  await pool.query(
-    `INSERT INTO user_roles (user_id, role_id) VALUES ($1, $2) ON CONFLICT DO NOTHING`,
-    [userId, role],
-  );
-  const login = await request(app).post('/api/auth/login/email').send({ email, password: 'password123' });
-  expect(login.status).toBe(200);
-  return { id: userId, token: login.headers['x-access-token'] as string, email };
+  return { id: account.id, token: account.accessToken, email: account.email };
 }
 
 function auth(token: string) {
@@ -83,6 +60,19 @@ describe('Provider identity, organizations and staff', () => {
     const list = await request(app).get('/api/v1/provider/profile').set(auth(mover.token));
     expect(list.status).toBe(200);
     expect(list.body.data.some((p: any) => p.id === individualProfileId)).toBe(true);
+
+    const get = await request(app)
+      .get(`/api/v1/provider/profiles/${individualProfileId}`)
+      .set(auth(mover.token));
+    expect(get.status, JSON.stringify(get.body)).toBe(200);
+    expect(get.body.data.id).toBe(individualProfileId);
+
+    const update = await request(app)
+      .patch(`/api/v1/provider/profiles/${individualProfileId}`)
+      .set(auth(mover.token))
+      .send({ fullName: 'Updated Mover' });
+    expect(update.status, JSON.stringify(update.body)).toBe(200);
+    expect(update.body.data.fullName).toBe('Updated Mover');
 
     const submit = await request(app)
       .post(`/api/v1/provider/profiles/${individualProfileId}/submit`)

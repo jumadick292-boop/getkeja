@@ -2,6 +2,28 @@ library features.property_management.domain.entities.property;
 
 import 'package:equatable/equatable.dart';
 
+/// The offering scope a listing advertises (Task 16.3).
+enum ListingScope {
+  property,
+  unit,
+  room,
+  bed;
+
+  String get label => switch (this) {
+        ListingScope.property => 'Entire property',
+        ListingScope.unit => 'Individual unit',
+        ListingScope.room => 'Student room',
+        ListingScope.bed => 'Student bed',
+      };
+
+  String get apiValue => switch (this) {
+        ListingScope.property => 'property',
+        ListingScope.unit => 'unit',
+        ListingScope.room => 'room',
+        ListingScope.bed => 'bed',
+      };
+}
+
 /// A rental property owned/managed by a landlord.
 class Property extends Equatable {
   const Property({
@@ -26,6 +48,15 @@ class Property extends Equatable {
     this.archivedAt,
     this.createdAt,
     this.updatedAt,
+    this.residentialDetails,
+    this.commercialDetails,
+    this.studentDetails,
+    this.shortStayDetails,
+    this.landDetails,
+    this.listingIntent,
+    this.marketCategory,
+    this.propertyTypeKey,
+    this.intendedAudience,
   });
 
   final String id;
@@ -49,6 +80,15 @@ class Property extends Equatable {
   final DateTime? archivedAt;
   final DateTime? createdAt;
   final DateTime? updatedAt;
+  final Map<String, dynamic>? residentialDetails;
+  final Map<String, dynamic>? commercialDetails;
+  final Map<String, dynamic>? studentDetails;
+  final Map<String, dynamic>? shortStayDetails;
+  final Map<String, dynamic>? landDetails;
+  final String? listingIntent;
+  final String? marketCategory;
+  final String? propertyTypeKey;
+  final String? intendedAudience;
 
   bool get isPublished => status.toLowerCase() == 'published';
   bool get isDraft => status.toLowerCase() == 'draft';
@@ -78,6 +118,15 @@ class Property extends Equatable {
     DateTime? archivedAt,
     DateTime? createdAt,
     DateTime? updatedAt,
+    Map<String, dynamic>? residentialDetails,
+    Map<String, dynamic>? commercialDetails,
+    Map<String, dynamic>? studentDetails,
+    Map<String, dynamic>? shortStayDetails,
+    Map<String, dynamic>? landDetails,
+    String? listingIntent,
+    String? marketCategory,
+    String? propertyTypeKey,
+    String? intendedAudience,
   }) {
     return Property(
       id: id ?? this.id,
@@ -101,6 +150,15 @@ class Property extends Equatable {
       archivedAt: archivedAt ?? this.archivedAt,
       createdAt: createdAt ?? this.createdAt,
       updatedAt: updatedAt ?? this.updatedAt,
+      residentialDetails: residentialDetails ?? this.residentialDetails,
+      commercialDetails: commercialDetails ?? this.commercialDetails,
+      studentDetails: studentDetails ?? this.studentDetails,
+      shortStayDetails: shortStayDetails ?? this.shortStayDetails,
+      landDetails: landDetails ?? this.landDetails,
+      listingIntent: listingIntent ?? this.listingIntent,
+      marketCategory: marketCategory ?? this.marketCategory,
+      propertyTypeKey: propertyTypeKey ?? this.propertyTypeKey,
+      intendedAudience: intendedAudience ?? this.intendedAudience,
     );
   }
 
@@ -127,6 +185,15 @@ class Property extends Equatable {
         archivedAt,
         createdAt,
         updatedAt,
+        residentialDetails,
+        commercialDetails,
+        studentDetails,
+        shortStayDetails,
+        landDetails,
+        listingIntent,
+        marketCategory,
+        propertyTypeKey,
+        intendedAudience,
       ];
 }
 
@@ -206,6 +273,85 @@ class PropertyUnit extends Equatable {
       ];
 }
 
+/// Media attached to a property (images and/or a walkthrough video).
+class PropertyMedia extends Equatable {
+  const PropertyMedia({
+    required this.id,
+    required this.propertyId,
+    required this.type,
+    required this.url,
+    required this.publicId,
+    this.mimeType,
+    this.fileSizeBytes,
+    this.durationSeconds,
+    this.width,
+    this.height,
+    this.cover = false,
+    required this.sortOrder,
+    this.uploadedBy,
+    this.createdAt,
+    this.updatedAt,
+  });
+
+  final String id;
+  final String propertyId;
+  final String type; // 'image' | 'video'
+  final String url;
+  final String publicId;
+  final String? mimeType;
+  final int? fileSizeBytes;
+  final int? durationSeconds;
+  final int? width;
+  final int? height;
+  final bool cover;
+  final int sortOrder;
+  final String? uploadedBy;
+  final DateTime? createdAt;
+  final DateTime? updatedAt;
+
+  bool get isImage => type.toLowerCase() == 'image';
+  bool get isVideo => type.toLowerCase() == 'video';
+
+  PropertyMedia copyWith({bool? cover, int? sortOrder}) {
+    return PropertyMedia(
+      id: id,
+      propertyId: propertyId,
+      type: type,
+      url: url,
+      publicId: publicId,
+      mimeType: mimeType,
+      fileSizeBytes: fileSizeBytes,
+      durationSeconds: durationSeconds,
+      width: width,
+      height: height,
+      cover: cover ?? this.cover,
+      sortOrder: sortOrder ?? this.sortOrder,
+      uploadedBy: uploadedBy,
+      createdAt: createdAt,
+      updatedAt: updatedAt,
+    );
+  }
+
+  @override
+  List<Object?> get props => [
+        id,
+        propertyId,
+        type,
+        url,
+        publicId,
+        mimeType,
+        fileSizeBytes,
+        durationSeconds,
+        width,
+        height,
+        cover,
+        sortOrder,
+        uploadedBy,
+        createdAt,
+        updatedAt,
+      ];
+}
+
 /// A published/unpublished listing for a property or unit.
 class PropertyListing extends Equatable {
   const PropertyListing({
@@ -214,6 +360,8 @@ class PropertyListing extends Equatable {
     required this.title,
     required this.status,
     this.unitId,
+    this.studentRoomId,
+    this.studentBedId,
     this.description,
     this.rentAmount,
     this.depositAmount = 0,
@@ -231,6 +379,8 @@ class PropertyListing extends Equatable {
   final String id;
   final String propertyId;
   final String? unitId;
+  final String? studentRoomId;
+  final String? studentBedId;
   final String title;
   final String? description;
   final String status;
@@ -248,11 +398,21 @@ class PropertyListing extends Equatable {
 
   bool get isPublished => status.toLowerCase() == 'published';
 
+  /// The offering scope this listing advertises (Task 16.3).
+  ListingScope get scope {
+    if (studentBedId != null) return ListingScope.bed;
+    if (studentRoomId != null) return ListingScope.room;
+    if (unitId != null) return ListingScope.unit;
+    return ListingScope.property;
+  }
+
   @override
   List<Object?> get props => [
         id,
         propertyId,
         unitId,
+        studentRoomId,
+        studentBedId,
         title,
         description,
         status,
@@ -288,6 +448,7 @@ class PropertyEnquiry extends Equatable {
     this.lastContactAt,
     this.createdAt,
     this.updatedAt,
+    this.assignedToUserId,
   });
 
   final String id;
@@ -305,6 +466,7 @@ class PropertyEnquiry extends Equatable {
   final DateTime? lastContactAt;
   final DateTime? createdAt;
   final DateTime? updatedAt;
+  final String? assignedToUserId;
 
   bool get isNew => status.toLowerCase() == 'new';
 
@@ -325,7 +487,42 @@ class PropertyEnquiry extends Equatable {
         lastContactAt,
         createdAt,
         updatedAt,
+        assignedToUserId,
       ];
+}
+
+/// A staff assignment to a property (letting agent, caretaker, property manager).
+class PropertyAssignment extends Equatable {
+  const PropertyAssignment({
+    required this.userId,
+    required this.assignmentType,
+    required this.status,
+    this.effectiveTo,
+  });
+
+  final String userId;
+  final String assignmentType;
+  final String status;
+  final DateTime? effectiveTo;
+
+  @override
+  List<Object?> get props => [userId, assignmentType, status, effectiveTo];
+}
+
+/// Aggregated leasing dashboard data for a landlord.
+class LeasingDashboard extends Equatable {
+  const LeasingDashboard({
+    this.enquiries = const [],
+    this.siteVisits = const [],
+    this.assignments = const [],
+  });
+
+  final List<PropertyEnquiry> enquiries;
+  final List<SiteVisit> siteVisits;
+  final List<PropertyAssignment> assignments;
+
+  @override
+  List<Object?> get props => [enquiries, siteVisits, assignments];
 }
 
 /// Aggregated dashboard statistics for a landlord.
@@ -459,5 +656,117 @@ class SiteVisit extends Equatable {
         assignedToUserId,
         createdAt,
         updatedAt,
+      ];
+}
+/// A student accommodation room belonging to a property (Task 16.3 selector).
+class StudentRoomOption extends Equatable {
+  const StudentRoomOption({
+    required this.id,
+    required this.propertyId,
+    this.unitId,
+    this.roomNumber,
+    this.block,
+    this.floor,
+    this.occupancyType,
+    this.maxOccupancy,
+    this.totalBeds,
+    this.availableBeds,
+    this.pricePerRoom,
+    this.pricePerBed,
+    this.priceUnit,
+    this.priceFrequency,
+    this.status,
+  });
+
+  final String id;
+  final String propertyId;
+  final String? unitId;
+  final String? roomNumber;
+  final String? block;
+  final int? floor;
+  final String? occupancyType;
+  final int? maxOccupancy;
+  final int? totalBeds;
+  final int? availableBeds;
+  final double? pricePerRoom;
+  final double? pricePerBed;
+  final String? priceUnit;
+  final String? priceFrequency;
+  final String? status;
+
+  bool get isAvailable => (status ?? '').toLowerCase() == 'available';
+
+  String get label {
+    final buffer = StringBuffer();
+    if (roomNumber != null && roomNumber!.trim().isNotEmpty) {
+      buffer.write('Room $roomNumber');
+    } else {
+      buffer.write('Room ${id.substring(0, id.length >= 8 ? 8 : id.length)}');
+    }
+    if (block != null && block!.trim().isNotEmpty) {
+      buffer.write(' · Block $block');
+    }
+    return buffer.toString();
+  }
+
+  @override
+  List<Object?> get props => [
+        id,
+        propertyId,
+        unitId,
+        roomNumber,
+        block,
+        floor,
+        occupancyType,
+        maxOccupancy,
+        totalBeds,
+        availableBeds,
+        pricePerRoom,
+        pricePerBed,
+        priceUnit,
+        priceFrequency,
+        status,
+      ];
+}
+
+/// An individual student bed within a room (Task 16.3 selector).
+class StudentBedOption extends Equatable {
+  const StudentBedOption({
+    required this.id,
+    required this.roomId,
+    required this.propertyId,
+    this.label,
+    this.bedType,
+    this.status,
+    this.price,
+    this.priceUnit,
+  });
+
+  final String id;
+  final String roomId;
+  final String propertyId;
+  final String? label;
+  final String? bedType;
+  final String? status;
+  final double? price;
+  final String? priceUnit;
+
+  bool get isAvailable => (status ?? '').toLowerCase() == 'available';
+
+  String get displayName {
+    if (label != null && label!.trim().isNotEmpty) return label!.trim();
+    return 'Bed ${id.substring(0, id.length >= 8 ? 8 : id.length)}';
+  }
+
+  @override
+  List<Object?> get props => [
+        id,
+        roomId,
+        propertyId,
+        label,
+        bedType,
+        status,
+        price,
+        priceUnit,
       ];
 }

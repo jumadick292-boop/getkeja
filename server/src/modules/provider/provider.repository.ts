@@ -20,16 +20,19 @@ export interface InboxFilters {
 // temporarily-unavailable-but-not-expired) offering in that domain. This keeps
 // existing providers working while ensuring catalogue-managed providers only
 // receive requests for services they actually offer.
-function offeringGate(profileIdExpr: string, domain: string): string {
+function offeringGate(profileIdExpr: string, domain: string | string[]): string {
+  const domainPredicate = Array.isArray(domain)
+    ? `o.domain = ANY(ARRAY[${domain.map((d) => `'${d}'::service_domain`).join(', ')}])`
+    : `o.domain = '${domain}'::service_domain`;
   return `(NOT EXISTS (SELECT 1 FROM provider_service_offerings o WHERE o.specialized_profile_id = ${profileIdExpr})
        OR EXISTS (SELECT 1 FROM provider_service_offerings o
                    WHERE o.specialized_profile_id = ${profileIdExpr}
-                     AND o.domain = '${domain}'::service_domain
+                     AND ${domainPredicate}
                      AND (o.status = 'active'
                           OR (o.status = 'unavailable' AND o.temporary_unavailable_to IS NOT NULL AND o.temporary_unavailable_to < CURRENT_DATE))))`;
 }
 
-export function offeringGateForProfile(profileIdExpr: string, domain: string): string {
+export function offeringGateForProfile(profileIdExpr: string, domain: string | string[]): string {
   return offeringGate(profileIdExpr, domain);
 }
 
@@ -221,13 +224,33 @@ export async function findProvidersByText(query: {
   city?: string;
   limit: number;
 }) {
+  const domains: string | string[] | null =
+    query.category === 'moving_service_provider'
+      ? 'moving'
+    : query.category === 'garbage_collection_provider'
+      ? 'garbage'
+      : query.category === 'laundry_service_provider'
+        ? 'laundry'
+        : query.category === 'cleaning_service_provider'
+          ? ['cleaning', 'landscaping']
+          : query.category === 'network_service_provider'
+            ? 'networking'
+            : query.category === 'solar_service_provider'
+              ? 'solar'
+              : query.category === 'finishing_service_provider'
+                  ? null
+                  : query.category === 'technical_installation_service_provider'
+                    ? 'technical_installation'
+                    : query.category === 'pest_control_service_provider'
+                      ? 'pest_control'
+                      : null;
   const conditions: string[] = [
     `sp.verification_status = 'approved'`,
     `sp.profile_category = ANY($1::profile_category[])`,
     `EXISTS (SELECT 1 FROM provider_service_areas psa WHERE psa.specialized_profile_id = sp.id AND psa.is_active)`,
   ];
   const values: unknown[] = [
-    ['moving_service_provider', 'garbage_collection_provider', 'laundry_service_provider'],
+    ['moving_service_provider', 'garbage_collection_provider', 'laundry_service_provider', 'cleaning_service_provider', 'network_service_provider', 'solar_service_provider', 'finishing_service_provider', 'technical_installation_service_provider', 'pest_control_service_provider'],
   ];
   let i = 2;
   if (query.category) {
@@ -249,9 +272,8 @@ export async function findProvidersByText(query: {
   // Offering gate (backward compatible): if a category is supplied, require an
   // active offering in that domain (or no offerings at all); otherwise require
   // an active offering in any domain (or no offerings at all).
-  if (query.category) {
-    const domain = query.category.replace(/_service_provider$/, '');
-    conditions.push(offeringGate('sp.id', domain));
+  if (query.category && domains) {
+    conditions.push(offeringGate('sp.id', domains));
   } else {
     conditions.push(
       `(NOT EXISTS (SELECT 1 FROM provider_service_offerings o WHERE o.specialized_profile_id = sp.id)
@@ -266,7 +288,48 @@ export async function findProvidersByText(query: {
     `SELECT sp.id AS "profileId", sp.profile_category AS "profileCategory",
             sp.business_name AS "businessName", sp.description,
             NULL::double precision AS "distanceKm",
-            area.city, area.county, area.area_description AS "areaDescription"
+            area.city, area.county, area.area_description AS "areaDescription",
+            COALESCE((
+              SELECT jsonb_agg(
+                jsonb_build_object(
+                  'id', o.id,
+                  'title', o.title,
+                  'description', o.description,
+                  'categoryId', o.category_id,
+                  'categoryName', sc.name,
+                  'capabilities', COALESCE((
+                    SELECT jsonb_agg(
+                      jsonb_build_object(
+                        'id', c.id,
+                        'name', c.name,
+                        'detail', oc.detail
+                      )
+                    )
+                    FROM provider_service_offering_capabilities oc
+                    JOIN service_capabilities c ON c.id = oc.capability_id
+                    WHERE oc.offering_id = o.id AND oc.enabled = TRUE
+                  ), '[]'::jsonb),
+                  'pricing', (
+                    SELECT jsonb_build_object(
+                      'pricingModel', p.pricing_model,
+                      'currency', p.currency,
+                      'baseAmount', p.base_amount,
+                      'minimumCharge', p.minimum_charge,
+                      'unitLabel', p.unit_label,
+                      'quotationRequired', p.quotation_required,
+                      'isIndicative', p.is_indicative,
+                      'priceNotes', p.price_notes
+                    )
+                    FROM provider_service_pricing p
+                    WHERE p.offering_id = o.id
+                  )
+                )
+              )
+              FROM provider_service_offerings o
+              JOIN service_categories sc ON sc.id = o.category_id
+              WHERE o.specialized_profile_id = sp.id
+                AND o.status = 'active'
+            ), '[]'::jsonb) AS "offerings"
        FROM specialized_profiles sp
        JOIN LATERAL (
          SELECT psa.city, psa.county, psa.area_description

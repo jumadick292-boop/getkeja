@@ -11,7 +11,8 @@ class GarbageJobDetailPage extends ConsumerStatefulWidget {
   final String jobId;
 
   @override
-  ConsumerState<GarbageJobDetailPage> createState() => _GarbageJobDetailPageState();
+  ConsumerState<GarbageJobDetailPage> createState() =>
+      _GarbageJobDetailPageState();
 }
 
 class _GarbageJobDetailPageState extends ConsumerState<GarbageJobDetailPage> {
@@ -19,7 +20,9 @@ class _GarbageJobDetailPageState extends ConsumerState<GarbageJobDetailPage> {
   void initState() {
     super.initState();
     Future<void>.microtask(
-      () => ref.read(customerGarbageJobDetailProvider(widget.jobId).notifier).load(),
+      () => ref
+          .read(customerGarbageJobDetailProvider(widget.jobId).notifier)
+          .load(),
     );
   }
 
@@ -55,14 +58,41 @@ class _GarbageJobDetailPageState extends ConsumerState<GarbageJobDetailPage> {
             children: [
               Text('${l10n.garbageStatus}: ${status.toUpperCase()}'),
               const SizedBox(height: 8),
-              if ((job['scheduledDate'] as String?) != null) Text('${l10n.garbageSchedule}: ${job['scheduledDate']}'),
+              if ((job['scheduledDate'] as String?) != null)
+                Text('${l10n.garbageSchedule}: ${job['scheduledDate']}'),
               const SizedBox(height: 16),
               if (awaiting)
-                FilledButton(
-                  onPressed: () => ref
-                      .read(customerGarbageJobDetailProvider(widget.jobId).notifier)
-                      .confirmCompletion(confirm: true),
-                  child: Text(l10n.garbageConfirmCompletion),
+                Column(
+                  crossAxisAlignment: CrossAxisAlignment.stretch,
+                  children: [
+                    FilledButton(
+                      onPressed: () => ref
+                          .read(
+                            customerGarbageJobDetailProvider(
+                              widget.jobId,
+                            ).notifier,
+                          )
+                          .confirmCompletion(confirm: true),
+                      child: Text(l10n.garbageConfirmCompletion),
+                    ),
+                    const SizedBox(height: 8),
+                    OutlinedButton(
+                      onPressed: () => ref
+                          .read(
+                            customerGarbageJobDetailProvider(
+                              widget.jobId,
+                            ).notifier,
+                          )
+                          .confirmCompletion(
+                            confirm: false,
+                            exception: const {
+                              'type': 'other',
+                              'description': 'Customer rejected completion',
+                            },
+                          ),
+                      child: const Text('Reject completion'),
+                    ),
+                  ],
                 ),
             ],
           );

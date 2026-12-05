@@ -22,18 +22,34 @@ class GarbageOpsRemoteDataSource {
       message = error.message!;
     }
     if (statusCode == 401) {
-      return UnauthorizedException(message, statusCode: statusCode, originalError: error);
+      return UnauthorizedException(
+        message,
+        statusCode: statusCode,
+        originalError: error,
+      );
     }
     if (statusCode == 403) {
-      return ForbiddenException(message, statusCode: statusCode, originalError: error);
+      return ForbiddenException(
+        message,
+        statusCode: statusCode,
+        originalError: error,
+      );
     }
-    return ServerException(message: message, statusCode: statusCode ?? 500, originalError: error);
+    return ServerException(
+      message: message,
+      statusCode: statusCode ?? 500,
+      originalError: error,
+    );
   }
 
   Map<String, dynamic> _unwrap(Response<Map<String, dynamic>> response) {
     final data = response.data?['data'];
     if (data is! Map<String, dynamic>) {
-      throw ServerException(message: 'Invalid response from server.', statusCode: 500, originalError: null);
+      throw ServerException(
+        message: 'Invalid response from server.',
+        statusCode: 500,
+        originalError: null,
+      );
     }
     return data;
   }
@@ -43,7 +59,9 @@ class GarbageOpsRemoteDataSource {
     try {
       final response = await _dio.get<Map<String, dynamic>>(
         '$_basePath/jobs',
-        queryParameters: <String, dynamic>{if (status != null) 'status': status},
+        queryParameters: <String, dynamic>{
+          if (status != null) 'status': status,
+        },
       );
       final data = response.data?['data'];
       if (data is! List) return <Map<String, dynamic>>[];
@@ -55,18 +73,31 @@ class GarbageOpsRemoteDataSource {
 
   Future<Map<String, dynamic>> getCustomerJob(String jobId) async {
     try {
-      return _unwrap(await _dio.get<Map<String, dynamic>>('$_basePath/jobs/$jobId'));
+      return _unwrap(
+        await _dio.get<Map<String, dynamic>>('$_basePath/jobs/$jobId'),
+      );
     } on DioException catch (error) {
       throw _mapError(error);
     }
   }
 
-  Future<Map<String, dynamic>> confirmCompletion(String jobId, {required bool confirm, String? notes}) async {
+  Future<Map<String, dynamic>> confirmCompletion(
+    String jobId, {
+    required bool confirm,
+    String? notes,
+    Map<String, dynamic>? exception,
+  }) async {
     try {
-      return _unwrap(await _dio.post<Map<String, dynamic>>(
-        '$_basePath/jobs/$jobId/confirm-completion',
-        data: <String, dynamic>{'confirm': confirm, if (notes != null) 'notes': notes},
-      ));
+      return _unwrap(
+        await _dio.post<Map<String, dynamic>>(
+          '$_basePath/jobs/$jobId/confirm-completion',
+          data: <String, dynamic>{
+            'confirm': confirm,
+            if (notes != null) 'notes': notes,
+            if (exception != null) 'exception': exception,
+          },
+        ),
+      );
     } on DioException catch (error) {
       throw _mapError(error);
     }
@@ -74,10 +105,29 @@ class GarbageOpsRemoteDataSource {
 
   Future<Map<String, dynamic>> cancelJob(String jobId, String reason) async {
     try {
-      return _unwrap(await _dio.post<Map<String, dynamic>>(
-        '$_basePath/jobs/$jobId/cancel',
-        data: <String, dynamic>{'reason': reason},
-      ));
+      return _unwrap(
+        await _dio.post<Map<String, dynamic>>(
+          '$_basePath/jobs/$jobId/cancel',
+          data: <String, dynamic>{'reason': reason},
+        ),
+      );
+    } on DioException catch (error) {
+      throw _mapError(error);
+    }
+  }
+
+  Future<Map<String, dynamic>> reportException(
+    String jobId,
+    String type,
+    String description,
+  ) async {
+    try {
+      return _unwrap(
+        await _dio.post<Map<String, dynamic>>(
+          '$_basePath/jobs/$jobId/exceptions',
+          data: <String, dynamic>{'type': type, 'description': description},
+        ),
+      );
     } on DioException catch (error) {
       throw _mapError(error);
     }
@@ -85,7 +135,9 @@ class GarbageOpsRemoteDataSource {
 
   Future<List<Map<String, dynamic>>> listCustomerAgreements() async {
     try {
-      final response = await _dio.get<Map<String, dynamic>>('$_basePath/agreements');
+      final response = await _dio.get<Map<String, dynamic>>(
+        '$_basePath/agreements',
+      );
       final data = response.data?['data'];
       if (data is! List) return <Map<String, dynamic>>[];
       return data.whereType<Map<String, dynamic>>().toList();
@@ -94,12 +146,17 @@ class GarbageOpsRemoteDataSource {
     }
   }
 
-  Future<Map<String, dynamic>> decideAgreement(String agreementId, bool accept) async {
+  Future<Map<String, dynamic>> decideAgreement(
+    String agreementId,
+    bool accept,
+  ) async {
     try {
-      return _unwrap(await _dio.post<Map<String, dynamic>>(
-        '$_basePath/agreements/$agreementId/decide',
-        data: <String, dynamic>{'accept': accept},
-      ));
+      return _unwrap(
+        await _dio.post<Map<String, dynamic>>(
+          '$_basePath/agreements/$agreementId/decide',
+          data: <String, dynamic>{'accept': accept},
+        ),
+      );
     } on DioException catch (error) {
       throw _mapError(error);
     }
@@ -110,7 +167,9 @@ class GarbageOpsRemoteDataSource {
     try {
       final response = await _dio.get<Map<String, dynamic>>(
         '$_basePath/provider/jobs',
-        queryParameters: <String, dynamic>{if (status != null) 'status': status},
+        queryParameters: <String, dynamic>{
+          if (status != null) 'status': status,
+        },
       );
       final data = response.data?['data'];
       if (data is! List) return <Map<String, dynamic>>[];
@@ -122,33 +181,125 @@ class GarbageOpsRemoteDataSource {
 
   Future<Map<String, dynamic>> getProviderJob(String jobId) async {
     try {
-      return _unwrap(await _dio.get<Map<String, dynamic>>('$_basePath/provider/jobs/$jobId'));
+      return _unwrap(
+        await _dio.get<Map<String, dynamic>>('$_basePath/provider/jobs/$jobId'),
+      );
     } on DioException catch (error) {
       throw _mapError(error);
     }
   }
 
-  Future<Map<String, dynamic>> updateProgress(String jobId, String toStatus, {Map<String, bool>? checklist}) async {
+  Future<Map<String, dynamic>> updateProgress(
+    String jobId,
+    String toStatus, {
+    Map<String, bool>? checklist,
+  }) async {
     try {
-      return _unwrap(await _dio.post<Map<String, dynamic>>(
-        '$_basePath/provider/jobs/$jobId/progress',
-        data: <String, dynamic>{'toStatus': toStatus, if (checklist != null) 'checklist': checklist},
-      ));
+      return _unwrap(
+        await _dio.post<Map<String, dynamic>>(
+          '$_basePath/provider/jobs/$jobId/progress',
+          data: <String, dynamic>{
+            'toStatus': toStatus,
+            if (checklist != null) 'checklist': checklist,
+          },
+        ),
+      );
     } on DioException catch (error) {
       throw _mapError(error);
     }
   }
 
-  Future<Map<String, dynamic>> submitCompletion(String jobId, {String? notes, bool outstandingIssue = false, List<String> evidence = const []}) async {
+  Future<Map<String, dynamic>> submitCompletion(
+    String jobId, {
+    String? notes,
+    bool outstandingIssue = false,
+    List<String> evidence = const [],
+  }) async {
     try {
-      return _unwrap(await _dio.post<Map<String, dynamic>>(
-        '$_basePath/provider/jobs/$jobId/completion',
-        data: <String, dynamic>{
-          if (notes != null) 'notes': notes,
-          'outstandingIssue': outstandingIssue,
-          'evidenceDocumentIds': evidence,
-        },
-      ));
+      return _unwrap(
+        await _dio.post<Map<String, dynamic>>(
+          '$_basePath/provider/jobs/$jobId/completion',
+          data: <String, dynamic>{
+            if (notes != null) 'notes': notes,
+            'outstandingIssue': outstandingIssue,
+            'evidenceDocumentIds': evidence,
+          },
+        ),
+      );
+    } on DioException catch (error) {
+      throw _mapError(error);
+    }
+  }
+
+  Future<Map<String, dynamic>> markMissed(String jobId, String reason) async {
+    try {
+      return _unwrap(
+        await _dio.post<Map<String, dynamic>>(
+          '$_basePath/provider/jobs/$jobId/missed',
+          data: <String, dynamic>{'reason': reason},
+        ),
+      );
+    } on DioException catch (error) {
+      throw _mapError(error);
+    }
+  }
+
+  Future<Map<String, dynamic>> failJob(String jobId, String reason) async {
+    try {
+      return _unwrap(
+        await _dio.post<Map<String, dynamic>>(
+          '$_basePath/provider/jobs/$jobId/fail',
+          data: <String, dynamic>{'reason': reason},
+        ),
+      );
+    } on DioException catch (error) {
+      throw _mapError(error);
+    }
+  }
+
+  Future<Map<String, dynamic>> cancelProviderJob(
+    String jobId,
+    String reason,
+  ) async {
+    try {
+      return _unwrap(
+        await _dio.post<Map<String, dynamic>>(
+          '$_basePath/provider/jobs/$jobId/cancel',
+          data: <String, dynamic>{'reason': reason},
+        ),
+      );
+    } on DioException catch (error) {
+      throw _mapError(error);
+    }
+  }
+
+  Future<Map<String, dynamic>> reschedule(
+    String jobId,
+    Map<String, dynamic> body,
+  ) async {
+    try {
+      return _unwrap(
+        await _dio.post<Map<String, dynamic>>(
+          '$_basePath/provider/jobs/$jobId/reschedule',
+          data: body,
+        ),
+      );
+    } on DioException catch (error) {
+      throw _mapError(error);
+    }
+  }
+
+  Future<Map<String, dynamic>> updateChecklist(
+    String jobId,
+    Map<String, bool> items,
+  ) async {
+    try {
+      return _unwrap(
+        await _dio.put<Map<String, dynamic>>(
+          '$_basePath/provider/jobs/$jobId/checklist',
+          data: <String, dynamic>{'items': items},
+        ),
+      );
     } on DioException catch (error) {
       throw _mapError(error);
     }
@@ -156,7 +307,9 @@ class GarbageOpsRemoteDataSource {
 
   Future<List<Map<String, dynamic>>> listProviderAgreements() async {
     try {
-      final response = await _dio.get<Map<String, dynamic>>('$_basePath/provider/agreements');
+      final response = await _dio.get<Map<String, dynamic>>(
+        '$_basePath/provider/agreements',
+      );
       final data = response.data?['data'];
       if (data is! List) return <Map<String, dynamic>>[];
       return data.whereType<Map<String, dynamic>>().toList();

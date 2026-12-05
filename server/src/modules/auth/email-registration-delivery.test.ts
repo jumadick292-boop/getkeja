@@ -8,6 +8,7 @@ const mocks = vi.hoisted(() => ({
   findLoginIdentity: vi.fn(),
   getRoleById: vi.fn(),
   findUserWithRolesById: vi.fn(),
+  invalidateEmailVerificationTokens: vi.fn(),
   sendVerificationEmail: vi.fn(),
 }));
 
@@ -22,6 +23,7 @@ vi.mock('./auth.repository.js', () => ({
   findLoginIdentity: mocks.findLoginIdentity,
   getRoleById: mocks.getRoleById,
   findUserWithRolesById: mocks.findUserWithRolesById,
+  invalidateEmailVerificationTokens: mocks.invalidateEmailVerificationTokens,
 }));
 
 vi.mock('./providers/email.js', () => ({
@@ -51,6 +53,7 @@ describe('email registration delivery failure', () => {
       id: 'user-1',
       firstName: 'Jamila',
     });
+    mocks.invalidateEmailVerificationTokens.mockResolvedValue(undefined);
     mocks.sendVerificationEmail.mockRejectedValue(new Error('provider offline'));
   });
 
@@ -68,5 +71,8 @@ describe('email registration delivery failure', () => {
     expect(result.verificationDeliveryFailed).toBe(true);
     expect(mocks.clientQuery).toHaveBeenCalledWith('COMMIT');
     expect(mocks.clientQuery).not.toHaveBeenCalledWith('ROLLBACK');
+    expect(mocks.invalidateEmailVerificationTokens).toHaveBeenCalledWith(
+      'email-identity-1',
+    );
   });
 });

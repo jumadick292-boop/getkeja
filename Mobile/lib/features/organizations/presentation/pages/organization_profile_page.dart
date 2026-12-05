@@ -7,6 +7,7 @@ import 'package:url_launcher/url_launcher.dart';
 
 import 'package:get_keja_mobile/core/api/api_client.dart';
 import 'package:get_keja_mobile/core/widgets/design_widgets.dart';
+import 'package:get_keja_mobile/l10n/generated/app_localizations.dart';
 
 Map<String, Object?> _organizationMap(Object? value) {
   if (value is Map) {
@@ -46,10 +47,12 @@ class _OrganizationProfilePageState
   Map<String, Object?> _profile = {};
   List<Map<String, Object?>> _verification = [];
   List<Map<String, Object?>> _verificationDocuments = [];
+  List<Map<String, Object?>> _providerMedia = [];
   bool _isLoading = true;
   bool _isSaving = false;
   bool _isUploadingLogo = false;
   bool _isUploadingDocument = false;
+  bool _publicCallEnabled = false;
   String? _error;
 
   @override
@@ -103,10 +106,14 @@ class _OrganizationProfilePageState
         _profile = profile;
         _verification = verification;
         _verificationDocuments = documents;
+        _publicCallEnabled = profile['publicCallEnabled'] == true;
         for (final field in _fields) {
           _controllers[field]!.text = profile[field]?.toString() ?? '';
         }
       });
+      if (mounted && profile['canEdit'] == true) {
+        await _loadProviderMedia();
+      }
     } catch (error) {
       if (mounted)
         setState(() => _error = 'Unable to load organization profile: $error');
@@ -187,6 +194,8 @@ class _OrganizationProfilePageState
         for (final field in _fields)
           if (_controllers[field]!.text.trim().isNotEmpty)
             field: _controllers[field]!.text.trim(),
+        'contactPhone': _controllers['contactPhone']!.text.trim(),
+        'publicCallEnabled': _publicCallEnabled,
       };
       await ref
           .read(apiClientProvider)
@@ -240,6 +249,256 @@ class _OrganizationProfilePageState
         setState(() => _error = 'Unable to upload organization logo: $error');
     } finally {
       if (mounted) setState(() => _isUploadingLogo = false);
+    }
+  }
+
+  Future<void> _loadProviderMedia() async {
+    try {
+      final media = await ref
+          .read(apiClientProvider)
+          .getProviderMedia(
+            '/api/v1/profile/organizations/${widget.organizationId}/media',
+          );
+      if (mounted) setState(() => _providerMedia = media);
+    } catch (error) {
+      if (mounted)
+        setState(
+          () => _error = 'Unable to load organization portfolio: $error',
+        );
+    }
+  }
+
+  Future<void> _uploadCover() async {
+    if (_profile['canEdit'] != true) return;
+    final image = await ImagePicker().pickImage(
+      source: ImageSource.gallery,
+      imageQuality: 85,
+      maxWidth: 2048,
+      maxHeight: 2048,
+    );
+    if (image == null || !mounted) return;
+    setState(() => _isUploadingLogo = true);
+    try {
+      await ref
+          .read(apiClientProvider)
+          .uploadProviderCover(
+            path:
+                '/api/v1/profile/organizations/${widget.organizationId}/media/cover',
+            filePath: image.path,
+            fileName: image.name,
+          );
+      await _loadProviderMedia();
+    } catch (error) {
+      if (mounted)
+        setState(() => _error = 'Unable to upload organization cover: $error');
+    } finally {
+      if (mounted) setState(() => _isUploadingLogo = false);
+    }
+  }
+
+  Future<void> _uploadPhotos() async {
+    if (_profile['canEdit'] != true) return;
+    final available =
+        30 -
+        _providerMedia.where((item) => item['mediaType'] == 'photo').length;
+    if (available <= 0) return;
+    final files = await ImagePicker().pickMultiImage(
+      imageQuality: 85,
+      maxWidth: 2048,
+      maxHeight: 2048,
+    );
+    if (files.isEmpty || !mounted) return;
+    setState(() => _isUploadingLogo = true);
+    try {
+      await ref
+          .read(apiClientProvider)
+          .uploadProviderPhotos(
+            path:
+                '/api/v1/profile/organizations/${widget.organizationId}/media/photos',
+            filePaths: files.take(available).map((file) => file.path).toList(),
+          );
+      await _loadProviderMedia();
+    } catch (error) {
+      if (mounted)
+        setState(() => _error = 'Unable to upload organization photos: $error');
+    } finally {
+      if (mounted) setState(() => _isUploadingLogo = false);
+    }
+  }
+
+  Future<void> _uploadVideo() async {
+    if (_profile['canEdit'] != true) return;
+    final file = await ImagePicker().pickVideo(
+      source: ImageSource.gallery,
+      maxDuration: const Duration(minutes: 3),
+    );
+    if (file == null || !mounted) return;
+    setState(() => _isUploadingLogo = true);
+    try {
+      await ref
+          .read(apiClientProvider)
+          .uploadProviderVideo(
+            path:
+                '/api/v1/profile/organizations/${widget.organizationId}/media/video',
+            filePath: file.path,
+            fileName: file.name,
+          );
+      await _loadProviderMedia();
+    } catch (error) {
+      if (mounted)
+        setState(() => _error = 'Unable to upload organization video: $error');
+    } finally {
+      if (mounted) setState(() => _isUploadingLogo = false);
+    }
+  }
+
+  Future<void> _publishMedia(Map<String, Object?> item) async {
+    final mediaId = item['id']?.toString();
+    if (mediaId == null) return;
+    try {
+      await ref
+          .read(apiClientProvider)
+          .updateProviderMedia(
+            path:
+                '/api/v1/profile/organizations/${widget.organizationId}/media/$mediaId',
+            data: <String, dynamic>{'publishStatus': 'published'},
+          );
+      await _loadProviderMedia();
+    } catch (error) {
+      if (mounted)
+        setState(() => _error = 'Unable to publish organization media: $error');
+    }
+  }
+
+  Future<void> _deleteMedia(Map<String, Object?> item) async {
+    final mediaId = item['id']?.toString();
+    if (mediaId == null) return;
+    final confirmed = await showDialog<bool>(
+      context: context,
+      builder: (context) => AlertDialog(
+        title: const Text('Delete media'),
+        content: const Text(
+          'Remove this media from the organization portfolio?',
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(context, false),
+            child: const Text('Cancel'),
+          ),
+          FilledButton(
+            onPressed: () => Navigator.pop(context, true),
+            child: const Text('Delete'),
+          ),
+        ],
+      ),
+    );
+    if (confirmed != true || !mounted) return;
+    try {
+      await ref
+          .read(apiClientProvider)
+          .deleteProviderMedia(
+            '/api/v1/profile/organizations/${widget.organizationId}/media/$mediaId',
+          );
+      await _loadProviderMedia();
+    } catch (error) {
+      if (mounted)
+        setState(() => _error = 'Unable to delete organization media: $error');
+    }
+  }
+
+  Future<void> _editMedia(Map<String, Object?> item) async {
+    final mediaId = item['id']?.toString();
+    if (mediaId == null) return;
+    final captionController = TextEditingController(
+      text: item['caption']?.toString() ?? '',
+    );
+    final categoryController = TextEditingController(
+      text: item['categoryId']?.toString() ?? '',
+    );
+    final saved = await showDialog<bool>(
+      context: context,
+      builder: (context) => AlertDialog(
+        title: const Text('Edit portfolio item'),
+        content: Column(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            TextField(
+              controller: captionController,
+              maxLength: 500,
+              decoration: const InputDecoration(labelText: 'Caption'),
+            ),
+            TextField(
+              controller: categoryController,
+              decoration: const InputDecoration(
+                labelText: 'Active service category ID',
+              ),
+            ),
+          ],
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(context, false),
+            child: const Text('Cancel'),
+          ),
+          FilledButton(
+            onPressed: () => Navigator.pop(context, true),
+            child: const Text('Save'),
+          ),
+        ],
+      ),
+    );
+    if (saved != true || !mounted) return;
+    try {
+      await ref
+          .read(apiClientProvider)
+          .updateProviderMedia(
+            path:
+                '/api/v1/profile/organizations/${widget.organizationId}/media/$mediaId',
+            data: <String, dynamic>{
+              'caption': captionController.text.trim(),
+              'categoryId': categoryController.text.trim().isEmpty
+                  ? null
+                  : categoryController.text.trim(),
+            },
+          );
+      await _loadProviderMedia();
+    } catch (error) {
+      if (mounted) {
+        setState(() => _error = 'Unable to update organization media: $error');
+      }
+    } finally {
+      captionController.dispose();
+      categoryController.dispose();
+    }
+  }
+
+  Future<void> _moveMedia(Map<String, Object?> item, int direction) async {
+    final media = List<Map<String, Object?>>.from(_providerMedia);
+    media.sort(
+      (left, right) => (left['sortOrder'] as num? ?? 0).compareTo(
+        right['sortOrder'] as num? ?? 0,
+      ),
+    );
+    final index = media.indexWhere((row) => row['id'] == item['id']);
+    final target = index + direction;
+    if (index < 0 || target < 0 || target >= media.length) return;
+    media.insert(target, media.removeAt(index));
+    try {
+      await ref
+          .read(apiClientProvider)
+          .reorderProviderMedia(
+            path:
+                '/api/v1/profile/organizations/${widget.organizationId}/media/reorder',
+            mediaIds: media
+                .map((row) => row['id']?.toString())
+                .whereType<String>()
+                .toList(),
+          );
+      await _loadProviderMedia();
+    } catch (error) {
+      if (mounted) {
+        setState(() => _error = 'Unable to reorder organization media: $error');
+      }
     }
   }
 
@@ -349,6 +608,19 @@ class _OrganizationProfilePageState
                       );
                     },
                   ),
+                SwitchListTile.adaptive(
+                  contentPadding: EdgeInsets.zero,
+                  title: Text(
+                    AppLocalizations.of(context)!.organizationPublicCallEnabled,
+                  ),
+                  subtitle: Text(
+                    AppLocalizations.of(context)!.organizationPublicCallHint,
+                  ),
+                  value: _publicCallEnabled,
+                  onChanged: _profile['canEdit'] == true
+                      ? (value) => setState(() => _publicCallEnabled = value)
+                      : null,
+                ),
                 const SizedBox(height: 12),
                 for (final field in _fields) ...[
                   if (field != 'logoUrl')
@@ -406,6 +678,86 @@ class _OrganizationProfilePageState
                       ),
                     ),
                   ],
+                ],
+                if (_profile['canEdit'] == true) ...[
+                  const SizedBox(height: 18),
+                  Text(
+                    'Organization Photos & Portfolio',
+                    style: Theme.of(context).textTheme.titleMedium,
+                  ),
+                  const SizedBox(height: 6),
+                  const Text(
+                    'JPEG, PNG, or WebP photos · 10 MB each · Videos up to 150 MB and 3 minutes',
+                  ),
+                  const SizedBox(height: 8),
+                  Wrap(
+                    spacing: 8,
+                    runSpacing: 8,
+                    children: [
+                      OutlinedButton.icon(
+                        onPressed: _uploadCover,
+                        icon: const Icon(Icons.wallpaper_outlined),
+                        label: const Text('Cover image'),
+                      ),
+                      OutlinedButton.icon(
+                        onPressed: _uploadPhotos,
+                        icon: const Icon(Icons.photo_library_outlined),
+                        label: const Text('Add photos'),
+                      ),
+                      OutlinedButton.icon(
+                        onPressed: _uploadVideo,
+                        icon: const Icon(Icons.video_library_outlined),
+                        label: const Text('Add video'),
+                      ),
+                    ],
+                  ),
+                  for (final item in _providerMedia)
+                    ListTile(
+                      contentPadding: EdgeInsets.zero,
+                      leading: item['mediaType'] == 'video'
+                          ? const Icon(Icons.videocam_outlined)
+                          : const Icon(Icons.image_outlined),
+                      title: Text(
+                        '${item['mediaType'] ?? 'photo'} · ${item['publishStatus'] ?? 'draft'}',
+                      ),
+                      subtitle: Text(
+                        item['caption']?.toString() ??
+                            item['url']?.toString() ??
+                            '',
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                      ),
+                      trailing: Row(
+                        mainAxisSize: MainAxisSize.min,
+                        children: [
+                          IconButton(
+                            tooltip: 'Move earlier',
+                            icon: const Icon(Icons.arrow_upward),
+                            onPressed: () => _moveMedia(item, -1),
+                          ),
+                          IconButton(
+                            tooltip: 'Move later',
+                            icon: const Icon(Icons.arrow_downward),
+                            onPressed: () => _moveMedia(item, 1),
+                          ),
+                          IconButton(
+                            tooltip: 'Edit',
+                            icon: const Icon(Icons.edit_outlined),
+                            onPressed: () => _editMedia(item),
+                          ),
+                          IconButton(
+                            tooltip: 'Publish',
+                            icon: const Icon(Icons.public_outlined),
+                            onPressed: () => _publishMedia(item),
+                          ),
+                          IconButton(
+                            tooltip: 'Delete',
+                            icon: const Icon(Icons.delete_outline),
+                            onPressed: () => _deleteMedia(item),
+                          ),
+                        ],
+                      ),
+                    ),
                 ],
                 const SizedBox(height: 8),
                 Card(

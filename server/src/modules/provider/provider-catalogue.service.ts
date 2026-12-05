@@ -27,13 +27,14 @@ function domainForCategory(category: string): ServiceDomain | null {
   if (category.startsWith('moving_')) return 'moving';
   if (category.startsWith('garbage_')) return 'garbage';
   if (category.startsWith('laundry_')) return 'laundry';
+  if (category.startsWith('clean_')) return 'cleaning';
+  if (category === 'landscaping_general' || category === 'gardening') return 'landscaping';
   return null;
 }
 
-async function assertOrgCanManage(userId: string, organisationId: string, permission: string): Promise<void> {
+async function assertOrgCanManage(userId: string, organisationId: string): Promise<void> {
   const roleIds = await authz.getUserOrganizationRoleIds(userId, organisationId);
   if (roleIds.some((r) => ORG_MANAGER_ROLES.includes(r))) return;
-  if (await authz.hasPermission(userId, permission)) return;
   throw new ForbiddenError('Organization service-catalogue administration required');
 }
 
@@ -49,7 +50,7 @@ async function assertCanManageProfile(
     // Resolve the owning organization for the profile.
     const org = await repoGetProfileOrg(profileId);
     if (!org) throw new ForbiddenError('Profile organization not found');
-    await assertOrgCanManage(context.userId, org, permission);
+    await assertOrgCanManage(context.userId, org);
     return;
   }
   throw new ForbiddenError('You may not manage this provider profile');
@@ -79,6 +80,48 @@ export async function getCatalogue(domain?: ServiceDomain) {
     repo.listCapabilities(domain),
   ]);
   return { categories, capabilities };
+}
+
+export async function getEligibleCatalogue(
+  userId: string,
+  organizationId?: string | null,
+) {
+  const context = await resolveProviderContext(userId, organizationId ?? null);
+  const domains = new Set<ServiceDomain>();
+  if (context.approvedByCategory.moving_service_provider.length > 0) domains.add('moving');
+  if (context.approvedByCategory.garbage_collection_provider.length > 0) domains.add('garbage');
+  if (context.approvedByCategory.laundry_service_provider.length > 0) domains.add('laundry');
+  if (context.approvedByCategory.cleaning_service_provider.length > 0) {
+    domains.add('cleaning');
+    domains.add('landscaping');
+  }
+  if (context.approvedByCategory.network_service_provider.length > 0) domains.add('networking');
+  if (context.approvedByCategory.solar_service_provider.length > 0) domains.add('solar');
+  if (context.approvedByCategory.finishing_service_provider.length > 0) {
+    domains.add('painting');
+    domains.add('roofing');
+    domains.add('flooring');
+    domains.add('tiling');
+  }
+  if (context.approvedByCategory.technical_installation_service_provider.length > 0) {
+    domains.add('technical_installation');
+  }
+  if (context.approvedByCategory.pest_control_service_provider.length > 0) {
+    domains.add('pest_control');
+  }
+
+  if (domains.size === 0) {
+    return { categories: [], capabilities: [] };
+  }
+
+  const [categories, capabilities] = await Promise.all([
+    repo.listCategories(),
+    repo.listCapabilities(),
+  ]);
+  return {
+    categories: categories.filter((category) => domains.has(category.domain)),
+    capabilities: capabilities.filter((capability) => domains.has(capability.domain)),
+  };
 }
 
 // ---------------------------------------------------------------------------
@@ -247,7 +290,7 @@ export async function listLocations(userId: string, organisationId?: string | nu
 
 export async function createLocation(userId: string, input: CreateLocationInput) {
   if (input.organisationId) {
-    await assertOrgCanManage(userId, input.organisationId, 'provider.locations.manage');
+    await assertOrgCanManage(userId, input.organisationId);
   }
   if (input.isPublic && input.locationType === 'personal_residential') {
     throw new ValidationError('A personal residential location cannot be public');
@@ -282,7 +325,7 @@ export async function updateLocation(userId: string, locationId: string, input: 
   const owns = current.userId === userId;
   if (!owns) {
     if (!current.organisationId) throw new ForbiddenError('You may not edit this location');
-    await assertOrgCanManage(userId, current.organisationId, 'provider.locations.manage');
+    await assertOrgCanManage(userId, current.organisationId);
   }
   if (input.isPublic && (input.locationType ?? current.locationType) === 'personal_residential') {
     throw new ValidationError('A personal residential location cannot be public');
@@ -297,7 +340,7 @@ export async function deleteLocation(userId: string, locationId: string) {
   const owns = current.userId === userId;
   if (!owns) {
     if (!current.organisationId) throw new ForbiddenError('You may not delete this location');
-    await assertOrgCanManage(userId, current.organisationId, 'provider.locations.manage');
+    await assertOrgCanManage(userId, current.organisationId);
   }
   await repo.deleteLocation(locationId);
   return { id: locationId, deleted: true };
@@ -309,7 +352,7 @@ export async function setPrimaryLocation(userId: string, locationId: string) {
   const owns = current.userId === userId;
   if (!owns) {
     if (!current.organisationId) throw new ForbiddenError('You may not edit this location');
-    await assertOrgCanManage(userId, current.organisationId, 'provider.locations.manage');
+    await assertOrgCanManage(userId, current.organisationId);
   }
   return repo.setPrimaryLocation(locationId, userId);
 }

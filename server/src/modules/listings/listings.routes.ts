@@ -29,6 +29,7 @@ router.post(
   validate(directionsRequestSchema),
   controller.directions,
 );
+router.get("/classification", controller.classification);
 
 export function createListingsRouter() {
   return router;

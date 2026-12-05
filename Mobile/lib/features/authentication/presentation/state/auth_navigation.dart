@@ -1,6 +1,8 @@
 import 'package:flutter/widgets.dart';
 import 'package:go_router/go_router.dart';
 
+import '../../domain/central_management_access.dart';
+import '../../domain/role_context.dart';
 import 'auth_state.dart';
 
 /// Routes completed auth actions from one place so required challenge/contact
@@ -13,7 +15,21 @@ void navigateForAuthState(
   bool verificationDeliveryFailed = false,
 }) {
   state.whenOrNull(
-    authenticated: (_, _, _) => context.go('/dashboard'),
+    authenticated: (_, _, _) {
+      final user = state.user;
+      final roles = user?.roles ?? const <String>[];
+      final managementRoute = centralManagementHomeRoute(
+        user?.permissions ?? const <String>[],
+      );
+      context.go(
+        managementRoute ??
+            homeRouteForAccount(
+              roles: roles,
+              registrationType: user?.registrationType,
+              activeContext: user?.activeContext,
+            ),
+      );
+    },
     mfaRequired: (challengeId, methods) {
       final uri = Uri(
         path: '/mfa/challenge',

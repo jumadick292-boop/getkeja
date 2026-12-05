@@ -21,6 +21,7 @@ import {
   dispatchReminder,
   getVisit,
 } from '../site-visits/site-visit-lifecycle.js';
+import { createMfaAuthenticatedAccount } from '../../test-fixtures/mfa-authenticated-account.js';
 
 const app = createApp({ nodeEnv: 'test' });
 
@@ -36,44 +37,21 @@ let caretakerToken: string;
 let propertyId: string;
 let unitId: string;
 let listingId: string;
+const createdUserIds: string[] = [];
+const createdPropertyIds: string[] = [];
 
 function authHeaders(token: string) {
   return { Authorization: `Bearer ${token}` };
 }
 
 async function registerAndLogin(role: string, emailSuffix = ''): Promise<{ id: string; token: string }> {
-  const email = `test${Date.now()}${Math.floor(Math.random() * 100000)}${emailSuffix}@example.com`;
-  const reg = await request(app).post('/api/auth/register/email').send({
-    firstName: 'Test',
-    lastName: role,
-    email,
-    password: 'password123',
-    role,
-    termsAccepted: true,
+  void emailSuffix;
+  const account = await createMfaAuthenticatedAccount(app, {
+    legacyRole: role,
+    provisionedRoles: role === 'house_seeker' ? [] : [role],
   });
-  expect(reg.status).toBe(201);
-
-  await pool.query(
-    `UPDATE user_login_identities SET verified_at = NOW() WHERE identifier = $1 AND provider = 'email'`,
-    [email],
-  );
-  await pool.query(
-    `UPDATE users SET email_verified = TRUE, account_status = 'active', mfa_enrollment_required = FALSE WHERE email = $1`,
-    [email],
-  );
-
-  const user = await pool.query<{ id: string }>('SELECT id FROM users WHERE email = $1', [email]);
-  const userId = user.rows[0]!.id;
-  await pool.query(
-    `INSERT INTO user_roles (user_id, role_id) VALUES ($1, $2) ON CONFLICT DO NOTHING`,
-    [userId, role],
-  );
-
-  const login = await request(app).post('/api/auth/login/email').send({ email, password: 'password123' });
-  expect(login.status).toBe(200);
-  const token = login.headers['x-access-token'] as string;
-  expect(token).toBeDefined();
-  return { id: userId, token };
+  createdUserIds.push(account.id);
+  return { id: account.id, token: account.accessToken };
 }
 
 async function createPublishedProperty(ownerId: string): Promise<{
@@ -88,6 +66,7 @@ async function createPublishedProperty(ownerId: string): Promise<{
     ['Riverside Apartments', ownerId],
   );
   const pid = prop.rows[0]!.id;
+  createdPropertyIds.push(pid);
   await pool.query(
     `INSERT INTO property_ownerships (property_id, owner_type, user_id, ownership_share, status, created_by)
      VALUES ($1, 'individual', $2, 100.00, 'active', $2)`,
@@ -140,23 +119,55 @@ async function setAvailability(dayOfWeek: string, overrides: Partial<{
 }
 
 async function cleanupTestData(): Promise<void> {
-  await pool.query('DELETE FROM site_visit_reminder_jobs');
-  await pool.query('DELETE FROM site_visit_history');
-  await pool.query('DELETE FROM site_visits');
-  await pool.query('DELETE FROM site_visit_availability_exceptions');
-  await pool.query('DELETE FROM site_visit_availability_rules');
-  await pool.query('DELETE FROM notification_delivery_attempts');
-  await pool.query('DELETE FROM notification_outbox');
-  await pool.query('DELETE FROM notification_recipients');
-  await pool.query('DELETE FROM notifications');
-  await pool.query('DELETE FROM listing_status_history');
-  await pool.query('DELETE FROM property_listings');
-  await pool.query('DELETE FROM units');
-  await pool.query('DELETE FROM property_assignments');
-  await pool.query('DELETE FROM property_ownerships');
-  await pool.query('DELETE FROM properties');
-  await pool.query(`DELETE FROM user_roles WHERE role_id IN ('landlord', 'house_seeker', 'caretaker', 'tenant')`);
-  await pool.query(`DELETE FROM users WHERE email LIKE 'test%@example.com'`);
+  const userIds = [...new Set(createdUserIds)];
+  const propertyIds = [...new Set(createdPropertyIds)];
+
+  if (propertyIds.length > 0 || userIds.length > 0) {
+    await pool.query(
+      `DELETE FROM site_visit_history
+        WHERE visit_id IN (
+          SELECT id FROM site_visits
+           WHERE property_id = ANY($1::uuid[])
+              OR user_id = ANY($2::uuid[])
+              OR hosted_by_user_id = ANY($2::uuid[])
+        )`,
+      [propertyIds, userIds],
+    );
+    await pool.query(
+      `DELETE FROM site_visits
+        WHERE property_id = ANY($1::uuid[])
+           OR user_id = ANY($2::uuid[])
+           OR hosted_by_user_id = ANY($2::uuid[])`,
+      [propertyIds, userIds],
+    );
+    await pool.query(
+      'DELETE FROM site_visit_availability_exceptions WHERE property_id = ANY($1::uuid[])',
+      [propertyIds],
+    );
+    await pool.query(
+      'DELETE FROM site_visit_availability_rules WHERE property_id = ANY($1::uuid[])',
+      [propertyIds],
+    );
+    await pool.query(
+      'DELETE FROM notification_outbox WHERE recipient_user_ids && $1::uuid[] OR resource_id = ANY($2::uuid[])',
+      [userIds, propertyIds],
+    );
+    await pool.query('DELETE FROM notifications WHERE user_id = ANY($1::uuid[])', [userIds]);
+    await pool.query(
+      'DELETE FROM listing_status_history WHERE listing_id IN (SELECT id FROM property_listings WHERE property_id = ANY($1::uuid[]))',
+      [propertyIds],
+    );
+    await pool.query('DELETE FROM property_listings WHERE property_id = ANY($1::uuid[])', [propertyIds]);
+    await pool.query('DELETE FROM units WHERE property_id = ANY($1::uuid[])', [propertyIds]);
+    await pool.query('DELETE FROM property_assignments WHERE property_id = ANY($1::uuid[])', [propertyIds]);
+    await pool.query('DELETE FROM property_ownerships WHERE property_id = ANY($1::uuid[])', [propertyIds]);
+    await pool.query('DELETE FROM properties WHERE id = ANY($1::uuid[])', [propertyIds]);
+    await pool.query('DELETE FROM user_roles WHERE user_id = ANY($1::uuid[])', [userIds]);
+    await pool.query('DELETE FROM users WHERE id = ANY($1::uuid[])', [userIds]);
+  }
+
+  createdUserIds.length = 0;
+  createdPropertyIds.length = 0;
 }
 
 beforeEach(async () => {
@@ -220,8 +231,9 @@ async function findOutbox(eventType: string): Promise<Array<Record<string, unkno
             resource_id AS "resourceId", payload, status
        FROM notification_outbox
       WHERE event_type = $1
+        AND recipient_user_ids && $2::uuid[]
       ORDER BY created_at`,
-    [eventType],
+    [eventType, [seekerUserId, landlordUserId, otherSeekerId, caretakerId]],
   );
   return result.rows;
 }
@@ -765,13 +777,23 @@ describe('Notification outbox integration', () => {
     const { NotificationService } = await import('../auth/notification.service.js');
     const service = new NotificationService();
     const pending = await pool.query<{ id: string }>(
-      `SELECT id FROM notification_outbox WHERE status = 'pending' LIMIT 1`,
+      `SELECT id FROM notification_outbox
+        WHERE status = 'pending'
+          AND event_type = 'site_visit.requested'
+          AND recipient_user_ids && $1::uuid[]
+        ORDER BY created_at
+        LIMIT 1`,
+      [[seekerUserId, landlordUserId]],
     );
     expect(pending.rows.length).toBeGreaterThan(0);
     await service.processOutboxEvent(pending.rows[0]!.id);
 
     const notifications = await pool.query<{ userId: string }>(
-      `SELECT user_id AS "userId" FROM notifications WHERE event_type = 'site_visit.requested'`,
+      `SELECT user_id AS "userId"
+         FROM notifications
+        WHERE event_type = 'site_visit.requested'
+          AND user_id = $1`,
+      [landlordUserId],
     );
     expect(notifications.rows.map((row) => row.userId)).toContain(landlordUserId);
   });
@@ -786,7 +808,13 @@ describe('Notification outbox integration', () => {
     const { NotificationService } = await import('../auth/notification.service.js');
     const service = new NotificationService();
     const pending = await pool.query<{ id: string }>(
-      `SELECT id FROM notification_outbox WHERE status = 'pending' LIMIT 1`,
+      `SELECT id FROM notification_outbox
+        WHERE status = 'pending'
+          AND event_type = 'site_visit.requested'
+          AND recipient_user_ids && $1::uuid[]
+        ORDER BY created_at
+        LIMIT 1`,
+      [[seekerUserId, landlordUserId]],
     );
     const outboxId = pending.rows[0]!.id;
 
@@ -794,7 +822,12 @@ describe('Notification outbox integration', () => {
     await service.processOutboxEvent(outboxId);
 
     const attempts = await pool.query<{ count: string }>(
-      `SELECT COUNT(*)::text AS count FROM notification_delivery_attempts`,
+      `SELECT COUNT(*)::text AS count
+         FROM notification_delivery_attempts
+        WHERE notification_id IN (
+          SELECT id FROM notifications WHERE user_id = $1
+        )`,
+      [landlordUserId],
     );
     // The landlord receives in_app + email = 2 attempts, and reprocessing
     // must not double them.

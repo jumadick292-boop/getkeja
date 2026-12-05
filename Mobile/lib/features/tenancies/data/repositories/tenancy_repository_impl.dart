@@ -51,4 +51,14 @@ class TenancyRepositoryImpl implements TenancyRepository {
       );
     }
   }
+
+  @override
+  Future<List<LandlordTenantModel>> getLandlordTenants(String propertyId) async {
+    return _remote.getLandlordTenants(propertyId);
+  }
+
+  @override
+  Future<List<TenancyModel>> getLandlordTenancies(String propertyId) async {
+    return _remote.getLandlordTenancies(propertyId);
+  }
 }

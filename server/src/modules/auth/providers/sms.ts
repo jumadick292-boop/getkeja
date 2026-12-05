@@ -1,5 +1,7 @@
 import { randomUUID } from 'node:crypto';
 import { logDevelopmentCode } from './development-code-logger.js';
+import { fetchProviderResponse, readProviderJson } from './provider-http.js';
+import { normalizePhoneNumber } from '../phone-number.js';
 
 export interface SmsProvider {
   name: string;
@@ -16,6 +18,10 @@ export interface SmsProviderConfig {
 export function createSmsProvider(config: SmsProviderConfig = {}): SmsProvider {
   const providerType = process.env.SMS_PROVIDER?.toLowerCase() || 'development';
 
+  if (process.env.NODE_ENV === 'production' && providerType === 'development') {
+    throw new Error('Production SMS delivery cannot use the development provider');
+  }
+
   switch (providerType) {
     case 'twilio':
       return createTwilioProvider(config);
@@ -23,10 +29,26 @@ export function createSmsProvider(config: SmsProviderConfig = {}): SmsProvider {
       return createAfricaTalkingProvider(config);
     case 'vonage':
       return createVonageProvider(config);
+    case 'disabled':
+      return createDisabledSmsProvider();
     case 'development':
-    default:
       return createDevelopmentSmsProvider(config);
+    default:
+      throw new Error('Unsupported SMS_PROVIDER configuration');
   }
+}
+
+function createDisabledSmsProvider(): SmsProvider {
+  const unavailable = async (): Promise<never> => {
+    throw new Error('SMS delivery is disabled by configuration');
+  };
+  return {
+    name: 'disabled',
+    sendOtp: unavailable,
+    sendLoginOtp: unavailable,
+    sendMessage: unavailable,
+    async sendSms(): Promise<never> { return unavailable(); },
+  };
 }
 
 function createDevelopmentSmsProvider(config: SmsProviderConfig): SmsProvider {
@@ -70,8 +92,8 @@ function createTwilioProvider(config: SmsProviderConfig): SmsProvider {
       await sendTwilioMessage(accountSid, authToken, fromNumber, phone, message);
     },
     async sendSms(params: { to: string; body: string }): Promise<{ messageId: string }> {
-      await sendTwilioMessage(accountSid, authToken, fromNumber, params.to, params.body);
-      return { messageId: `tw-${randomUUID()}` };
+      const messageId = await sendTwilioMessage(accountSid, authToken, fromNumber, params.to, params.body);
+      return { messageId };
     },
   };
 }
@@ -96,8 +118,8 @@ function createAfricaTalkingProvider(config: SmsProviderConfig): SmsProvider {
       await sendAfricaTalkingMessage(apiKey, username, fromNumber, phone, message);
     },
     async sendSms(params: { to: string; body: string }): Promise<{ messageId: string }> {
-      await sendAfricaTalkingMessage(apiKey, username, fromNumber, params.to, params.body);
-      return { messageId: `at-${randomUUID()}` };
+      const messageId = await sendAfricaTalkingMessage(apiKey, username, fromNumber, params.to, params.body);
+      return { messageId };
     },
   };
 }
@@ -122,8 +144,8 @@ function createVonageProvider(config: SmsProviderConfig): SmsProvider {
       await sendVonageMessage(apiKey, apiSecret, fromNumber, phone, message);
     },
     async sendSms(params: { to: string; body: string }): Promise<{ messageId: string }> {
-      await sendVonageMessage(apiKey, apiSecret, fromNumber, params.to, params.body);
-      return { messageId: `vn-${randomUUID()}` };
+      const messageId = await sendVonageMessage(apiKey, apiSecret, fromNumber, params.to, params.body);
+      return { messageId };
     },
   };
 }
@@ -134,14 +156,14 @@ async function sendTwilioMessage(
   from: string,
   to: string,
   body: string,
-): Promise<void> {
+): Promise<string> {
   const url = `https://api.twilio.com/2010-04-01/Accounts/${accountSid}/Messages.json`;
   const formData = new URLSearchParams();
   formData.append('From', from);
-  formData.append('To', to);
+  formData.append('To', normalizePhoneNumber(to));
   formData.append('Body', body);
 
-  const response = await fetch(url, {
+  const response = await fetchProviderResponse('Twilio SMS', url, {
     method: 'POST',
     headers: {
       'Authorization': `Basic ${btoa(`${accountSid}:${authToken}`)}`,
@@ -153,6 +175,9 @@ async function sendTwilioMessage(
   if (!response.ok) {
     throw new Error('Twilio message delivery failed');
   }
+  const result = await readProviderJson('Twilio SMS', response);
+  if (typeof result.sid !== 'string' || !result.sid) throw new Error('Twilio message delivery failed');
+  return result.sid;
 }
 
 async function sendAfricaTalkingMessage(
@@ -161,16 +186,16 @@ async function sendAfricaTalkingMessage(
   from: string | undefined,
   to: string,
   message: string,
-): Promise<void> {
+): Promise<string> {
   const formData = new FormData();
   formData.append('username', username);
-  formData.append('to', to);
+  formData.append('to', normalizePhoneNumber(to));
   formData.append('message', message);
   if (from) {
     formData.append('from', from);
   }
 
-  const response = await fetch('https://api.africastalking.com/version1/messaging', {
+  const response = await fetchProviderResponse('Africa\'s Talking SMS', 'https://api.africastalking.com/version1/messaging', {
     method: 'POST',
     headers: {
       'apiKey': apiKey,
@@ -182,6 +207,15 @@ async function sendAfricaTalkingMessage(
   if (!response.ok) {
     throw new Error("Africa's Talking message delivery failed");
   }
+  const result = await readProviderJson("Africa's Talking SMS", response);
+  const data = result.SMSMessageData as { Recipients?: Array<{ statusCode?: unknown; messageId?: unknown }> } | undefined;
+  const recipients = data?.Recipients;
+  const recipient = recipients?.[0];
+  const statusCode = Number(recipient?.statusCode);
+  if (!recipient || ![100, 101, 102].includes(statusCode)) {
+    throw new Error("Africa's Talking message delivery failed");
+  }
+  return typeof recipient.messageId === 'string' ? recipient.messageId : `at-${randomUUID()}`;
 }
 
 async function sendVonageMessage(
@@ -190,15 +224,15 @@ async function sendVonageMessage(
   from: string,
   to: string,
   text: string,
-): Promise<void> {
+): Promise<string> {
   const formData = new URLSearchParams();
   formData.append('api_key', apiKey);
   formData.append('api_secret', apiSecret);
   formData.append('from', from);
-  formData.append('to', to);
+  formData.append('to', normalizePhoneNumber(to));
   formData.append('text', text);
 
-  const response = await fetch('https://rest.nexmo.com/sms/json', {
+  const response = await fetchProviderResponse('Vonage SMS', 'https://rest.nexmo.com/sms/json', {
     method: 'POST',
     headers: {
       'Content-Type': 'application/x-www-form-urlencoded',
@@ -209,6 +243,11 @@ async function sendVonageMessage(
   if (!response.ok) {
     throw new Error('Vonage message delivery failed');
   }
+  const result = await readProviderJson('Vonage SMS', response);
+  const messages = result.messages as Array<{ status?: unknown; 'message-id'?: unknown }> | undefined;
+  const message = messages?.[0];
+  if (!message || String(message.status) !== '0') throw new Error('Vonage message delivery failed');
+  return typeof message['message-id'] === 'string' ? message['message-id'] : `vn-${randomUUID()}`;
 }
 
 let smsProviderInstance: SmsProvider | null = null;

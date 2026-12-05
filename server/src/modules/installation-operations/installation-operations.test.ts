@@ -8,6 +8,7 @@ import { describe, expect, it, afterAll } from 'vitest';
 import request from 'supertest';
 import { createApp } from '../../app.js';
 import { pool } from '../../db/pool.js';
+import { createMfaAuthenticatedAccount } from '../../test-fixtures/mfa-authenticated-account.js';
 
 const app = createApp({ nodeEnv: 'test' });
 const future = new Date(Date.now() + 7 * 24 * 60 * 60 * 1000).toISOString();
@@ -15,33 +16,20 @@ const future = new Date(Date.now() + 7 * 24 * 60 * 60 * 1000).toISOString();
 interface Session { id: string; token: string }
 
 async function registerUser(role: string): Promise<Session> {
-  const email = `in_${role}_${Date.now()}_${Math.random().toString(36).slice(2)}@example.com`;
-  const password = 'password123';
-  const reg = await request(app).post('/api/auth/register/email').send({
-    firstName: 'In', lastName: 'Tester', email, password, role, termsAccepted: true,
+  const account = await createMfaAuthenticatedAccount(app, {
+    legacyRole: role,
+    provisionedRoles: [role],
   });
-  expect(reg.status, `role=${role} ${JSON.stringify(reg.body)}`).toBe(201);
-  await pool.query(`UPDATE user_login_identities SET verified_at = NOW() WHERE identifier = $1 AND provider = 'email'`, [email]);
-  await pool.query(`UPDATE users SET email_verified = TRUE, account_status = 'active', mfa_enrollment_required = FALSE WHERE email = $1`, [email]);
-  const user = await pool.query<{ id: string }>('SELECT id FROM users WHERE email = $1', [email]);
-  const userId = user.rows[0]!.id;
-  await pool.query(`INSERT INTO user_roles (user_id, role_id) VALUES ($1, $2) ON CONFLICT DO NOTHING`, [userId, role]);
-  await pool.query(
-    `INSERT INTO role_assignments (user_id, role_id, scope) VALUES ($1, $2, 'global') ON CONFLICT DO NOTHING`,
-    [userId, role],
-  );
-  const login = await request(app).post('/api/auth/login/email').send({ email, password });
-  expect(login.status).toBe(200);
-  return { id: userId, token: login.headers['x-access-token'] as string };
+  return { id: account.id, token: account.accessToken };
 }
 
 const auth = (token: string) => ({ Authorization: `Bearer ${token}` });
 
-async function createApprovedProfile(userId: string): Promise<string> {
+async function createApprovedProfile(userId: string, category = 'moving_service_provider'): Promise<string> {
   const r = await pool.query<{ id: string }>(
     `INSERT INTO specialized_profiles (user_id, profile_category, business_name, verification_status)
-     VALUES ($1, 'moving_service_provider'::profile_category, $2, 'approved') RETURNING id`,
-    [userId, `Biz ${userId.slice(0, 8)}`],
+     VALUES ($1, $2::profile_category, $3, 'approved') RETURNING id`,
+    [userId, category, `Biz ${userId.slice(0, 8)}`],
   );
   return r.rows[0]!.id;
 }
@@ -61,7 +49,14 @@ afterAll(async () => {
 async function newProvider(categoryId = 'solar_installation', domain = 'solar') {
   const { id, token } = await registerUser('service_provider');
   created.users.push(id);
-  const profileId = await createApprovedProfile(id);
+  const profileCategory = domain === 'networking'
+    ? 'network_service_provider'
+    : domain === 'solar'
+      ? 'solar_service_provider'
+      : domain === 'technical_installation'
+        ? 'technical_installation_service_provider'
+      : 'moving_service_provider';
+  const profileId = await createApprovedProfile(id, profileCategory);
   created.profiles.push(profileId);
   const offering = await request(app).post('/api/v1/provider/services').set(auth(token)).send({
     profileId, domain, categoryId, title: 'Installation', status: 'active',
@@ -264,5 +259,172 @@ describe('Task 13.14 installation & technical services operations', () => {
 
     const bad = await request(app).post(`/api/v1/installation-operations/provider/jobs/${jobId}/progress`).set(auth(provider.token)).send({ to: 'completed' });
     expect(bad.status).toBe(409);
+  });
+
+  it('9. Wi-Fi saved locations are owner-scoped and projected canonically', async () => {
+    const customer = await newCustomer();
+    const other = await newCustomer();
+    const provider = await newProvider('wifi_installation', 'networking');
+    const foreignLocation = await pool.query<{ id: string }>(
+      `INSERT INTO saved_locations
+         (user_id, location_type, latitude, longitude, formatted_address, county, city, location_source)
+       VALUES ($1, 'personal_residential', -1.2, 36.8, 'Foreign Network Address', 'Nairobi', 'Nairobi', 'text_entry')
+       RETURNING id`,
+      [other.id],
+    );
+    const forbiddenRequest = await request(app).post('/api/v1/marketplace/requests').set(auth(customer.token)).send({
+      categoryId: 'wifi_installation',
+      description: 'Configure home mesh network',
+      details: { propertyUse: 'residential', jobType: 'new_installation', coverageAreaSqM: 120 },
+      savedLocationId: foreignLocation.rows[0]!.id,
+      serviceAddress: 'Forged address',
+      serviceCounty: 'Forged county',
+    });
+    expect(forbiddenRequest.status).toBe(403);
+
+    const ownLocation = await pool.query<{ id: string }>(
+      `INSERT INTO saved_locations
+         (user_id, location_type, latitude, longitude, formatted_address, county, city, location_source)
+       VALUES ($1, 'personal_residential', -1.3, 36.9, 'Home Network Road', 'Kiambu', 'Ruiru', 'text_entry')
+       RETURNING id`,
+      [customer.id],
+    );
+    const marketplaceRequest = await request(app).post('/api/v1/marketplace/requests').set(auth(customer.token)).send({
+      categoryId: 'wifi_installation',
+      description: 'Configure home mesh network',
+      details: { propertyUse: 'residential', jobType: 'new_installation', coverageAreaSqM: 120 },
+      savedLocationId: ownLocation.rows[0]!.id,
+      serviceAddress: 'Forged address',
+    });
+    expect(marketplaceRequest.status, JSON.stringify(marketplaceRequest.body)).toBe(201);
+    expect(marketplaceRequest.body.data.serviceAddress).toBe('Home Network Road');
+    expect(marketplaceRequest.body.data.serviceCounty).toBe('Kiambu');
+
+    const quote = await request(app).post(`/api/v1/marketplace/provider/requests/${marketplaceRequest.body.data.id}/quotations`).set(auth(provider.token)).send({
+      profileId: provider.profileId,
+      items: [{ description: 'Mesh Wi-Fi installation', quantity: 1, unitPrice: 8000, amount: 8000 }],
+      subtotalAmount: 8000,
+      totalAmount: 8000,
+      validUntil: future,
+      terms: 'Site installation',
+    });
+    expect(quote.status).toBe(201);
+    const quotationId = quote.body.data.quotations[quote.body.data.quotations.length - 1].id as string;
+    const accepted = await request(app).post(`/api/v1/marketplace/requests/${marketplaceRequest.body.data.id}/quotations/${quotationId}/accept`).set(auth(customer.token)).send({});
+    expect(accepted.status).toBe(200);
+    const job = await request(app).post('/api/v1/installation-operations/provider/jobs').set(auth(provider.token)).send({ quotationId });
+    expect(job.status).toBe(201);
+    expect(job.body.data.serviceAddress).toBe('Home Network Road');
+  });
+
+  it('10. Solar requests reuse canonical customer-owned locations', async () => {
+    const customer = await newCustomer();
+    const other = await newCustomer();
+    const provider = await newProvider('solar_installation', 'solar');
+    const foreignLocation = await pool.query<{ id: string }>(
+      `INSERT INTO saved_locations
+         (user_id, location_type, latitude, longitude, formatted_address, county, city, location_source)
+       VALUES ($1, 'personal_residential', -1.2, 36.8, 'Foreign Solar Address', 'Nairobi', 'Nairobi', 'text_entry')
+       RETURNING id`,
+      [other.id],
+    );
+    const forbidden = await request(app).post('/api/v1/marketplace/requests').set(auth(customer.token)).send({
+      categoryId: 'solar_installation',
+      description: 'Assess my residential solar installation',
+      details: { propertyUse: 'residential', jobType: 'new_installation', desiredCapacityKw: 5 },
+      savedLocationId: foreignLocation.rows[0]!.id,
+    });
+    expect(forbidden.status).toBe(403);
+
+    const ownLocation = await pool.query<{ id: string }>(
+      `INSERT INTO saved_locations
+         (user_id, location_type, latitude, longitude, formatted_address, county, city, location_source)
+       VALUES ($1, 'personal_residential', -1.31, 36.88, 'Solar Ridge Road', 'Kiambu', 'Ruiru', 'text_entry')
+       RETURNING id`,
+      [customer.id],
+    );
+    const created = await request(app).post('/api/v1/marketplace/requests').set(auth(customer.token)).send({
+      categoryId: 'solar_installation',
+      description: 'Assess my residential solar installation',
+      details: { propertyUse: 'residential', jobType: 'new_installation', desiredCapacityKw: 5 },
+      savedLocationId: ownLocation.rows[0]!.id,
+      serviceAddress: 'Forged address',
+    });
+    expect(created.status, JSON.stringify(created.body)).toBe(201);
+    expect(created.body.data.serviceAddress).toBe('Solar Ridge Road');
+    expect(created.body.data.serviceCounty).toBe('Kiambu');
+  });
+
+  it('11. equipment and amendment decisions are pending-only', async () => {
+    const customer = await newCustomer();
+    const provider = await newProvider('wifi_installation', 'networking');
+    const { quotationId } = await acceptedQuotation(customer, provider, 'wifi_installation', { propertyUse: 'residential', jobType: 'new_installation' });
+    const job = await request(app).post('/api/v1/installation-operations/provider/jobs').set(auth(provider.token)).send({ quotationId });
+    expect(job.status).toBe(201);
+    const jobId = job.body.data.id as string;
+
+    const equipment = await request(app).post(`/api/v1/installation-operations/provider/jobs/${jobId}/equipment`).set(auth(provider.token)).send({
+      description: 'Mesh router',
+      category: 'equipment',
+      quantity: 1,
+      proposedCost: 12000,
+    });
+    expect(equipment.status).toBe(201);
+    const equipmentId = equipment.body.data.equipment[equipment.body.data.equipment.length - 1].id as string;
+    const approved = await request(app).post(`/api/v1/installation-operations/jobs/${jobId}/equipment/${equipmentId}/decide`).set(auth(customer.token)).send({ decision: 'approve' });
+    expect(approved.status).toBe(200);
+    const repeated = await request(app).post(`/api/v1/installation-operations/jobs/${jobId}/equipment/${equipmentId}/decide`).set(auth(customer.token)).send({ decision: 'reject' });
+    expect(repeated.status).toBe(409);
+  });
+
+  it('12. TV and CCTV categories accept strict category-specific details', async () => {
+    const customer = await newCustomer();
+    const tv = await request(app).post('/api/v1/marketplace/requests').set(auth(customer.token)).send({
+      categoryId: 'tv_installation',
+      description: 'Mount two TVs in the living room',
+      details: {
+        tvQuantity: 2,
+        screenSizes: ['55 inch', '43 inch'],
+        installationType: 'wall_mount',
+        wallSurface: 'Concrete',
+        bracketAvailable: false,
+        cableConcealment: true,
+        preferredDate: '2026-12-20',
+      },
+      serviceCounty: 'Nairobi',
+    });
+    expect(tv.status, JSON.stringify(tv.body)).toBe(201);
+
+    const cctv = await request(app).post('/api/v1/marketplace/requests').set(auth(customer.token)).send({
+      categoryId: 'cctv_installation',
+      description: 'Install CCTV cameras around a residential property',
+      details: {
+        propertyUse: 'residential',
+        cameraQuantity: 6,
+        indoorOutdoors: 'both',
+        connectionType: 'wired',
+        coverageAreas: ['Gate', 'Parking', 'Back entrance'],
+        recorderStorage: '2TB',
+        preferredDate: '2026-12-22',
+      },
+      serviceCounty: 'Nairobi',
+    });
+    expect(cctv.status, JSON.stringify(cctv.body)).toBe(201);
+  });
+
+  it('13. accepted TV/CCTV requests create exactly one installation job', async () => {
+    for (const [categoryId, domain, details] of [
+      ['tv_installation', 'technical_installation', { tvQuantity: 1, installationType: 'wall_mount' }],
+      ['cctv_installation', 'technical_installation', { cameraQuantity: 4, indoorOutdoors: 'both', connectionType: 'wired' }],
+    ] as const) {
+      const customer = await newCustomer();
+      const provider = await newProvider(categoryId, domain);
+      const { quotationId } = await acceptedQuotation(customer, provider, categoryId, details);
+      const first = await request(app).post('/api/v1/installation-operations/provider/jobs').set(auth(provider.token)).send({ quotationId });
+      expect(first.status, JSON.stringify(first.body)).toBe(201);
+      const second = await request(app).post('/api/v1/installation-operations/provider/jobs').set(auth(provider.token)).send({ quotationId });
+      expect(second.status).toBe(201);
+      expect(second.body.data.id).toBe(first.body.data.id);
+    }
   });
 });

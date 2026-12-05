@@ -3,6 +3,11 @@ import 'package:dio/dio.dart';
 import 'package:get_keja_mobile/core/api/api_client.dart' show ApiConfig;
 import 'package:get_keja_mobile/core/errors/app_exceptions.dart';
 
+typedef ProviderDiscoveryResponse = ({
+  List<Map<String, dynamic>> providers,
+  bool hasMore,
+});
+
 class ProviderRemoteDataSource {
   ProviderRemoteDataSource(this._dio);
 
@@ -21,10 +26,18 @@ class ProviderRemoteDataSource {
       message = error.message!;
     }
     if (statusCode == 401) {
-      return UnauthorizedException(message, statusCode: statusCode, originalError: error);
+      return UnauthorizedException(
+        message,
+        statusCode: statusCode,
+        originalError: error,
+      );
     }
     if (statusCode == 403) {
-      return ForbiddenException(message, statusCode: statusCode, originalError: error);
+      return ForbiddenException(
+        message,
+        statusCode: statusCode,
+        originalError: error,
+      );
     }
     return ServerException(
       message: message,
@@ -55,9 +68,63 @@ class ProviderRemoteDataSource {
     }
   }
 
+  // Customer-facing provider discovery by exact catalogue category or legacy
+  // provider profile category, using coordinates or county/city.
+  Future<ProviderDiscoveryResponse> discoverProviders({
+    String? categoryId,
+    String? domain,
+    String? category,
+    double? latitude,
+    double? longitude,
+    String? county,
+    String? city,
+    String? search,
+    double? minRating,
+    String sortBy = 'recommended',
+    int offset = 0,
+    int limit = 20,
+  }) async {
+    try {
+      final response = await _dio.get<Map<String, dynamic>>(
+        '$_basePath/discovery',
+        queryParameters: <String, dynamic>{
+          if (categoryId != null) 'categoryId': categoryId,
+          if (domain != null) 'domain': domain,
+          if (category != null) 'category': category,
+          if (latitude != null) 'latitude': latitude,
+          if (longitude != null) 'longitude': longitude,
+          if (county != null && county.isNotEmpty) 'county': county,
+          if (city != null && city.isNotEmpty) 'city': city,
+          if (search != null && search.isNotEmpty) 'search': search,
+          if (minRating != null) 'minRating': minRating,
+          'sortBy': sortBy,
+          'offset': offset,
+          'limit': limit,
+        },
+      );
+      final data = response.data?['data'];
+      if (data is! List || data.any((item) => item is! Map<String, dynamic>)) {
+        throw ServerException(
+          message: 'Invalid response from server.',
+          statusCode: 500,
+          originalError: null,
+        );
+      }
+      final pagination = response.data?['pagination'];
+      return (
+        providers: data.cast<Map<String, dynamic>>(),
+        hasMore: pagination is Map && pagination['hasMore'] == true,
+      );
+    } on DioException catch (error) {
+      throw _mapError(error);
+    }
+  }
+
   Future<List<Map<String, dynamic>>> listProfiles() async {
     try {
-      final response = await _dio.get<Map<String, dynamic>>('$_basePath/profiles');
+      final response = await _dio.get<Map<String, dynamic>>(
+        '$_basePath/profiles',
+      );
       final data = response.data?['data'];
       if (data is! List) return <Map<String, dynamic>>[];
       return data.whereType<Map<String, dynamic>>().toList();
@@ -86,9 +153,72 @@ class ProviderRemoteDataSource {
     }
   }
 
+  Future<Map<String, dynamic>> getProfile(String profileId) async {
+    try {
+      final response = await _dio.get<Map<String, dynamic>>(
+        '$_basePath/profiles/$profileId',
+      );
+      final data = response.data?['data'];
+      if (data is! Map<String, dynamic>) {
+        throw ServerException(
+          message: 'Invalid profile response.',
+          statusCode: 500,
+          originalError: null,
+        );
+      }
+      return data;
+    } on DioException catch (error) {
+      throw _mapError(error);
+    }
+  }
+
+  Future<Map<String, dynamic>> updateProfile(
+    String profileId,
+    Map<String, dynamic> body,
+  ) async {
+    try {
+      final response = await _dio.patch<Map<String, dynamic>>(
+        '$_basePath/profiles/$profileId',
+        data: body,
+      );
+      final data = response.data?['data'];
+      if (data is! Map<String, dynamic>) {
+        throw ServerException(
+          message: 'Invalid profile response.',
+          statusCode: 500,
+          originalError: null,
+        );
+      }
+      return data;
+    } on DioException catch (error) {
+      throw _mapError(error);
+    }
+  }
+
+  Future<Map<String, dynamic>> submitProfile(String profileId) async {
+    try {
+      final response = await _dio.post<Map<String, dynamic>>(
+        '$_basePath/profiles/$profileId/submit',
+      );
+      final data = response.data?['data'];
+      if (data is! Map<String, dynamic>) {
+        throw ServerException(
+          message: 'Invalid profile response.',
+          statusCode: 500,
+          originalError: null,
+        );
+      }
+      return data;
+    } on DioException catch (error) {
+      throw _mapError(error);
+    }
+  }
+
   Future<List<Map<String, dynamic>>> listOrganizations() async {
     try {
-      final response = await _dio.get<Map<String, dynamic>>('$_basePath/organizations');
+      final response = await _dio.get<Map<String, dynamic>>(
+        '$_basePath/organizations',
+      );
       final data = response.data?['data'];
       if (data is! List) return <Map<String, dynamic>>[];
       return data.whereType<Map<String, dynamic>>().toList();
@@ -97,7 +227,9 @@ class ProviderRemoteDataSource {
     }
   }
 
-  Future<Map<String, dynamic>> createOrganization(Map<String, dynamic> body) async {
+  Future<Map<String, dynamic>> createOrganization(
+    Map<String, dynamic> body,
+  ) async {
     try {
       final response = await _dio.post<Map<String, dynamic>>(
         '$_basePath/organizations',
@@ -176,7 +308,35 @@ class ProviderRemoteDataSource {
     }
   }
 
-  Future<List<Map<String, dynamic>>> listOfferings({String? organizationId, String? domain, String? status}) async {
+  Future<Map<String, dynamic>> getEligibleCatalogue({
+    String? organizationId,
+  }) async {
+    try {
+      final response = await _dio.get<Map<String, dynamic>>(
+        '$_basePath/services/eligible-catalogue',
+        queryParameters: <String, dynamic>{
+          if (organizationId != null) 'organizationId': organizationId,
+        },
+      );
+      final data = response.data?['data'];
+      if (data is! Map<String, dynamic>) {
+        throw ServerException(
+          message: 'Invalid eligible catalogue response.',
+          statusCode: 500,
+          originalError: null,
+        );
+      }
+      return data;
+    } on DioException catch (error) {
+      throw _mapError(error);
+    }
+  }
+
+  Future<List<Map<String, dynamic>>> listOfferings({
+    String? organizationId,
+    String? domain,
+    String? status,
+  }) async {
     try {
       final response = await _dio.get<Map<String, dynamic>>(
         '$_basePath/services',
@@ -196,7 +356,10 @@ class ProviderRemoteDataSource {
 
   Future<Map<String, dynamic>> createOffering(Map<String, dynamic> body) async {
     try {
-      final response = await _dio.post<Map<String, dynamic>>('$_basePath/services', data: body);
+      final response = await _dio.post<Map<String, dynamic>>(
+        '$_basePath/services',
+        data: body,
+      );
       return _unwrapMap(response);
     } on DioException catch (error) {
       throw _mapError(error);
@@ -205,23 +368,35 @@ class ProviderRemoteDataSource {
 
   Future<Map<String, dynamic>> getOffering(String serviceId) async {
     try {
-      final response = await _dio.get<Map<String, dynamic>>('$_basePath/services/$serviceId');
+      final response = await _dio.get<Map<String, dynamic>>(
+        '$_basePath/services/$serviceId',
+      );
       return _unwrapMap(response);
     } on DioException catch (error) {
       throw _mapError(error);
     }
   }
 
-  Future<Map<String, dynamic>> updateOffering(String serviceId, Map<String, dynamic> body) async {
+  Future<Map<String, dynamic>> updateOffering(
+    String serviceId,
+    Map<String, dynamic> body,
+  ) async {
     try {
-      final response = await _dio.patch<Map<String, dynamic>>('$_basePath/services/$serviceId', data: body);
+      final response = await _dio.patch<Map<String, dynamic>>(
+        '$_basePath/services/$serviceId',
+        data: body,
+      );
       return _unwrapMap(response);
     } on DioException catch (error) {
       throw _mapError(error);
     }
   }
 
-  Future<Map<String, dynamic>> setOfferingStatus(String serviceId, String action, {Map<String, dynamic>? body}) async {
+  Future<Map<String, dynamic>> setOfferingStatus(
+    String serviceId,
+    String action, {
+    Map<String, dynamic>? body,
+  }) async {
     try {
       final response = await _dio.post<Map<String, dynamic>>(
         '$_basePath/services/$serviceId/$action',
@@ -235,7 +410,9 @@ class ProviderRemoteDataSource {
 
   Future<List<Map<String, dynamic>>> getCapabilities(String serviceId) async {
     try {
-      final response = await _dio.get<Map<String, dynamic>>('$_basePath/services/$serviceId/capabilities');
+      final response = await _dio.get<Map<String, dynamic>>(
+        '$_basePath/services/$serviceId/capabilities',
+      );
       final data = response.data?['data'];
       if (data is! List) return <Map<String, dynamic>>[];
       return data.whereType<Map<String, dynamic>>().toList();
@@ -244,7 +421,10 @@ class ProviderRemoteDataSource {
     }
   }
 
-  Future<List<Map<String, dynamic>>> replaceCapabilities(String serviceId, List<Map<String, dynamic>> caps) async {
+  Future<List<Map<String, dynamic>>> replaceCapabilities(
+    String serviceId,
+    List<Map<String, dynamic>> caps,
+  ) async {
     try {
       final response = await _dio.patch<Map<String, dynamic>>(
         '$_basePath/services/$serviceId/capabilities',
@@ -260,7 +440,9 @@ class ProviderRemoteDataSource {
 
   Future<Map<String, dynamic>?> getPricing(String serviceId) async {
     try {
-      final response = await _dio.get<Map<String, dynamic>>('$_basePath/services/$serviceId/pricing');
+      final response = await _dio.get<Map<String, dynamic>>(
+        '$_basePath/services/$serviceId/pricing',
+      );
       final data = response.data?['data'];
       return data is Map<String, dynamic> ? data : null;
     } on DioException catch (error) {
@@ -268,9 +450,15 @@ class ProviderRemoteDataSource {
     }
   }
 
-  Future<Map<String, dynamic>> setPricing(String serviceId, Map<String, dynamic> body) async {
+  Future<Map<String, dynamic>> setPricing(
+    String serviceId,
+    Map<String, dynamic> body,
+  ) async {
     try {
-      final response = await _dio.put<Map<String, dynamic>>('$_basePath/services/$serviceId/pricing', data: body);
+      final response = await _dio.put<Map<String, dynamic>>(
+        '$_basePath/services/$serviceId/pricing',
+        data: body,
+      );
       return _unwrapMap(response);
     } on DioException catch (error) {
       throw _mapError(error);
@@ -278,7 +466,9 @@ class ProviderRemoteDataSource {
   }
 
   // ---- Locations ----
-  Future<List<Map<String, dynamic>>> listLocations({String? organizationId}) async {
+  Future<List<Map<String, dynamic>>> listLocations({
+    String? organizationId,
+  }) async {
     try {
       final response = await _dio.get<Map<String, dynamic>>(
         '$_basePath/locations',
@@ -296,16 +486,25 @@ class ProviderRemoteDataSource {
 
   Future<Map<String, dynamic>> createLocation(Map<String, dynamic> body) async {
     try {
-      final response = await _dio.post<Map<String, dynamic>>('$_basePath/locations', data: body);
+      final response = await _dio.post<Map<String, dynamic>>(
+        '$_basePath/locations',
+        data: body,
+      );
       return _unwrapMap(response);
     } on DioException catch (error) {
       throw _mapError(error);
     }
   }
 
-  Future<Map<String, dynamic>> updateLocation(String locationId, Map<String, dynamic> body) async {
+  Future<Map<String, dynamic>> updateLocation(
+    String locationId,
+    Map<String, dynamic> body,
+  ) async {
     try {
-      final response = await _dio.patch<Map<String, dynamic>>('$_basePath/locations/$locationId', data: body);
+      final response = await _dio.patch<Map<String, dynamic>>(
+        '$_basePath/locations/$locationId',
+        data: body,
+      );
       return _unwrapMap(response);
     } on DioException catch (error) {
       throw _mapError(error);
@@ -322,7 +521,9 @@ class ProviderRemoteDataSource {
 
   Future<Map<String, dynamic>> setPrimaryLocation(String locationId) async {
     try {
-      final response = await _dio.post<Map<String, dynamic>>('$_basePath/locations/$locationId/set-primary');
+      final response = await _dio.post<Map<String, dynamic>>(
+        '$_basePath/locations/$locationId/set-primary',
+      );
       return _unwrapMap(response);
     } on DioException catch (error) {
       throw _mapError(error);
@@ -330,7 +531,10 @@ class ProviderRemoteDataSource {
   }
 
   // ---- Service areas ----
-  Future<List<Map<String, dynamic>>> listServiceAreas({String? profileId, String? offeringId}) async {
+  Future<List<Map<String, dynamic>>> listServiceAreas({
+    String? profileId,
+    String? offeringId,
+  }) async {
     try {
       final response = await _dio.get<Map<String, dynamic>>(
         '$_basePath/service-areas',
@@ -347,9 +551,14 @@ class ProviderRemoteDataSource {
     }
   }
 
-  Future<Map<String, dynamic>> createServiceArea(Map<String, dynamic> body) async {
+  Future<Map<String, dynamic>> createServiceArea(
+    Map<String, dynamic> body,
+  ) async {
     try {
-      final response = await _dio.post<Map<String, dynamic>>('$_basePath/service-areas', data: body);
+      final response = await _dio.post<Map<String, dynamic>>(
+        '$_basePath/service-areas',
+        data: body,
+      );
       return _unwrapMap(response);
     } on DioException catch (error) {
       throw _mapError(error);
@@ -365,7 +574,10 @@ class ProviderRemoteDataSource {
   }
 
   // ---- Availability ----
-  Future<List<Map<String, dynamic>>> getAvailability({String? profileId, String? offeringId}) async {
+  Future<List<Map<String, dynamic>>> getAvailability({
+    String? profileId,
+    String? offeringId,
+  }) async {
     try {
       final response = await _dio.get<Map<String, dynamic>>(
         '$_basePath/availability',
@@ -382,9 +594,14 @@ class ProviderRemoteDataSource {
     }
   }
 
-  Future<List<Map<String, dynamic>>> putAvailability(Map<String, dynamic> body) async {
+  Future<List<Map<String, dynamic>>> putAvailability(
+    Map<String, dynamic> body,
+  ) async {
     try {
-      final response = await _dio.put<Map<String, dynamic>>('$_basePath/availability', data: body);
+      final response = await _dio.put<Map<String, dynamic>>(
+        '$_basePath/availability',
+        data: body,
+      );
       final data = response.data?['data'];
       if (data is! List) return <Map<String, dynamic>>[];
       return data.whereType<Map<String, dynamic>>().toList();
@@ -393,7 +610,10 @@ class ProviderRemoteDataSource {
     }
   }
 
-  Future<List<Map<String, dynamic>>> listExceptions(String profileId, {String? offeringId}) async {
+  Future<List<Map<String, dynamic>>> listExceptions(
+    String profileId, {
+    String? offeringId,
+  }) async {
     try {
       final response = await _dio.get<Map<String, dynamic>>(
         '$_basePath/availability/exceptions',
@@ -410,9 +630,14 @@ class ProviderRemoteDataSource {
     }
   }
 
-  Future<Map<String, dynamic>> createException(Map<String, dynamic> body) async {
+  Future<Map<String, dynamic>> createException(
+    Map<String, dynamic> body,
+  ) async {
     try {
-      final response = await _dio.post<Map<String, dynamic>>('$_basePath/availability/exceptions', data: body);
+      final response = await _dio.post<Map<String, dynamic>>(
+        '$_basePath/availability/exceptions',
+        data: body,
+      );
       return _unwrapMap(response);
     } on DioException catch (error) {
       throw _mapError(error);

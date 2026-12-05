@@ -1,11 +1,13 @@
 library features.property_management.presentation.widgets.property_card;
 
 import 'package:flutter/material.dart';
+import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:get_keja_mobile/app/theme/design_system.dart';
 import 'package:get_keja_mobile/core/widgets/design_widgets.dart';
 import 'package:get_keja_mobile/features/property_management/domain/entities/property.dart';
+import 'package:get_keja_mobile/features/property_management/presentation/state/property_state.dart';
 
-class PropertyCard extends StatelessWidget {
+class PropertyCard extends ConsumerWidget {
   const PropertyCard({required this.property, required this.onTap, super.key});
 
   final Property property;
@@ -25,8 +27,13 @@ class PropertyCard extends StatelessWidget {
   }
 
   @override
-  Widget build(BuildContext context) {
+  Widget build(BuildContext context, WidgetRef ref) {
     final theme = Theme.of(context);
+    final media =
+        ref.watch(propertyCardMediaProvider(property.id)).asData?.value ??
+        const [];
+    final cover = media.where((item) => item.isImage).toList()
+      ..sort((a, b) => (b.cover ? 1 : 0).compareTo(a.cover ? 1 : 0));
 
     return AppCard(
       onTap: onTap,
@@ -35,17 +42,32 @@ class PropertyCard extends StatelessWidget {
         children: [
           Row(
             children: [
-              Container(
-                width: 48,
-                height: 48,
-                decoration: BoxDecoration(
-                  color: theme.colorScheme.primaryContainer,
-                  borderRadius: AppBorderRadius.mediumRadius,
-                ),
-                child: Icon(
-                  Icons.apartment_rounded,
-                  color: theme.colorScheme.onPrimaryContainer,
-                  size: 24,
+              ClipRRect(
+                borderRadius: AppBorderRadius.mediumRadius,
+                child: SizedBox(
+                  width: 76,
+                  height: 76,
+                  child: cover.isEmpty
+                      ? ColoredBox(
+                          color: AppColors.brandTint,
+                          child: Icon(
+                            Icons.apartment_rounded,
+                            color: theme.colorScheme.onPrimaryContainer,
+                            size: 28,
+                          ),
+                        )
+                      : Image.network(
+                          cover.first.url,
+                          fit: BoxFit.cover,
+                          errorBuilder: (_, __, ___) => ColoredBox(
+                            color: AppColors.brandTint,
+                            child: Icon(
+                              Icons.apartment_rounded,
+                              color: theme.colorScheme.onPrimaryContainer,
+                              size: 28,
+                            ),
+                          ),
+                        ),
                 ),
               ),
               const SizedBox(width: 12),

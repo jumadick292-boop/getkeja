@@ -6,12 +6,14 @@ on:
       - main
     paths:
       - "Mobile/**"
+      - "server/**"
       - ".github/workflows/mobile-ci.yml"
   pull_request:
     branches:
       - main
     paths:
       - "Mobile/**"
+      - "server/**"
       - ".github/workflows/mobile-ci.yml"
 
 permissions:
@@ -25,6 +27,29 @@ jobs:
   validate:
     name: Analyze, test and build Android app
     runs-on: ubuntu-latest
+    services:
+      postgres:
+        image: postgres:16-alpine
+        env:
+          POSTGRES_USER: getkeja_ci
+          POSTGRES_PASSWORD: getkeja_ci_test_only
+          POSTGRES_DB: getkeja_ci
+        ports:
+          - 5432
+        options: >-
+          --health-cmd "pg_isready -U getkeja_ci -d getkeja_ci"
+          --health-interval 10s
+          --health-timeout 5s
+          --health-retries 5
+      redis:
+        image: redis:7-alpine
+        ports:
+          - 6379
+        options: >-
+          --health-cmd "redis-cli ping"
+          --health-interval 10s
+          --health-timeout 5s
+          --health-retries 5
     defaults:
       run:
         working-directory: Mobile
@@ -39,12 +64,69 @@ jobs:
           distribution: temurin
           java-version: "17"
 
+      - name: Set up Node.js
+        uses: actions/setup-node@v5
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: server/package-lock.json
+
       - name: Set up Flutter
         uses: subosito/flutter-action@v2
         with:
           flutter-version: "3.50.0"
           channel: stable
           cache: true
+
+      - name: Install backend dependencies
+        working-directory: server
+        run: npm ci
+
+      - name: Configure isolated test services
+        env:
+          POSTGRES_PORT: ${{ job.services.postgres.ports[5432] }}
+          REDIS_PORT: ${{ job.services.redis.ports[6379] }}
+        run: |
+          {
+            echo "DATABASE_URL=postgresql://getkeja_ci:getkeja_ci_test_only@127.0.0.1:${POSTGRES_PORT}/getkeja_ci"
+            echo "TEST_DATABASE_URL=postgresql://getkeja_ci:getkeja_ci_test_only@127.0.0.1:${POSTGRES_PORT}/getkeja_ci"
+            echo "TEST_DATABASE_ISOLATED=true"
+            echo "MIGRATION_TARGET_KIND=disposable-test"
+            echo "MIGRATION_TARGET_CONFIRM=127.0.0.1:${POSTGRES_PORT}/getkeja_ci"
+            echo "TEST_REDIS_URL=redis://127.0.0.1:${REDIS_PORT}/0"
+            echo "TEST_REDIS_ISOLATED=true"
+            echo "TEST_REDIS_NAMESPACE=mobile-ci-${GITHUB_RUN_ID}-${GITHUB_RUN_ATTEMPT}"
+          } >> "$GITHUB_ENV"
+
+      - name: Apply migrations to disposable test database
+        working-directory: server
+        run: npm run migrate
+
+      - name: Build backend for live-auth tests
+        working-directory: server
+        env:
+          NODE_OPTIONS: --max-old-space-size=4096
+        run: npm run build
+
+      - name: Start disposable test API
+        working-directory: server
+        env:
+          NODE_ENV: test
+          PORT: "4000"
+          LOG_LEVEL: silent
+          COOKIE_SECRET: ci-only-cookie-secret-for-disposable-tests
+          CSRF_SECRET: ci-only-csrf-secret-for-disposable-tests
+        run: |
+          npm start > "$RUNNER_TEMP/getkeja-mobile-api.log" 2>&1 &
+          echo "$!" > "$RUNNER_TEMP/getkeja-mobile-api.pid"
+          for attempt in $(seq 1 60); do
+            if curl --fail --silent http://127.0.0.1:4000/ready >/dev/null; then
+              exit 0
+            fi
+            sleep 2
+          done
+          echo "Disposable backend did not become ready; inspect the runner temporary log."
+          exit 1
 
       - name: Install dependencies
         run: flutter pub get
@@ -54,6 +136,8 @@ jobs:
         run: flutter analyze --no-fatal-infos
 
       - name: Test with coverage
+        env:
+          NODE_ENV: test
         run: flutter test --coverage --dart-define=API_BASE_URL=http://127.0.0.1:4000
 
       - name: Build debug APK
@@ -72,3 +156,14 @@ jobs:
           name: get-keja-mobile-coverage
           path: Mobile/coverage/lcov.info
           retention-days: 14
+
+      - name: Stop disposable test API
+        if: always()
+        run: |
+          pid_file="$RUNNER_TEMP/getkeja-mobile-api.pid"
+          if [ -f "$pid_file" ]; then
+            backend_pid="$(cat "$pid_file")"
+            if kill -0 "$backend_pid" 2>/dev/null; then
+              kill "$backend_pid"
+            fi
+          fi

@@ -2,10 +2,34 @@ import type { Request, Response, NextFunction } from 'express';
 import * as repo from './auth.repository.js';
 import { ForbiddenError, NotFoundError, ConflictError } from '../../shared/errors.js';
 import * as authz from './authorization.service.js';
+import * as authSchema from './auth.schema.js';
 
 function getParamValue(req: Request, param: string): string | undefined {
   const value = req.params[param];
   return Array.isArray(value) ? value[0] : value;
+}
+
+async function auditAdminMutation(
+  req: Request,
+  userId: string,
+  action: string,
+  permission: string,
+  resourceType: string,
+  resourceId: string | null,
+  metadata: Record<string, unknown>,
+): Promise<void> {
+  await repo.createAuthorizationAuditEvent({
+    userId,
+    sessionId: req.session?.id ?? null,
+    action,
+    resourceType,
+    resourceId,
+    permission,
+    allowed: true,
+    ipAddress: null,
+    userAgent: null,
+    metadata,
+  });
 }
 
 export async function getRoles(
@@ -53,6 +77,7 @@ export async function createRole(
     }
 
     const role = await repo.createRole({ id, name, description, isSystem, isPubliclyAssignable });
+    await auditAdminMutation(req, userId, 'role_created', 'admin.roles.manage', 'role', null, { roleId: id, isSystem: Boolean(isSystem) });
     res.status(201).json({ role });
   } catch (error) {
     next(error);
@@ -91,6 +116,7 @@ export async function updateRole(
       throw new NotFoundError('Role not found');
     }
 
+    await auditAdminMutation(req, userId, 'role_updated', 'admin.roles.manage', 'role', null, { roleId, changes: req.body });
     res.json({ role: updated });
   } catch (error) {
     next(error);
@@ -123,17 +149,18 @@ export async function deleteRole(
 
     const isSuperAdmin = await authz.hasPlatformRole(userId, 'super_admin');
     if (!isSuperAdmin) {
-      // Check if role is assigned to any users
-      const assignments = await repo.getRoleAssignmentsByOrganization(''); // We need a different check
-      // For now, just prevent deletion if not super_admin
+      // Role deletion is reserved for super administrators.
       throw new ForbiddenError('Only super administrators can delete roles');
     }
 
+    const affectedUserIds = await repo.getUserIdsWithActiveRoleAssignments(roleId);
     const deleted = await repo.deleteRole(roleId);
     if (!deleted) {
       throw new NotFoundError('Role not found');
     }
 
+    await Promise.all(affectedUserIds.map((affectedUserId) => authz.invalidateUserPermissionCache(affectedUserId)));
+    await auditAdminMutation(req, userId, 'role_deleted', 'admin.roles.manage', 'role', null, { roleId });
     res.json({ success: true });
   } catch (error) {
     next(error);
@@ -171,6 +198,8 @@ export async function createPermission(
     }
 
     const permission = await repo.createPermission({ id, name, description, category, isSystem });
+    await authz.invalidateRolePermissionCache('super_admin');
+    await auditAdminMutation(req, userId, 'permission_created', 'admin.permissions.manage', 'permission', null, { permissionId: id, category });
     res.status(201).json({ permission });
   } catch (error) {
     next(error);
@@ -229,13 +258,17 @@ export async function assignPermissionToRole(
       throw new NotFoundError('Permission not found');
     }
 
-    // Prevent assigning system permissions to non-system roles unless super_admin
     const isSuperAdmin = await authz.hasPlatformRole(userId, 'super_admin');
+    if (role.isSystem && !isSuperAdmin) {
+      throw new ForbiddenError('Only super administrators can modify system role permissions');
+    }
     if (permission.isSystem && !role.isSystem && !isSuperAdmin) {
       throw new ForbiddenError('Cannot assign system permissions to non-system roles');
     }
 
     await repo.assignPermissionToRole(roleId, permissionId);
+    await authz.invalidateRolePermissionCache(roleId);
+    await auditAdminMutation(req, userId, 'permission_assigned_to_role', 'admin.permissions.manage', 'role', null, { roleId, permissionId });
     res.json({ success: true });
   } catch (error) {
     next(error);
@@ -269,6 +302,8 @@ export async function removePermissionFromRole(
     }
 
     await repo.removePermissionFromRole(roleId, permissionId);
+    await authz.invalidateRolePermissionCache(roleId);
+    await auditAdminMutation(req, userId, 'permission_removed_from_role', 'admin.permissions.manage', 'role', null, { roleId, permissionId });
     res.json({ success: true });
   } catch (error) {
     next(error);
@@ -312,6 +347,8 @@ export async function setRolePermissions(
     }
 
     await repo.setRolePermissions(roleId, permissionIds);
+    await authz.invalidateRolePermissionCache(roleId);
+    await auditAdminMutation(req, userId, 'role_permissions_replaced', 'admin.permissions.manage', 'role', null, { roleId, permissionIds });
     res.json({ success: true });
   } catch (error) {
     next(error);
@@ -363,6 +400,16 @@ export async function assignRoleToUser(
       resourceId,
       assignedBy: userId,
       expiresAt: expiresAt ? new Date(expiresAt) : null,
+    }, {
+      actorId: userId,
+      sessionId: req.session?.id ?? null,
+      action: 'role_assigned_to_user',
+      metadata: {
+        targetUserId,
+        roleId,
+        scope: scope || 'global',
+        organizationId: organizationId ?? null,
+      },
     });
 
     await authz.invalidateUserPermissionCache(targetUserId);
@@ -408,7 +455,21 @@ export async function removeRoleFromUser(
       throw new ForbiddenError('Only super administrators can remove system roles');
     }
 
-    await repo.revokeRoleAssignment(assignmentId, userId, 'Removed by administrator');
+    const revoked = await repo.revokeRoleAssignment(assignmentId, userId, 'Removed by administrator', {
+      actorId: userId,
+      sessionId: req.session?.id ?? null,
+      action: 'role_removed_from_user',
+      metadata: {
+        targetUserId,
+        roleId: assignment.roleId,
+        scope: assignment.scope,
+        organizationId: assignment.organizationId,
+      },
+    });
+    if (!revoked) {
+      throw new ConflictError('Role assignment has already been revoked');
+    }
+
     await authz.invalidateUserPermissionCache(targetUserId);
 
     res.json({ success: true });
@@ -430,21 +491,12 @@ export async function getAuthorizationAudit(
       throw new ForbiddenError('Insufficient permissions to view audit logs');
     }
 
-    const filters = {
-      userId: req.query.userId as string,
-      sessionId: req.query.sessionId as string,
-      decision: req.query.decision as 'allow' | 'deny',
-      permissionId: req.query.permissionId as string,
-      resourceType: req.query.resourceType as string,
-      resourceId: req.query.resourceId as string,
-      organizationId: req.query.organizationId as string,
-      fromDate: req.query.fromDate ? new Date(req.query.fromDate as string) : undefined,
-      toDate: req.query.toDate ? new Date(req.query.toDate as string) : undefined,
-      limit: req.query.limit ? parseInt(req.query.limit as string, 10) : 50,
-      offset: req.query.offset ? parseInt(req.query.offset as string, 10) : 0,
-    };
-
-    const events = await repo.getAuthorizationAuditEvents(filters);
+    const filters = authSchema.auditQuerySchema.parse(req.query);
+    const events = await repo.getAuthorizationAuditEvents({
+      ...filters,
+      fromDate: filters.fromDate ? new Date(filters.fromDate) : undefined,
+      toDate: filters.toDate ? new Date(filters.toDate) : undefined,
+    });
     res.json({ events });
   } catch (error) {
     next(error);

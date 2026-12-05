@@ -93,3 +93,23 @@ final maintenanceProvider =
 
 final maintenanceSubmitStateProvider =
     StateProvider<MaintenanceSubmitState>((ref) => const MaintenanceSubmitState());
+
+final landlordMaintenanceProvider =
+    FutureProvider.family<List<Map<String, dynamic>>, Map<String, String?>>(
+  (ref, filters) {
+    final data = ref.watch(maintenanceRemoteDataSourceProvider);
+    return data.getLandlordIssues(
+      propertyId: filters['propertyId'],
+      unitId: filters['unitId'],
+      status: filters['status'],
+      priority: filters['priority'],
+      dateFrom: filters['dateFrom'],
+      dateTo: filters['dateTo'],
+    );
+  },
+);
+
+final landlordMaintenanceDetailProvider =
+    FutureProvider.family<Map<String, dynamic>, String>((ref, issueId) {
+  return ref.watch(maintenanceRemoteDataSourceProvider).getLandlordIssueDetail(issueId);
+});

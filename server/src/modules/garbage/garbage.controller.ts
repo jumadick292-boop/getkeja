@@ -25,6 +25,12 @@ function str(value: unknown): string | undefined {
   return typeof value === 'string' && value.length > 0 ? value : undefined;
 }
 
+function organizationId(req: AuthenticatedRequest): string | null {
+  const header = req.headers['x-organization-id'];
+  if (typeof header === 'string' && header.length > 0) return header;
+  return str(req.query.organizationId) ?? null;
+}
+
 // ---- Customer ----
 export async function listCustomerJobs(req: AuthenticatedRequest, res: Response) {
   const userId = assertAuth(req);
@@ -74,8 +80,7 @@ export async function getAgreementOccurrences(req: AuthenticatedRequest, res: Re
 // ---- Provider ----
 export async function createJob(req: AuthenticatedRequest, res: Response) {
   const userId = assertAuth(req);
-  const organizationId = str(req.query.organizationId);
-  res.status(201).json({ success: true, data: await service.createJobFromQuotation(userId, req.body as CreateGarbageJobInput, organizationId ?? null) });
+  res.status(201).json({ success: true, data: await service.createJobFromQuotation(userId, req.body as CreateGarbageJobInput, organizationId(req)) });
 }
 
 export async function listProviderJobs(req: AuthenticatedRequest, res: Response) {
@@ -83,7 +88,7 @@ export async function listProviderJobs(req: AuthenticatedRequest, res: Response)
   const q = req.query as unknown as { status?: GarbageCollectionStatus; organizationId?: string; limit: number; offset: number };
   const result = await service.listProviderJobs(userId, {
     status: q.status,
-    organizationId: str(q.organizationId),
+    organizationId: organizationId(req) ?? undefined,
     limit: q.limit,
     offset: q.offset,
   });
@@ -92,77 +97,66 @@ export async function listProviderJobs(req: AuthenticatedRequest, res: Response)
 
 export async function getProviderJob(req: AuthenticatedRequest, res: Response) {
   const userId = assertAuth(req);
-  const organizationId = str(req.query.organizationId);
-  res.json({ success: true, data: await service.getProviderJob(userId, req.params.jobId as string, organizationId ?? null) });
+  res.json({ success: true, data: await service.getProviderJob(userId, req.params.jobId as string, organizationId(req)) });
 }
 
 export async function updateProgress(req: AuthenticatedRequest, res: Response) {
   const userId = assertAuth(req);
-  const organizationId = str(req.query.organizationId);
-  res.json({ success: true, data: await service.updateProgress(userId, req.params.jobId as string, req.body as GarbageProgressInput, organizationId ?? null) });
+  res.json({ success: true, data: await service.updateProgress(userId, req.params.jobId as string, req.body as GarbageProgressInput, organizationId(req)) });
 }
 
 export async function markMissed(req: AuthenticatedRequest, res: Response) {
   const userId = assertAuth(req);
-  const organizationId = str(req.query.organizationId);
   const body = req.body as { reason: string };
-  res.json({ success: true, data: await service.markMissed(userId, req.params.jobId as string, body.reason, organizationId ?? null) });
+  res.json({ success: true, data: await service.markMissed(userId, req.params.jobId as string, body.reason, organizationId(req)) });
 }
 
 export async function failJob(req: AuthenticatedRequest, res: Response) {
   const userId = assertAuth(req);
-  const organizationId = str(req.query.organizationId);
   const body = req.body as { reason: string };
-  res.json({ success: true, data: await service.failJob(userId, req.params.jobId as string, body.reason, organizationId ?? null) });
+  res.json({ success: true, data: await service.failJob(userId, req.params.jobId as string, body.reason, organizationId(req)) });
 }
 
 export async function providerCancelJob(req: AuthenticatedRequest, res: Response) {
   const userId = assertAuth(req);
   const body = req.body as { reason: string };
-  res.json({ success: true, data: await service.cancelJob(userId, req.params.jobId as string, body.reason) });
+  res.json({ success: true, data: await service.cancelJob(userId, req.params.jobId as string, body.reason, organizationId(req)) });
 }
 
 export async function assignStaff(req: AuthenticatedRequest, res: Response) {
   const userId = assertAuth(req);
-  const organizationId = str(req.query.organizationId);
   const body = req.body as { userId: string; label?: string };
-  res.json({ success: true, data: await service.assignStaff(userId, req.params.jobId as string, body, organizationId ?? null) });
+  res.json({ success: true, data: await service.assignStaff(userId, req.params.jobId as string, body, organizationId(req)) });
 }
 
 export async function updateChecklist(req: AuthenticatedRequest, res: Response) {
   const userId = assertAuth(req);
-  const organizationId = str(req.query.organizationId);
   const body = req.body as { items: Record<string, boolean> };
-  res.json({ success: true, data: await service.updateChecklist(userId, req.params.jobId as string, body.items, organizationId ?? null) });
+  res.json({ success: true, data: await service.updateChecklist(userId, req.params.jobId as string, body.items, organizationId(req)) });
 }
 
 export async function reschedule(req: AuthenticatedRequest, res: Response) {
   const userId = assertAuth(req);
-  const organizationId = str(req.query.organizationId);
-  res.json({ success: true, data: await service.reschedule(userId, req.params.jobId as string, req.body as { scheduledDate: string; windowStart?: string | null; windowEnd?: string | null; reason?: string }, organizationId ?? null) });
+  res.json({ success: true, data: await service.reschedule(userId, req.params.jobId as string, req.body as { scheduledDate: string; windowStart?: string | null; windowEnd?: string | null; reason?: string }, organizationId(req)) });
 }
 
 export async function submitCompletion(req: AuthenticatedRequest, res: Response) {
   const userId = assertAuth(req);
-  const organizationId = str(req.query.organizationId);
-  res.json({ success: true, data: await service.submitCompletion(userId, req.params.jobId as string, req.body as GarbageCompletionInput, organizationId ?? null) });
+  res.json({ success: true, data: await service.submitCompletion(userId, req.params.jobId as string, req.body as GarbageCompletionInput, organizationId(req)) });
 }
 
 export async function proposeAgreement(req: AuthenticatedRequest, res: Response) {
   const userId = assertAuth(req);
-  const organizationId = str(req.query.organizationId);
-  res.status(201).json({ success: true, data: await service.proposeAgreement(userId, req.body as CreateGarbageAgreementInput, organizationId ?? null) });
+  res.status(201).json({ success: true, data: await service.proposeAgreement(userId, req.body as CreateGarbageAgreementInput, organizationId(req)) });
 }
 
 export async function listProviderAgreements(req: AuthenticatedRequest, res: Response) {
   const userId = assertAuth(req);
-  const organizationId = str(req.query.organizationId);
-  res.json({ success: true, data: await service.listProviderAgreements(userId, organizationId ?? null) });
+  res.json({ success: true, data: await service.listProviderAgreements(userId, organizationId(req)) });
 }
 
 export async function setAgreementStatus(req: AuthenticatedRequest, res: Response) {
   const userId = assertAuth(req);
-  const organizationId = str(req.query.organizationId);
   const body = req.body as { status: 'suspended' | 'active' | 'cancelled' | 'completed' };
-  res.json({ success: true, data: await service.setAgreementStatus(userId, req.params.agreementId as string, body.status, organizationId ?? null) });
+  res.json({ success: true, data: await service.setAgreementStatus(userId, req.params.agreementId as string, body.status, organizationId(req)) });
 }

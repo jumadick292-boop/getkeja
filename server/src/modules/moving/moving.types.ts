@@ -5,13 +5,146 @@ export type MovingJobStatus =
   | 'awaiting_customer_details'
   | 'preparation'
   | 'ready_for_move'
+  | 'heading_to_pickup'
+  | 'arrived_at_pickup'
+  | 'loading'
   | 'in_progress'
+  | 'en_route_to_destination'
   | 'arrived_at_destination'
   | 'unloading'
   | 'awaiting_customer_confirmation'
   | 'completed'
   | 'cancelled'
   | 'failed';
+
+export type MovingVehicleStatus = 'available' | 'on_job' | 'maintenance' | 'off_duty';
+
+export type MovingDriverStatus = 'available' | 'on_job' | 'off_duty';
+
+export type MovingDriverVerification = 'draft' | 'submitted' | 'approved' | 'rejected';
+
+export type MovingDriverAccountStatus =
+  | 'uninvited'
+  | 'invited'
+  | 'pending_activation'
+  | 'active'
+  | 'suspended'
+  | 'revoked';
+
+export type MovingDriverAvailability = 'available' | 'unavailable' | 'busy' | 'suspended';
+
+export type MovingDriverDocumentStatus =
+  | 'uploaded'
+  | 'under_review'
+  | 'approved'
+  | 'rejected'
+  | 'replacement_uploaded'
+  | 'deleted';
+
+export interface MovingDriverDocument {
+  id: string;
+  movingDriverId: string;
+  providerProfileId: string;
+  documentType: string;
+  storageKey: string;
+  originalFileName: string | null;
+  mimeType: string | null;
+  byteSize: number;
+  sha256: string | null;
+  status: MovingDriverDocumentStatus;
+  version: number;
+  supersedesId: string | null;
+  expiresAt: string | null;
+  rejectionReason: string | null;
+  uploadedBy: string;
+  reviewedBy: string | null;
+  reviewedAt: string | null;
+  createdAt: Date;
+  updatedAt: Date;
+}
+
+export interface MovingDriverAvailabilityHistoryEntry {
+  id: string;
+  movingDriverId: string;
+  previous: MovingDriverAvailability | null;
+  new: MovingDriverAvailability;
+  changedBy: string | null;
+  reason: string | null;
+  createdAt: Date;
+}
+
+export interface MovingVehicle {
+  id: string;
+  providerProfileId: string;
+  organisationId: string | null;
+  registrationNumber: string;
+  vehicleType: string;
+  photoUrl: string | null;
+  capacityKg: number | null;
+  capacityVolumeCbm: string | null;
+  status: MovingVehicleStatus;
+  isActive: boolean;
+  createdAt: Date;
+  updatedAt: Date;
+}
+
+export interface MovingDriver {
+  id: string;
+  providerProfileId: string;
+  organisationId: string | null;
+  userId: string | null;
+  fullName: string;
+  phone: string | null;
+  photoUrl: string | null;
+  status: MovingDriverStatus;
+  verificationStatus: MovingDriverVerification;
+  verificationReason: string | null;
+  availability: MovingDriverAvailability;
+  availabilityReason: string | null;
+  isActive: boolean;
+  email: string | null;
+  driverCode: string | null;
+  accountStatus: MovingDriverAccountStatus;
+  invitationExpiresAt: string | null;
+  invitationAcceptedAt: string | null;
+  invitationDeliveryStatus: string;
+  invitationDeliveryError: string | null;
+  mustChangePassword: boolean;
+  tempPasswordExpiresAt: string | null;
+  passwordChangedAt: string | null;
+  suspendedAt: string | null;
+  revokedAt: string | null;
+  createdAt: Date;
+  updatedAt: Date;
+}
+
+export interface MovingJobAssignment {
+  id: string;
+  movingJobId: string;
+  driverId: string;
+  vehicleId: string;
+  driverName: string | null;
+  driverPhone: string | null;
+  driverPhotoUrl: string | null;
+  vehicleRegistration: string | null;
+  vehicleType: string | null;
+  vehiclePhotoUrl: string | null;
+  assignedBy: string;
+  isActive: boolean;
+  createdAt: Date;
+  revokedAt: string | null;
+}
+
+export interface MovingJobLocation {
+  movingJobId: string;
+  driverId: string;
+  latitude: number;
+  longitude: number;
+  accuracyMeters: number | null;
+  speedMps: number | null;
+  heading: number | null;
+  recordedAt: string;
+}
 
 export type MovingAssessmentStatus =
   | 'requested'
@@ -159,6 +292,17 @@ export interface MovingJobAttachment {
   createdAt: Date;
 }
 
+export interface MovingJobPartyContact {
+  name: string | null;
+  phone: string | null;
+  email: string | null;
+}
+
+export interface MovingJobCoordinate {
+  latitude: number;
+  longitude: number;
+}
+
 export interface MovingJobDetail extends MovingJob {
   history: MovingJobHistoryEntry[];
   staff: MovingJobStaffAssignment[];
@@ -166,4 +310,10 @@ export interface MovingJobDetail extends MovingJob {
   scheduleChanges: MovingJobScheduleChange[];
   amendments: MovingJobAmendment[];
   attachments: MovingJobAttachment[];
+  assignment: MovingJobAssignment | null;
+  latestLocation: MovingJobLocation | null;
+  customer: MovingJobPartyContact | null;
+  provider: MovingJobPartyContact | null;
+  originCoordinates: MovingJobCoordinate | null;
+  destinationCoordinates: MovingJobCoordinate | null;
 }

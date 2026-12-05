@@ -149,6 +149,44 @@ class TenancyListResponse {
   }
 }
 
+class LandlordTenantModel {
+  LandlordTenantModel({
+    required this.id,
+    required this.userId,
+    required this.propertyId,
+    this.unitId,
+    this.tenancyId,
+    required this.fullName,
+    this.email,
+    this.phone,
+    required this.status,
+  });
+
+  final String id;
+  final String userId;
+  final String propertyId;
+  final String? unitId;
+  final String? tenancyId;
+  final String fullName;
+  final String? email;
+  final String? phone;
+  final String status;
+
+  factory LandlordTenantModel.fromJson(Map<String, dynamic> json) {
+    return LandlordTenantModel(
+      id: json['id'] as String,
+      userId: json['userId'] as String? ?? '',
+      propertyId: json['propertyId'] as String,
+      unitId: json['unitId'] as String?,
+      tenancyId: json['tenancyId'] as String?,
+      fullName: json['fullName'] as String? ?? '',
+      email: json['email'] as String?,
+      phone: json['phone'] as String?,
+      status: json['status'] as String? ?? 'unknown',
+    );
+  }
+}
+
 class TenancyDetailResponse {
   TenancyDetailResponse({
     required this.tenancy,

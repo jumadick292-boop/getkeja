@@ -3,12 +3,24 @@
 export type ProviderCategory =
   | 'moving_service_provider'
   | 'garbage_collection_provider'
-  | 'laundry_service_provider';
+  | 'laundry_service_provider'
+  | 'cleaning_service_provider'
+  | 'network_service_provider'
+  | 'solar_service_provider'
+  | 'finishing_service_provider'
+  | 'technical_installation_service_provider'
+  | 'pest_control_service_provider';
 
 export const PROVIDER_CATEGORIES: ProviderCategory[] = [
   'moving_service_provider',
   'garbage_collection_provider',
   'laundry_service_provider',
+  'cleaning_service_provider',
+  'network_service_provider',
+  'solar_service_provider',
+  'finishing_service_provider',
+  'technical_installation_service_provider',
+  'pest_control_service_provider',
 ];
 
 // Resolved provider context for an authenticated user. Derived from owned
@@ -34,7 +46,7 @@ export interface ProviderContext {
   isProvider: boolean;
 }
 
-// Normalized inbox/detail row across the three domains.
+// Normalized inbox/detail row across legacy provider request domains.
 export interface ProviderRequestRow {
   id: string;
   serviceType: 'moving' | 'garbage' | 'laundry';

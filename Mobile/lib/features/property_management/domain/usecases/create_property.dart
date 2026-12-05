@@ -18,6 +18,17 @@ class CreateProperty {
     String? country,
     int? totalUnits,
     String? status,
+    double? latitude,
+    double? longitude,
+    String? listingIntent,
+    String? marketCategory,
+    String? propertyTypeKey,
+    String? intendedAudience,
+    Map<String, dynamic>? residentialDetails,
+    Map<String, dynamic>? commercialDetails,
+    Map<String, dynamic>? studentDetails,
+    Map<String, dynamic>? shortStayDetails,
+    Map<String, dynamic>? landDetails,
   }) {
     return _repository.createProperty(
       title: title,
@@ -29,6 +40,17 @@ class CreateProperty {
       country: country,
       totalUnits: totalUnits,
       status: status,
+      latitude: latitude,
+      longitude: longitude,
+      listingIntent: listingIntent,
+      marketCategory: marketCategory,
+      propertyTypeKey: propertyTypeKey,
+      intendedAudience: intendedAudience,
+      residentialDetails: residentialDetails,
+      commercialDetails: commercialDetails,
+      studentDetails: studentDetails,
+      shortStayDetails: shortStayDetails,
+      landDetails: landDetails,
     );
   }
 }

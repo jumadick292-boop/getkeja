@@ -3,7 +3,9 @@ library features.property_management.presentation.widgets.listing_card;
 import 'package:flutter/material.dart';
 import 'package:get_keja_mobile/app/theme/design_system.dart';
 import 'package:get_keja_mobile/core/widgets/design_widgets.dart';
+import 'package:get_keja_mobile/l10n/generated/app_localizations.dart';
 import 'package:get_keja_mobile/features/property_management/domain/entities/property.dart';
+import 'package:get_keja_mobile/features/property_management/presentation/widgets/listing_status_labels.dart';
 
 class ListingCard extends StatelessWidget {
   const ListingCard({required this.listing, this.onTap, super.key});
@@ -20,20 +22,22 @@ class ListingCard extends StatelessWidget {
       case 'withdrawn':
       case 'archived':
         return AppColors.inactive;
+      case 'rejected':
+        return AppColors.error;
+      case 'pending_review':
+        return AppColors.warning;
       default:
         return AppColors.pending;
     }
   }
 
-  String get _rentLabel {
-    final rent = listing.rentAmount;
-    if (rent == null) return 'Rent not set';
-    return 'KES ${rent.toStringAsFixed(0)}/mo';
-  }
-
   @override
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
+    final l10n = AppLocalizations.of(context)!;
+    final rentLabel = listing.rentAmount == null
+        ? l10n.rentNotSet
+        : l10n.perMonthKes(listing.rentAmount!.toStringAsFixed(0));
 
     return AppCard(
       onTap: onTap,
@@ -70,14 +74,16 @@ class ListingCard extends StatelessWidget {
                         ),
                       ),
                     ),
-                    _Badge(label: listing.status, color: _statusColor),
+                    _Badge(
+                        label: listingStatusLabel(l10n, listing.status),
+                        color: _statusColor),
                   ],
                 ),
                 const SizedBox(height: 3),
                 Row(
                   children: [
                     Text(
-                      _rentLabel,
+                      rentLabel,
                       style: AppTypography.bodySmall.copyWith(
                         color: AppColors.navy,
                         fontWeight: FontWeight.w600,
@@ -86,7 +92,7 @@ class ListingCard extends StatelessWidget {
                     if (listing.furnished) ...[
                       const SizedBox(width: 8),
                       Text(
-                        '· Furnished',
+                        '· ${l10n.furnished}',
                         style: AppTypography.bodySmall.copyWith(
                           color: theme.colorScheme.onSurfaceVariant,
                         ),

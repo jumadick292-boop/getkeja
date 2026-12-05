@@ -12,6 +12,10 @@ class HouseSeekerRepositoryImpl implements HouseSeekerRepository {
     String? q,
     String? city,
     String? county,
+    String? neighbourhood,
+    String? intent,
+    String? marketCategory,
+    String? intendedAudience,
     String? propertyType,
     num? rentMin,
     num? rentMax,
@@ -19,6 +23,17 @@ class HouseSeekerRepositoryImpl implements HouseSeekerRepository {
     int? bathrooms,
     String? furnished,
     String? amenities,
+    num? floorAreaMin,
+    num? landAreaMin,
+    num? landAreaMax,
+    String? landAreaUnit,
+    num? floorAreaMax,
+    int? maxGuestsMin,
+    int? maxGuestsMax,
+    int? minAvailableBeds,
+    String? studentPriceBasis,
+    String? shortStayPriceBasis,
+    String? facilities,
     String sort = 'relevance',
     int limit = 20,
     int offset = 0,
@@ -27,6 +42,10 @@ class HouseSeekerRepositoryImpl implements HouseSeekerRepository {
       q: q,
       city: city,
       county: county,
+      neighbourhood: neighbourhood,
+      intent: intent,
+      marketCategory: marketCategory,
+      intendedAudience: intendedAudience,
       propertyType: propertyType,
       rentMin: rentMin,
       rentMax: rentMax,
@@ -34,6 +53,17 @@ class HouseSeekerRepositoryImpl implements HouseSeekerRepository {
       bathrooms: bathrooms,
       furnished: furnished,
       amenities: amenities,
+      floorAreaMin: floorAreaMin,
+      landAreaMin: landAreaMin,
+      landAreaMax: landAreaMax,
+      landAreaUnit: landAreaUnit,
+      floorAreaMax: floorAreaMax,
+      maxGuestsMin: maxGuestsMin,
+      maxGuestsMax: maxGuestsMax,
+      minAvailableBeds: minAvailableBeds,
+      studentPriceBasis: studentPriceBasis,
+      shortStayPriceBasis: shortStayPriceBasis,
+      facilities: facilities,
       sort: sort,
       limit: limit,
       offset: offset,
@@ -54,10 +84,25 @@ class HouseSeekerRepositoryImpl implements HouseSeekerRepository {
     required double east,
     required double west,
     String? q,
+    String? intent,
+    String? marketCategory,
+    String? intendedAudience,
     String? propertyType,
+    String? furnished,
     num? rentMin,
     num? rentMax,
     int? bedrooms,
+    num? floorAreaMin,
+    num? landAreaMin,
+    num? landAreaMax,
+    String? landAreaUnit,
+    num? floorAreaMax,
+    int? maxGuestsMin,
+    int? maxGuestsMax,
+    int? minAvailableBeds,
+    String? studentPriceBasis,
+    String? shortStayPriceBasis,
+    String? facilities,
     int limit = 100,
   }) {
     return _remote.getMapListings(
@@ -66,10 +111,25 @@ class HouseSeekerRepositoryImpl implements HouseSeekerRepository {
       east: east,
       west: west,
       q: q,
+      intent: intent,
+      marketCategory: marketCategory,
+      intendedAudience: intendedAudience,
       propertyType: propertyType,
+      furnished: furnished,
       rentMin: rentMin,
       rentMax: rentMax,
       bedrooms: bedrooms,
+      floorAreaMin: floorAreaMin,
+      landAreaMin: landAreaMin,
+      landAreaMax: landAreaMax,
+      landAreaUnit: landAreaUnit,
+      floorAreaMax: floorAreaMax,
+      maxGuestsMin: maxGuestsMin,
+      maxGuestsMax: maxGuestsMax,
+      minAvailableBeds: minAvailableBeds,
+      studentPriceBasis: studentPriceBasis,
+      shortStayPriceBasis: shortStayPriceBasis,
+      facilities: facilities,
       limit: limit,
     );
   }
@@ -139,7 +199,7 @@ class HouseSeekerRepositoryImpl implements HouseSeekerRepository {
   );
 
   @override
-  Future<SavedSearchModel> runSavedSearch(String searchId) =>
+  Future<SearchResultModel> runSavedSearch(String searchId) =>
       _remote.runSavedSearch(searchId);
 
   @override
@@ -222,7 +282,6 @@ class HouseSeekerRepositoryImpl implements HouseSeekerRepository {
   @override
   Future<StartConversationResult> startConversation({
     required String propertyId,
-    String landlordUserId = '',
     String? listingId,
     String? unitId,
     String? subject,
@@ -231,7 +290,6 @@ class HouseSeekerRepositoryImpl implements HouseSeekerRepository {
     String message = '',
   }) => _remote.startConversation(
     propertyId: propertyId,
-    landlordUserId: landlordUserId,
     listingId: listingId,
     unitId: unitId,
     subject: subject,
@@ -257,7 +315,12 @@ class HouseSeekerRepositoryImpl implements HouseSeekerRepository {
   Future<MessageModel> sendMessage({
     required String conversationId,
     required String content,
-  }) => _remote.sendMessage(conversationId: conversationId, content: content);
+    String? clientMessageId,
+  }) => _remote.sendMessage(
+    conversationId: conversationId,
+    content: content,
+    clientMessageId: clientMessageId,
+  );
 
   @override
   Future<void> markConversationRead(String conversationId) =>

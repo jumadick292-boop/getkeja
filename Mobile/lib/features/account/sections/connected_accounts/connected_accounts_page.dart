@@ -9,7 +9,9 @@ import '../../../../app/theme/design_system.dart';
 import '../../../../core/api/api_client.dart';
 import '../../../../core/widgets/design_widgets.dart';
 import '../../../../core/errors/app_exceptions.dart';
+import '../../../../l10n/generated/app_localizations.dart';
 import '../../../authentication/presentation/state/auth_state.dart';
+import '../../../authentication/presentation/state/google_sign_in_policy.dart';
 
 class ConnectedAccountsPage extends ConsumerStatefulWidget {
   const ConnectedAccountsPage({super.key});
@@ -72,7 +74,8 @@ class _ConnectedAccountsPageState extends ConsumerState<ConnectedAccountsPage> {
 
   Future<void> _linkGoogle() async {
     final password = await _requestPassword();
-    if (password == null) return;
+    if (!mounted || password == null) return;
+    final l10n = AppLocalizations.of(context)!;
     setState(() {
       _isLinking = true;
       _errorMessage = null;
@@ -83,18 +86,14 @@ class _ConnectedAccountsPageState extends ConsumerState<ConnectedAccountsPage> {
       await initializeGoogleSignIn();
 
       if (!googleSignIn.supportsAuthenticate()) {
-        throw const ServerException(
-          message: 'Google sign-in is not available on this platform.',
-        );
+        throw const ServerException(message: 'GOOGLE_SIGN_IN_UNAVAILABLE');
       }
 
       final account = await googleSignIn.authenticate();
       final idToken = account.authentication.idToken;
 
       if (idToken == null || idToken.isEmpty) {
-        throw const ServerException(
-          message: 'Google did not provide an identity token.',
-        );
+        throw const ServerException(message: 'GOOGLE_ID_TOKEN_MISSING');
       }
 
       await ref
@@ -113,16 +112,36 @@ class _ConnectedAccountsPageState extends ConsumerState<ConnectedAccountsPage> {
           _googleEmail = account.email;
           _googleName = account.displayName;
           _googlePicture = account.photoUrl;
-          _successMessage = 'Google account linked successfully';
+          _successMessage = l10n.googleAccountLinkedSuccessfully;
         });
       }
     } on DioException catch (error) {
       if (mounted) {
         setState(() => _errorMessage = _errorMessageFrom(error));
       }
+    } on GoogleSignInException catch (error) {
+      final failure = classifyGoogleSignInException(error);
+      if (failure == GoogleSignInFailure.cancelled) return;
+      if (mounted) {
+        setState(
+          () => _errorMessage = switch (failure) {
+            GoogleSignInFailure.misconfigured => l10n.googleSignInMisconfigured,
+            GoogleSignInFailure.providerUnavailable =>
+              l10n.googlePlayServicesUnavailable,
+            GoogleSignInFailure.uiUnavailable => l10n.googleSignInUiUnavailable,
+            _ => l10n.googleSignInFailed,
+          },
+        );
+      }
     } on AppException catch (error) {
       if (mounted) {
-        setState(() => _errorMessage = error.message);
+        setState(
+          () => _errorMessage = switch (error.message) {
+            'GOOGLE_SIGN_IN_UNAVAILABLE' => l10n.googleSignInUnavailable,
+            'GOOGLE_ID_TOKEN_MISSING' => l10n.googleIdentityTokenMissing,
+            _ => error.message,
+          },
+        );
       }
     } finally {
       if (mounted) setState(() => _isLinking = false);

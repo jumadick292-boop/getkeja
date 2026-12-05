@@ -10,6 +10,11 @@ class ProviderDashboard {
     required this.completedJobs,
     required this.cancelledJobs,
     required this.pendingQuotations,
+    this.acceptedQuotations = 0,
+    this.scheduledToday = 0,
+    this.awaitingConfirmation = 0,
+    this.overdueOrInterrupted = 0,
+    this.unresolvedComplaints = 0,
   });
 
   final int newEligibleRequests;
@@ -21,9 +26,18 @@ class ProviderDashboard {
   final int completedJobs;
   final int cancelledJobs;
   final int pendingQuotations;
+  final int acceptedQuotations;
+  final int scheduledToday;
+  final int awaitingConfirmation;
+  final int overdueOrInterrupted;
+  final int unresolvedComplaints;
 
   factory ProviderDashboard.fromJson(Map<String, dynamic> json) {
-    int read(String key) => (json[key] as num?)?.toInt() ?? 0;
+    final metrics = json['metrics'] is Map<String, dynamic>
+        ? json['metrics'] as Map<String, dynamic>
+        : json;
+    int read(String key) =>
+        ((metrics[key] ?? json[key]) as num?)?.toInt() ?? 0;
     return ProviderDashboard(
       newEligibleRequests: read('newEligibleRequests'),
       assignedRequests: read('assignedRequests'),
@@ -34,6 +48,11 @@ class ProviderDashboard {
       completedJobs: read('completedJobs'),
       cancelledJobs: read('cancelledJobs'),
       pendingQuotations: read('pendingQuotations'),
+      acceptedQuotations: read('acceptedQuotations'),
+      scheduledToday: read('scheduledToday'),
+      awaitingConfirmation: read('awaitingConfirmation'),
+      overdueOrInterrupted: read('overdueOrInterrupted'),
+      unresolvedComplaints: read('unresolvedComplaints'),
     );
   }
 }

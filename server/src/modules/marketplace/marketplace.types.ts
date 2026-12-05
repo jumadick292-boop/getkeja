@@ -82,6 +82,9 @@ export interface ServiceRequestAttachment {
   documentId: string;
   kind: string;
   uploadedBy: string;
+  fileName?: string;
+  mimeType?: string;
+  fileSize?: number;
   createdAt: Date;
 }
 
@@ -149,6 +152,7 @@ export interface ServiceRequest {
   contactEmail: string | null;
   acceptedQuotationId: string | null;
   assignedProviderId: string | null;
+  targetedProviderProfileId?: string | null;
   scheduledAt: string | null;
   startedAt: string | null;
   completedAt: string | null;
@@ -160,4 +164,15 @@ export interface ServiceRequest {
   quotations?: ServiceQuotation[];
   attachments?: ServiceRequestAttachment[];
   history?: ServiceRequestHistoryEntry[];
+  operationsJob?: {
+    id: string;
+    status: string;
+    customerConfirmationStatus: string;
+    workflow: string;
+  } | null;
+  operationsHandoff?: {
+    status: 'pending' | 'processing' | 'failed' | 'completed' | 'permanent_failure';
+    attempts: number;
+    completedAt: Date | null;
+  } | null;
 }

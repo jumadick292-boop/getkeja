@@ -89,6 +89,7 @@ export async function createOrganisation(input: CreateOrganisationInput, ownerId
   // Audit
   await repo.createAuthorizationAuditEvent({
     userId: ownerId,
+    organizationId: organisation.id,
     action: 'create_organization',
     resourceType: 'organization',
     resourceId: organisation.id,
@@ -128,7 +129,7 @@ export async function updateOrganisation(
 ): Promise<Organisation> {
   // Check permission
   const isOwner = await authz.isOrganizationOwner(userId, organisationId);
-  const hasPermission = await authz.hasPermission(userId, 'organization.update');
+  const hasPermission = await authz.hasPermissionInOrganization(userId, organisationId, 'organization.update');
 
   if (!isOwner && !hasPermission) {
     throw new ForbiddenError('Insufficient permissions to update organization');
@@ -218,6 +219,7 @@ fields.push(`updated_at = NOW()`);
   // Audit
   await repo.createAuthorizationAuditEvent({
     userId,
+    organizationId: organisationId,
     action: 'update_organization',
     resourceType: 'organization',
     resourceId: organisationId,
@@ -237,11 +239,12 @@ export async function createInvitation(
   input: CreateInvitationInput
 ): Promise<OrganisationInvitation & { token: string }> {
   // Check if user has permission to invite
-  const isMember = await authz.isOrganizationMember(userId, organisationId);
-  const hasPermission = await authz.hasPermission(userId, 'organization.manage_members');
-
-  if (!isMember && !hasPermission) {
-    throw new ForbiddenError('Organization membership required to send invitations');
+  const hasPermission = await authz.hasPermissionInOrganization(userId, organisationId, 'organization.manage_members');
+  if (!hasPermission) {
+    throw new ForbiddenError('Organization member-management permission required to send invitations');
+  }
+  if (input.role === 'owner' && !(await authz.hasPermissionInOrganization(userId, organisationId, 'organization.assign_roles'))) {
+    throw new ForbiddenError('Only an organization owner may invite another owner');
   }
 
   // Check if organization exists
@@ -276,6 +279,7 @@ export async function createInvitation(
   // Audit
   await repo.createAuthorizationAuditEvent({
     userId: input.invitedBy,
+    organizationId: organisationId,
     action: 'create_invitation',
     resourceType: 'organization_invitation',
     resourceId: invitation.id,
@@ -337,6 +341,7 @@ export async function acceptInvitation(token: string, userId: string): Promise<O
   // Audit
   await repo.createAuthorizationAuditEvent({
     userId,
+    organizationId: invitation.organisationId,
     action: 'accept_invitation',
     resourceType: 'organization_invitation',
     resourceId: invitation.id,
@@ -373,10 +378,14 @@ export async function updateMember(
   input: UpdateMemberInput
 ): Promise<OrganisationMember> {
   const isOwner = await authz.isOrganizationOwner(userId, organisationId);
-  const hasPermission = await authz.hasPermission(userId, 'organization.manage_members');
+  const hasPermission = await authz.hasPermissionInOrganization(userId, organisationId, 'organization.manage_members');
 
   if (!isOwner && !hasPermission) {
     throw new ForbiddenError('Insufficient permissions to manage members');
+  }
+
+  if (input.role === 'owner' && !(await authz.hasPermissionInOrganization(userId, organisationId, 'organization.assign_roles'))) {
+    throw new ForbiddenError('Only an organization owner may assign the owner role');
   }
 
   // Get the member
@@ -416,7 +425,7 @@ export async function updateMember(
     // Revoke old role assignment
     const assignments = await repo.getUserActiveRoleAssignments(member.userId);
     const oldAssignment = assignments.find(
-      a => a.scope === 'organization' && a.organizationId === organisationId && a.roleId === member.role
+      a => a.scope === 'organization' && a.organizationId === organisationId && a.roleId === mapOrgRoleToRoleId(member.role)
     );
     if (oldAssignment) {
       await repo.revokeRoleAssignment(oldAssignment.id, userId, 'Role changed');
@@ -452,6 +461,7 @@ export async function updateMember(
   // Audit
   await repo.createAuthorizationAuditEvent({
     userId,
+    organizationId: organisationId,
     action: 'update_member',
     resourceType: 'organization_member',
     resourceId: memberId,
@@ -471,7 +481,7 @@ export async function removeMember(
   userId: string
 ): Promise<void> {
   const isOwner = await authz.isOrganizationOwner(userId, organisationId);
-  const hasPermission = await authz.hasPermission(userId, 'organization.manage_members');
+  const hasPermission = await authz.hasPermissionInOrganization(userId, organisationId, 'organization.manage_members');
 
   if (!isOwner && !hasPermission) {
     throw new ForbiddenError('Insufficient permissions to remove members');
@@ -516,6 +526,7 @@ export async function removeMember(
   // Audit
   await repo.createAuthorizationAuditEvent({
     userId,
+    organizationId: organisationId,
     action: 'remove_member',
     resourceType: 'organization_member',
     resourceId: memberId,
@@ -528,11 +539,9 @@ export async function removeMember(
 }
 
 export async function getInvitations(organisationId: string, userId: string): Promise<OrganisationInvitation[]> {
-  const isMember = await authz.isOrganizationMember(userId, organisationId);
-  const hasPermission = await authz.hasPermission(userId, 'organization.manage_members');
-
-  if (!isMember && !hasPermission) {
-    throw new ForbiddenError('Organization membership required');
+  const hasPermission = await authz.hasPermissionInOrganization(userId, organisationId, 'organization.manage_members');
+  if (!hasPermission) {
+    throw new ForbiddenError('Organization member-management permission required');
   }
 
   return repo.getOrganisationInvitations(organisationId);
@@ -544,11 +553,9 @@ export async function revokeInvitation(
   userId: string,
   reason: string
 ): Promise<void> {
-  const isMember = await authz.isOrganizationMember(userId, organisationId);
-  const hasPermission = await authz.hasPermission(userId, 'organization.manage_members');
-
-  if (!isMember && !hasPermission) {
-    throw new ForbiddenError('Organization membership required');
+  const hasPermission = await authz.hasPermissionInOrganization(userId, organisationId, 'organization.manage_members');
+  if (!hasPermission) {
+    throw new ForbiddenError('Organization member-management permission required');
   }
 
   const invitation = await repo.findOrganisationInvitationById(invitationId);
@@ -561,6 +568,7 @@ export async function revokeInvitation(
   // Audit
   await repo.createAuthorizationAuditEvent({
     userId,
+    organizationId: invitation.organisationId,
     action: 'revoke_invitation',
     resourceType: 'organization_invitation',
     resourceId: invitationId,
@@ -593,6 +601,7 @@ export async function declineInvitation(token: string, userId: string): Promise<
   await repo.declineOrganisationInvitation(invitation.id, userId);
   await repo.createAuthorizationAuditEvent({
     userId,
+    organizationId: invitation.organisationId,
     action: 'decline_invitation',
     resourceType: 'organization_invitation',
     resourceId: invitation.id,
@@ -614,7 +623,7 @@ export async function deactivateOrganisation(
   active: boolean,
 ): Promise<Organisation> {
   const isOwner = await authz.isOrganizationOwner(userId, organisationId);
-  const hasPermission = await authz.hasPermission(userId, 'organization.update');
+  const hasPermission = await authz.hasPermissionInOrganization(userId, organisationId, 'organization.update');
   if (!isOwner && !hasPermission) {
     throw new ForbiddenError('Insufficient permissions to change organization status');
   }
@@ -622,6 +631,7 @@ export async function deactivateOrganisation(
   if (!updated) throw new NotFoundError('Organization not found');
   await repo.createAuthorizationAuditEvent({
     userId,
+    organizationId: organisationId,
     action: active ? 'reactivate_organization' : 'deactivate_organization',
     resourceType: 'organization',
     resourceId: organisationId,

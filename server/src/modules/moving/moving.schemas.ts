@@ -52,7 +52,11 @@ export const movingProgressSchema = z
       'awaiting_customer_details',
       'preparation',
       'ready_for_move',
+      'heading_to_pickup',
+      'arrived_at_pickup',
+      'loading',
       'in_progress',
+      'en_route_to_destination',
       'arrived_at_destination',
       'unloading',
       'awaiting_customer_confirmation',
@@ -175,13 +179,137 @@ export const movingJobListQuerySchema = z.object({
   status: z
     .enum([
       'confirmed', 'awaiting_customer_details', 'preparation', 'ready_for_move',
-      'in_progress', 'arrived_at_destination', 'unloading',
+      'heading_to_pickup', 'arrived_at_pickup', 'loading', 'in_progress',
+      'en_route_to_destination', 'arrived_at_destination', 'unloading',
       'awaiting_customer_confirmation', 'completed', 'cancelled', 'failed',
     ])
     .optional(),
   limit: z.coerce.number().int().min(1).max(100).default(20),
   offset: z.coerce.number().int().min(0).default(0),
 });
+
+// ---- Fleet: vehicles ----
+export const createVehicleSchema = z
+  .object({
+    registrationNumber: z.string().trim().min(1).max(40),
+    vehicleType: z.string().trim().min(1).max(60),
+    photoUrl: z.string().trim().max(500).optional().nullable(),
+    capacityKg: z.coerce.number().int().min(1).max(1_000_000).optional().nullable(),
+    capacityVolumeCbm: z.coerce.number().positive().max(100_000).optional().nullable(),
+    status: z.enum(['available', 'on_job', 'maintenance', 'off_duty']).default('available'),
+  })
+  .strict();
+
+export const updateVehicleSchema = createVehicleSchema
+  .partial()
+  .extend({ isActive: z.boolean().optional() })
+  .strict();
+
+export const vehicleIdParamsSchema = z.object({ vehicleId: uuid });
+
+// ---- Fleet: drivers ----
+export const createDriverSchema = z
+  .object({
+    fullName: z.string().trim().min(1).max(200),
+    phone: z.string().trim().max(50).optional().nullable(),
+    photoUrl: z.string().trim().max(500).optional().nullable(),
+    userId: uuid.optional().nullable(),
+    status: z.enum(['available', 'on_job', 'off_duty']).default('available'),
+  })
+  .strict();
+
+export const updateDriverSchema = createDriverSchema
+  .partial()
+  .extend({
+    isActive: z.boolean().optional(),
+    verificationStatus: z.enum(['draft', 'submitted', 'approved', 'rejected']).optional(),
+    verificationReason: z.string().trim().max(500).optional().nullable(),
+  })
+  .strict();
+
+export const driverIdParamsSchema = z.object({ driverId: uuid });
+export const documentIdParamsSchema = z.object({ documentId: uuid });
+
+// ---- Driver accounts (Task 14.15) ----
+export const inviteDriverSchema = z
+  .object({
+    fullName: z.string().trim().min(1).max(200),
+    email: z.string().trim().email().max(255),
+    phone: z.string().trim().max(50).optional().nullable(),
+    photoUrl: z.string().trim().max(500).optional().nullable(),
+  })
+  .strict();
+
+export const acceptDriverInvitationSchema = z
+  .object({
+    token: z.string().trim().min(10).max(200),
+  })
+  .strict();
+
+export const driverAccountStatusSchema = z
+  .object({
+    status: z.enum(['suspended', 'active']),
+  })
+  .strict();
+
+export const driverChangePasswordSchema = z
+  .object({
+    currentPassword: z.string().min(1).max(200),
+    newPassword: z.string().min(8).max(200),
+  })
+  .strict();
+
+// ---- Driver compliance documents + availability (Task 14.17) ----
+export const uploadDriverDocumentSchema = z
+  .object({
+    documentType: z.string().trim().min(1).max(80),
+    expiresAt: z.string().datetime().optional().nullable(),
+  })
+  .strict();
+
+export const reviewDriverDocumentSchema = z
+  .object({
+    decision: z.enum(['approved', 'rejected', 'request_replacement']),
+    reason: z.string().trim().max(500).optional().nullable(),
+  })
+  .strict();
+
+export const driverSelfAvailabilitySchema = z
+  .object({ availability: z.enum(['available', 'unavailable']) })
+  .strict();
+
+export const driverCompanyAvailabilitySchema = z
+  .object({
+    availability: z.enum(['available', 'unavailable', 'busy', 'suspended']),
+    reason: z.string().trim().max(500).optional().nullable(),
+  })
+  .strict();
+
+export const documentRequirementSchema = z
+  .object({
+    documentType: z.string().trim().min(1).max(80),
+    isMandatory: z.boolean().default(true),
+  })
+  .strict();
+
+// ---- Assignment ----
+export const assignDriverVehicleSchema = z
+  .object({
+    driverId: uuid,
+    vehicleId: uuid,
+  })
+  .strict();
+
+// ---- Live location ----
+export const updateLocationSchema = z
+  .object({
+    latitude: z.coerce.number().min(-90).max(90),
+    longitude: z.coerce.number().min(-180).max(180),
+    accuracyMeters: z.coerce.number().min(0).max(100_000).optional().nullable(),
+    speedMps: z.coerce.number().min(0).max(200).optional().nullable(),
+    heading: z.coerce.number().min(0).max(360).optional().nullable(),
+  })
+  .strict();
 
 export type CreateMovingJobInput = z.infer<typeof createMovingJobSchema>;
 export type MovingProgressInput = z.infer<typeof movingProgressSchema>;
@@ -191,3 +319,18 @@ export type ProposeRescheduleInput = z.infer<typeof proposeRescheduleSchema>;
 export type ProposeAmendmentInput = z.infer<typeof proposeAmendmentSchema>;
 export type CompletionSubmissionInput = z.infer<typeof completionSubmissionSchema>;
 export type CustomerConfirmationInput = z.infer<typeof customerConfirmationSchema>;
+export type CreateVehicleInput = z.infer<typeof createVehicleSchema>;
+export type UpdateVehicleInput = z.infer<typeof updateVehicleSchema>;
+export type CreateDriverInput = z.infer<typeof createDriverSchema>;
+export type UpdateDriverInput = z.infer<typeof updateDriverSchema>;
+export type AssignDriverVehicleInput = z.infer<typeof assignDriverVehicleSchema>;
+export type InviteDriverInput = z.infer<typeof inviteDriverSchema>;
+export type AcceptDriverInvitationInput = z.infer<typeof acceptDriverInvitationSchema>;
+export type DriverAccountStatusInput = z.infer<typeof driverAccountStatusSchema>;
+export type DriverChangePasswordInput = z.infer<typeof driverChangePasswordSchema>;
+export type UploadDriverDocumentInput = z.infer<typeof uploadDriverDocumentSchema>;
+export type ReviewDriverDocumentInput = z.infer<typeof reviewDriverDocumentSchema>;
+export type DriverSelfAvailabilityInput = z.infer<typeof driverSelfAvailabilitySchema>;
+export type DriverCompanyAvailabilityInput = z.infer<typeof driverCompanyAvailabilitySchema>;
+export type DocumentRequirementInput = z.infer<typeof documentRequirementSchema>;
+export type UpdateLocationInput = z.infer<typeof updateLocationSchema>;

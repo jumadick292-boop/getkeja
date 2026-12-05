@@ -452,7 +452,8 @@ class _LoginMethodsPageState extends ConsumerState<LoginMethodsPage> {
                           ),
                         ),
                         FilledButton.tonal(
-                          onPressed: () => context.push('/mfa/manage'),
+                          onPressed: () =>
+                              context.push('/account/security/mfa'),
                           child: const Text('Manage'),
                         ),
                       ],

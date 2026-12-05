@@ -25,7 +25,26 @@ import {
   completionSubmissionSchema,
   customerConfirmationSchema,
   createMovingJobSchema,
+  createVehicleSchema,
+  updateVehicleSchema,
+  vehicleIdParamsSchema,
+  createDriverSchema,
+  updateDriverSchema,
+  driverIdParamsSchema,
+  assignDriverVehicleSchema,
+  updateLocationSchema,
+  inviteDriverSchema,
+  acceptDriverInvitationSchema,
+  driverAccountStatusSchema,
+  driverChangePasswordSchema,
+  uploadDriverDocumentSchema,
+  reviewDriverDocumentSchema,
+  driverSelfAvailabilitySchema,
+  driverCompanyAvailabilitySchema,
+  documentRequirementSchema,
+  documentIdParamsSchema,
 } from './moving.schemas.js';
+import { receiveVerificationDocument } from '../profile/verification-document-upload.middleware.js';
 import {
   listCustomerJobs,
   getCustomerJob,
@@ -48,6 +67,44 @@ import {
   providerProposeReschedule,
   proposeAmendment,
   submitCompletion,
+  listVehicles,
+  createVehicle,
+  updateVehicle,
+  listDrivers,
+  createDriver,
+  updateDriver,
+  assignDriverVehicle,
+  updateJobLocation,
+  getCustomerJobLocation,
+  getProviderJobLocation,
+  inviteDriver,
+  resendDriverInvitation,
+  revokeDriverInvitation,
+  setDriverAccountStatus,
+  getDriverSelf,
+  acceptDriverInvitation,
+  driverChangePassword,
+  listDriverSelfJobs,
+  getDriverSelfJob,
+  driverUpdateProgress,
+  driverUpdateLocation,
+  driverGetJobLocation,
+  driverGetJobRoute,
+  providerGetJobRoute,
+  getJobAssignments,
+  getDriverCompliance,
+  driverUploadDocument,
+  driverReplaceDocument,
+  driverDocumentDownloadUrl,
+  companyListDriverDocuments,
+  companyDocumentDownloadUrl,
+  companyReviewDocument,
+  setDriverSelfAvailability,
+  setDriverCompanyAvailability,
+  getDriverAvailabilityHistory,
+  getDriverReadiness,
+  listCompanyRequirements,
+  setCompanyRequirement,
 } from './moving.controller.js';
 
 const jobAssessmentParams = z.object({ jobId: z.string().uuid(), assessmentId: z.string().uuid() });
@@ -82,6 +139,56 @@ export function createMovingRouter(): Router {
   router.post('/provider/jobs/:jobId/reschedule', validate(movingJobIdParamsSchema, 'params'), validate(proposeRescheduleSchema, 'body'), providerProposeReschedule);
   router.post('/provider/jobs/:jobId/amendments', validate(movingJobIdParamsSchema, 'params'), validate(proposeAmendmentSchema, 'body'), proposeAmendment);
   router.post('/provider/jobs/:jobId/completion', validate(movingJobIdParamsSchema, 'params'), validate(completionSubmissionSchema, 'body'), submitCompletion);
+
+  // ---- Provider fleet (vehicles + drivers) ----
+  router.get('/provider/vehicles', validate(z.object({ profileId: z.string().uuid().optional(), organizationId: z.string().uuid().optional() }), 'query'), listVehicles);
+  router.post('/provider/vehicles', validate(z.object({ profileId: z.string().uuid(), organizationId: z.string().uuid().optional() }), 'query'), validate(createVehicleSchema, 'body'), createVehicle);
+  router.patch('/provider/vehicles/:vehicleId', validate(vehicleIdParamsSchema, 'params'), validate(updateVehicleSchema, 'body'), updateVehicle);
+  router.get('/provider/drivers', validate(z.object({ profileId: z.string().uuid().optional(), organizationId: z.string().uuid().optional() }), 'query'), listDrivers);
+  router.post('/provider/drivers', validate(z.object({ profileId: z.string().uuid(), organizationId: z.string().uuid().optional() }), 'query'), validate(createDriverSchema, 'body'), createDriver);
+  router.patch('/provider/drivers/:driverId', validate(driverIdParamsSchema, 'params'), validate(updateDriverSchema, 'body'), updateDriver);
+
+  // ---- Driver accounts (Task 14.15) ----
+  router.post('/provider/drivers/invite', validate(z.object({ profileId: z.string().uuid(), organizationId: z.string().uuid().optional() }), 'query'), validate(inviteDriverSchema, 'body'), inviteDriver);
+  router.post('/provider/drivers/:driverId/resend-invitation', validate(driverIdParamsSchema, 'params'), resendDriverInvitation);
+  router.post('/provider/drivers/:driverId/revoke-invitation', validate(driverIdParamsSchema, 'params'), revokeDriverInvitation);
+  router.post('/provider/drivers/:driverId/status', validate(driverIdParamsSchema, 'params'), validate(driverAccountStatusSchema, 'body'), setDriverAccountStatus);
+
+  // ---- Assignment + live location ----
+  router.post('/provider/jobs/:jobId/assign', validate(movingJobIdParamsSchema, 'params'), validate(assignDriverVehicleSchema, 'body'), assignDriverVehicle);
+  router.get('/provider/jobs/:jobId/assignments', validate(movingJobIdParamsSchema, 'params'), getJobAssignments);
+  router.post('/provider/jobs/:jobId/location', validate(movingJobIdParamsSchema, 'params'), validate(updateLocationSchema, 'body'), updateJobLocation);
+  router.get('/provider/jobs/:jobId/location', validate(movingJobIdParamsSchema, 'params'), getProviderJobLocation);
+  router.get('/provider/jobs/:jobId/route', validate(movingJobIdParamsSchema, 'params'), providerGetJobRoute);
+  router.get('/jobs/:jobId/location', validate(movingJobIdParamsSchema, 'params'), getCustomerJobLocation);
+
+  // ---- Driver self-service (company-issued accounts) ----
+  router.get('/driver/me', getDriverSelf);
+  router.post('/driver/accept-invitation', validate(acceptDriverInvitationSchema, 'body'), acceptDriverInvitation);
+  router.post('/driver/change-password', validate(driverChangePasswordSchema, 'body'), driverChangePassword);
+  router.get('/driver/jobs', listDriverSelfJobs);
+  router.get('/driver/jobs/:jobId', validate(movingJobIdParamsSchema, 'params'), getDriverSelfJob);
+  router.post('/driver/jobs/:jobId/progress', validate(movingJobIdParamsSchema, 'params'), validate(movingProgressSchema, 'body'), driverUpdateProgress);
+  router.post('/driver/jobs/:jobId/location', validate(movingJobIdParamsSchema, 'params'), validate(updateLocationSchema, 'body'), driverUpdateLocation);
+  router.get('/driver/jobs/:jobId/location', validate(movingJobIdParamsSchema, 'params'), driverGetJobLocation);
+  router.get('/driver/jobs/:jobId/route', validate(movingJobIdParamsSchema, 'params'), driverGetJobRoute);
+
+  // ---- Driver compliance documents + availability (Task 14.17) ----
+  router.get('/driver/compliance', getDriverCompliance);
+  router.post('/driver/documents', receiveVerificationDocument, validate(uploadDriverDocumentSchema, 'body'), driverUploadDocument);
+  router.post('/driver/documents/:documentId/replace', validate(documentIdParamsSchema, 'params'), receiveVerificationDocument, validate(uploadDriverDocumentSchema, 'body'), driverReplaceDocument);
+  router.get('/driver/documents/:documentId/download-url', validate(documentIdParamsSchema, 'params'), driverDocumentDownloadUrl);
+  router.post('/driver/availability', validate(driverSelfAvailabilitySchema, 'body'), setDriverSelfAvailability);
+
+  // ---- Company compliance review + availability (Task 14.17) ----
+  router.get('/provider/drivers/:driverId/documents', validate(driverIdParamsSchema, 'params'), companyListDriverDocuments);
+  router.get('/provider/drivers/:driverId/readiness', validate(driverIdParamsSchema, 'params'), getDriverReadiness);
+  router.post('/provider/drivers/:driverId/availability', validate(driverIdParamsSchema, 'params'), validate(driverCompanyAvailabilitySchema, 'body'), setDriverCompanyAvailability);
+  router.get('/provider/drivers/:driverId/availability/history', validate(driverIdParamsSchema, 'params'), getDriverAvailabilityHistory);
+  router.get('/provider/documents/:documentId/download-url', validate(documentIdParamsSchema, 'params'), companyDocumentDownloadUrl);
+  router.post('/provider/documents/:documentId/review', validate(documentIdParamsSchema, 'params'), validate(reviewDriverDocumentSchema, 'body'), companyReviewDocument);
+  router.get('/provider/document-requirements', validate(z.object({ profileId: z.string().uuid(), organizationId: z.string().uuid().optional() }), 'query'), listCompanyRequirements);
+  router.post('/provider/document-requirements', validate(z.object({ profileId: z.string().uuid(), organizationId: z.string().uuid().optional() }), 'query'), validate(documentRequirementSchema, 'body'), setCompanyRequirement);
 
   return router;
 }

@@ -5,6 +5,7 @@ import * as authRepository from './auth.repository.js';
 import type { AuthUser, LoginResult, RegistrationResult, VerificationResult } from './auth.types.js';
 import { createEmailProvider, type EmailProviderConfig } from './providers/email.js';
 import { createSmsProvider, type SmsProviderConfig } from './providers/sms.js';
+import { normalizePhoneNumber } from './phone-number.js';
 import { createGoogleOAuthProvider, type GoogleOAuthConfig } from './providers/google.js';
 import { loadEnv } from '../../config/env.js';
 import * as authLoginService from './auth.login.service.js';
@@ -77,23 +78,6 @@ function generateOtp(length: number): string {
   return randomInt(0, 10 ** length).toString().padStart(length, '0');
 }
 
-function normalizeKenyanPhone(phone: string): string {
-  const cleaned = phone.replace(/[\s\-\(\)]/g, '');
-  if (cleaned.startsWith('+254')) {
-    return cleaned;
-  }
-  if (cleaned.startsWith('254')) {
-    return `+${cleaned}`;
-  }
-  if (cleaned.startsWith('0')) {
-    return `+254${cleaned.slice(1)}`;
-  }
-  if (cleaned.startsWith('7') || cleaned.startsWith('1')) {
-    return `+254${cleaned}`;
-  }
-  return cleaned;
-}
-
 function getEnv() {
   return loadEnv();
 }
@@ -118,7 +102,9 @@ function getGoogleOAuthProvider(): ReturnType<typeof createGoogleOAuthProvider> 
     clientId: env.GOOGLE_CLIENT_ID || '',
     clientSecret: env.GOOGLE_CLIENT_SECRET || '',
     redirectUri: env.GOOGLE_REDIRECT_URI || '',
-    allowedClientIds: env.GOOGLE_ALLOWED_CLIENT_IDS?.split(',').filter(Boolean),
+    allowedClientIds: [env.GOOGLE_CLIENT_ID, ...(env.GOOGLE_ALLOWED_CLIENT_IDS?.split(',') ?? [])]
+      .map((clientId) => clientId?.trim())
+      .filter((clientId): clientId is string => Boolean(clientId)),
   });
 }
 
@@ -132,6 +118,16 @@ function getVerificationExpiry(): { emailHours: number; phoneMinutes: number; ot
   };
 }
 
+type RegistrationType = 'house_seeker' | 'service_provider';
+
+function getRegistrationType(input: { accountType?: RegistrationType; role?: string }): RegistrationType {
+  if (input.accountType) return input.accountType;
+  if (input.role) return input.role === 'house_seeker' || input.role === 'tenant'
+    ? 'house_seeker'
+    : 'service_provider';
+  return 'house_seeker';
+}
+
 async function createUserWithIdentity(
   client: any,
   email: string | null,
@@ -139,19 +135,27 @@ async function createUserWithIdentity(
   passwordHash: string | null,
   firstName: string,
   lastName: string,
-  role: string,
+  registrationType: 'house_seeker' | 'service_provider',
 ): Promise<{ userId: string; emailIdentityId?: string; phoneIdentityId?: string }> {
   const userId = randomUUID();
 
   await client.query(
-    `INSERT INTO users (id, email, password_hash, name, first_name, last_name, is_active, email_verified, phone_verified)
-     VALUES ($1, $2, $3, $4, $5, $6, TRUE, $7, $8)`,
-    [userId, email, passwordHash, `${firstName} ${lastName}`, firstName, lastName, !email, !phone],
+    `INSERT INTO users (id, email, password_hash, name, first_name, last_name, is_active, email_verified, phone_verified, registration_type)
+     VALUES ($1, $2, $3, $4, $5, $6, TRUE, $7, $8, $9)`,
+    [userId, email, passwordHash, `${firstName} ${lastName}`, firstName, lastName, !email, !phone, registrationType],
   );
 
   await client.query(
     'INSERT INTO user_roles (user_id, role_id) VALUES ($1, $2)',
-    [userId, role],
+    [userId, 'house_seeker'],
+  );
+
+  // Task 14.9: mirror the account role into the authorization registry (global scope)
+  // in the same transaction so permissions resolve immediately (fixes fail-closed S2).
+  await client.query(
+    `INSERT INTO role_assignments (id, role_id, user_id, scope)
+     VALUES (gen_random_uuid(), $2, $1, 'global')`,
+    [userId, 'house_seeker'],
   );
 
   let emailIdentityId: string | undefined;
@@ -181,7 +185,7 @@ async function createUserWithIdentity(
 }
 
 export async function registerWithEmail(
-  input: { firstName: string; lastName: string; email: string; password: string; role: string },
+  input: { firstName: string; lastName: string; email: string; password: string; accountType?: RegistrationType; role?: string },
 ): Promise<RegistrationResult> {
   const normalizedEmail = input.email.toLowerCase().trim();
 
@@ -195,10 +199,7 @@ export async function registerWithEmail(
     throw new ConflictError('An account with this email already exists');
   }
 
-  const role = await authRepository.getRoleById(input.role);
-  if (!role || !role.isPubliclyAssignable) {
-    throw new HttpError('Invalid role selected', 400);
-  }
+  const registrationType = getRegistrationType(input);
 
   const passwordHash = await argon2.hash(input.password);
 
@@ -213,7 +214,7 @@ export async function registerWithEmail(
       passwordHash,
       input.firstName,
       input.lastName,
-      input.role,
+      registrationType,
     );
 
     const { emailHours, maxAttempts } = getVerificationExpiry();
@@ -238,6 +239,7 @@ export async function registerWithEmail(
       await emailProvider.sendVerificationEmail(normalizedEmail, verificationToken, input.firstName);
     } catch {
       // Keep the created account recoverable; the app can request a new code.
+      if (emailIdentityId) await authRepository.invalidateEmailVerificationTokens(emailIdentityId);
       verificationDeliveryFailed = true;
     }
 
@@ -257,35 +259,35 @@ export async function registerWithEmail(
 }
 
 export async function registerWithPhone(
-  input: { firstName: string; lastName: string; phone: string; password: string; role: string },
+  input: { firstName: string; lastName: string; phone: string; password: string; accountType?: RegistrationType; role?: string },
 ): Promise<RegistrationResult> {
-  const normalizedPhone = normalizeKenyanPhone(input.phone);
+  const normalizedPhone = normalizePhoneNumber(input.phone);
 
   const existingPhoneIdentity = await authRepository.findLoginIdentity('phone', normalizedPhone);
   if (existingPhoneIdentity) {
     throw new ConflictError('An account with this phone number already exists');
   }
 
-  const role = await authRepository.getRoleById(input.role);
-  if (!role || !role.isPubliclyAssignable) {
-    throw new HttpError('Invalid role selected', 400);
-  }
+  const registrationType = getRegistrationType(input);
 
   const passwordHash = await argon2.hash(input.password);
 
   const client = await (await import('../../db/pool.js')).pool.connect();
+  let phoneIdentityId: string | undefined;
   try {
     await client.query('BEGIN');
 
-    const { userId, phoneIdentityId } = await createUserWithIdentity(
+    const created = await createUserWithIdentity(
       client,
       null,
       normalizedPhone,
       passwordHash,
       input.firstName,
       input.lastName,
-      input.role,
+      registrationType,
     );
+    phoneIdentityId = created.phoneIdentityId;
+    const { userId } = created;
 
     const { phoneMinutes, otpLength, maxAttempts } = getVerificationExpiry();
     const otp = generateOtp(otpLength);
@@ -313,6 +315,7 @@ export async function registerWithPhone(
       verificationId: phoneIdentityId,
     };
   } catch (error) {
+    if (phoneIdentityId) await authRepository.invalidatePhoneVerificationTokens(phoneIdentityId).catch(() => undefined);
     await client.query('ROLLBACK');
     throw error;
   } finally {
@@ -321,9 +324,9 @@ export async function registerWithPhone(
 }
 
 export async function registerWithPhoneOtp(
-  input: { firstName: string; lastName: string; phone: string; role: string },
+  input: { firstName: string; lastName: string; phone: string; accountType?: RegistrationType; role?: string },
 ): Promise<RegistrationResult> {
-  const normalizedPhone = normalizeKenyanPhone(input.phone);
+  const normalizedPhone = normalizePhoneNumber(input.phone);
 
   const existingPhoneIdentity = await authRepository.findLoginIdentity('phone', normalizedPhone);
   if (existingPhoneIdentity) {
@@ -339,8 +342,13 @@ export async function registerWithPhoneOtp(
         await authRepository.invalidatePhoneVerificationTokens(existingPhoneIdentity.id);
         await authRepository.createPhoneVerificationToken(user.id, existingPhoneIdentity.id, otpHash, expiresAt, maxAttempts);
 
-        const smsProvider = getSmsProvider();
-        await smsProvider.sendOtp(normalizedPhone, otp);
+        try {
+          const smsProvider = getSmsProvider();
+          await smsProvider.sendOtp(normalizedPhone, otp);
+        } catch {
+          await authRepository.invalidatePhoneVerificationTokens(existingPhoneIdentity.id);
+          throw new HttpError('Authentication message delivery unavailable', 503, undefined, 'MESSAGE_DELIVERY_UNAVAILABLE');
+        }
 
         return {
           user,
@@ -353,24 +361,24 @@ export async function registerWithPhoneOtp(
     throw new ConflictError('An account with this phone number already exists');
   }
 
-  const role = await authRepository.getRoleById(input.role);
-  if (!role || !role.isPubliclyAssignable) {
-    throw new HttpError('Invalid role selected', 400);
-  }
+  const registrationType = getRegistrationType(input);
 
   const client = await (await import('../../db/pool.js')).pool.connect();
+  let phoneIdentityId: string | undefined;
   try {
     await client.query('BEGIN');
 
-    const { userId, phoneIdentityId } = await createUserWithIdentity(
+    const created = await createUserWithIdentity(
       client,
       null,
       normalizedPhone,
       null,
       input.firstName,
       input.lastName,
-      input.role,
+      registrationType,
     );
+    phoneIdentityId = created.phoneIdentityId;
+    const { userId } = created;
 
     const { phoneMinutes, otpLength, maxAttempts } = getVerificationExpiry();
     const otp = generateOtp(otpLength);
@@ -398,6 +406,7 @@ export async function registerWithPhoneOtp(
       verificationId: phoneIdentityId,
     };
   } catch (error) {
+    if (phoneIdentityId) await authRepository.invalidatePhoneVerificationTokens(phoneIdentityId).catch(() => undefined);
     await client.query('ROLLBACK');
     throw error;
   } finally {
@@ -434,8 +443,13 @@ export async function requestEmailVerification(email: string): Promise<void> {
   const user = await authRepository.findUserById(loginIdentity.userId);
   const firstName = user?.firstName || undefined;
 
-  const emailProvider = getEmailProvider();
-  await emailProvider.sendVerificationEmail(normalizedEmail, verificationToken, firstName);
+  try {
+    const emailProvider = getEmailProvider();
+    await emailProvider.sendVerificationEmail(normalizedEmail, verificationToken, firstName);
+  } catch {
+    await authRepository.invalidateEmailVerificationTokens(loginIdentity.id);
+    throw new HttpError('Verification message delivery unavailable', 503, undefined, 'MESSAGE_DELIVERY_UNAVAILABLE');
+  }
 }
 
 export async function confirmEmailVerification(email: string, code: string): Promise<VerificationResult> {
@@ -470,7 +484,7 @@ export async function confirmEmailVerification(email: string, code: string): Pro
 }
 
 export async function requestPhoneVerification(phone: string): Promise<void> {
-  const normalizedPhone = normalizeKenyanPhone(phone);
+  const normalizedPhone = normalizePhoneNumber(phone);
 
   const loginIdentity = await authRepository.findLoginIdentity('phone', normalizedPhone);
   if (!loginIdentity) {
@@ -495,12 +509,17 @@ export async function requestPhoneVerification(phone: string): Promise<void> {
     maxAttempts,
   );
 
-  const smsProvider = getSmsProvider();
-  await smsProvider.sendOtp(normalizedPhone, otp);
+  try {
+    const smsProvider = getSmsProvider();
+    await smsProvider.sendOtp(normalizedPhone, otp);
+  } catch {
+    await authRepository.invalidatePhoneVerificationTokens(loginIdentity.id);
+    throw new HttpError('Verification message delivery unavailable', 503, undefined, 'MESSAGE_DELIVERY_UNAVAILABLE');
+  }
 }
 
 export async function confirmPhoneVerification(phone: string, otp: string): Promise<VerificationResult> {
-  const normalizedPhone = normalizeKenyanPhone(phone);
+  const normalizedPhone = normalizePhoneNumber(phone);
   const otpHash = hashOtp(otp);
 
   const loginIdentity = await authRepository.findLoginIdentity('phone', normalizedPhone);
@@ -531,7 +550,7 @@ export async function confirmPhoneVerification(phone: string, otp: string): Prom
 
 export async function registerWithGoogle(
   idToken: string,
-  roleId = 'house_seeker',
+  registrationType: RegistrationType = 'house_seeker',
 ): Promise<RegistrationResult> {
   const googleProvider = getGoogleOAuthProvider();
   const payload = await googleProvider.verifyIdToken(idToken);
@@ -554,12 +573,6 @@ export async function registerWithGoogle(
     throw new ConflictError('An account with this email already exists. Please sign in and link your Google account.');
   }
 
-  const role = await authRepository.getRoleById(roleId);
-  if (!role) throw new HttpError('Selected role is not configured', 500);
-  if (!role.isPubliclyAssignable) {
-    throw new HttpError('Invalid role selected', 400);
-  }
-
   const client = await (await import('../../db/pool.js')).pool.connect();
   try {
     await client.query('BEGIN');
@@ -571,9 +584,9 @@ export async function registerWithGoogle(
     await client.query(
       `INSERT INTO users (
          id, email, password_hash, name, first_name, last_name, is_active,
-         email_verified, phone_verified, account_status
+         email_verified, phone_verified, account_status, registration_type
        )
-       VALUES ($1, $2, $3, $4, $5, $6, TRUE, $7, FALSE, $8)`,
+       VALUES ($1, $2, $3, $4, $5, $6, TRUE, $7, FALSE, $8, $9)`,
       [
         userId,
         payload.email.toLowerCase(),
@@ -583,12 +596,20 @@ export async function registerWithGoogle(
         lastName,
         payload.email_verified,
         payload.email_verified ? 'active' : 'pending_verification',
+        registrationType,
       ],
     );
 
     await client.query(
       'INSERT INTO user_roles (user_id, role_id) VALUES ($1, $2)',
-      [userId, roleId],
+      [userId, 'house_seeker'],
+    );
+
+    // Task 14.9: mirror the account role into the authorization registry (global scope).
+    await client.query(
+      `INSERT INTO role_assignments (id, role_id, user_id, scope)
+       VALUES (gen_random_uuid(), $2, $1, 'global')`,
+      [userId, 'house_seeker'],
     );
 
     const emailIdentityResult = await client.query(
@@ -646,8 +667,7 @@ export async function linkGoogleAccount(
 
   const user = await authRepository.findUserById(userId);
   const passwordVerified = await verifyPasswordForStepUp(userId, options.password);
-  const sameVerifiedEmail = Boolean(user?.emailVerified && user.email.toLowerCase() === payload.email.toLowerCase());
-  if (!isRecent(options.sessionCreatedAt) && !isRecent(user?.lastMfaVerifiedAt) && !passwordVerified && !sameVerifiedEmail) {
+  if (!isRecent(options.sessionCreatedAt) && !isRecent(user?.lastMfaVerifiedAt) && !passwordVerified) {
     throw new ForbiddenError('Please sign in again, verify with MFA, or confirm your password before linking Google.');
   }
 
@@ -798,15 +818,21 @@ export async function logout(sessionToken: string): Promise<void> {
 }
 
 export async function requestPasswordReset(email: string): Promise<{ resetToken?: string }> {
+  const normalizedEmail = email.trim().toLowerCase();
   const resetToken = randomBytes(32).toString('base64url');
   const created = await authRepository.createPasswordResetToken(
-    email,
+    normalizedEmail,
     hashToken(resetToken),
     new Date(Date.now() + RESET_DURATION_MS),
   );
   if (created) {
-    const emailProvider = getEmailProvider();
-    await emailProvider.sendPasswordResetEmail(email, resetToken);
+    try {
+      const emailProvider = getEmailProvider();
+      await emailProvider.sendPasswordResetEmail(normalizedEmail, resetToken);
+    } catch {
+      await authRepository.invalidatePasswordResetToken(hashToken(resetToken));
+      throw new HttpError('Recovery message delivery unavailable', 503, undefined, 'MESSAGE_DELIVERY_UNAVAILABLE');
+    }
   }
   return created ? { resetToken } : {};
 }
@@ -817,6 +843,8 @@ export async function resetPassword(token: string, password: string): Promise<vo
   if (!consumed) {
     throw new HttpError('Password reset token is invalid or expired', 400);
   }
+  const { invalidateUserPermissionCache } = await import('./authorization.service.js');
+  await invalidateUserPermissionCache(consumed);
   await recordCredentialChange(consumed, 'password_reset', null, null,
     'Your GetKeja password was reset.');
 }

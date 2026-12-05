@@ -5,6 +5,7 @@ import {
   requireUnitAccess,
   requireTenancyAccess,
   requireSiteVisitAccess,
+  requirePermission,
 } from '../auth/authorization.middleware.js';
 import { validate } from '../../middleware/validate.js';
 import {
@@ -29,6 +30,10 @@ import {
   upsertAvailabilityExceptionSchema,
   siteVisitListQuerySchema,
   siteVisitIdParamSchema,
+  mediaIdParamSchema,
+  assignSiteVisitSchema,
+  assignSiteVisitBodySchema,
+  leasingDashboardQuerySchema,
   createTenantSchema,
   updateTenantSchema,
   tenantQuerySchema,
@@ -45,10 +50,30 @@ import {
   // New schemas
   createPropertySchema,
   updatePropertySchema,
+  updatePropertyMediaSchema,
   propertyQuerySchema,
   createUnitSchema,
   updateUnitSchema,
   unitQuerySchema,
+  createInventorySectionSchema,
+  updateInventorySectionSchema,
+  inventorySectionQuerySchema,
+  createInventoryUnitSchema,
+  updateInventoryUnitSchema,
+  inventoryUnitQuerySchema,
+  inventoryOverviewParamSchema,
+  createPropertyPricingSchema,
+  updatePropertyPricingSchema,
+  propertyPricingQuerySchema,
+  createStudentRoomSchema,
+  updateStudentRoomSchema,
+  studentRoomQuerySchema,
+  createStudentBedSchema,
+  updateStudentBedSchema,
+  studentBedQuerySchema,
+  createShortStayAvailabilitySchema,
+  updateShortStayAvailabilitySchema,
+  shortStayAvailabilityQuerySchema,
   createPropertyDocumentSchema,
   updatePropertyDocumentSchema,
   createEnquirySchema,
@@ -75,7 +100,12 @@ import {
   createMoveInInspectionSchema,
   createMoveOutInspectionSchema,
   createInspectionItemSchema,
+  bulkModerationSchema,
 } from './landlord.schema.js';
+import {
+  receivePropertyImages,
+  receivePropertyVideo,
+} from './property-media.middleware.js';
 import {
   createListing,
   getListing,
@@ -83,6 +113,14 @@ import {
   deleteListing,
   listListings,
   publishListing,
+  submitListingForReview,
+  approveListing,
+  rejectListing,
+  getModerationHistory,
+  getModerationQueue,
+  getModerationDetail,
+  bulkApproveListings,
+  bulkRejectListings,
   pauseListing,
   resumeListing,
   withdrawListing,
@@ -100,6 +138,8 @@ import {
   cancelSiteVisitByLandlord,
   listLandlordSiteVisits,
   getLandlordSiteVisit,
+  assignSiteVisit,
+  listLeasingDashboard,
   createTenant,
   createTenantSafe,
   getTenant,
@@ -133,6 +173,44 @@ import {
   updateUnit,
   deleteUnit,
   listUnits,
+  getPropertyInventory,
+  createInventorySection,
+  getInventorySection,
+  listInventorySections,
+  updateInventorySection,
+  deleteInventorySection,
+  createInventoryUnit,
+  getInventoryUnit,
+  listInventoryUnits,
+  updateInventoryUnit,
+  deleteInventoryUnit,
+  getPropertyPricing,
+  createPricing,
+  getPricing,
+  listPricing,
+  updatePricing,
+  deletePricing,
+  createStudentRoom,
+  getStudentRoom,
+  listStudentRooms,
+  updateStudentRoom,
+  deleteStudentRoom,
+  createStudentBed,
+  getStudentBed,
+  listStudentBeds,
+  updateStudentBed,
+  deleteStudentBed,
+  getStudentInventory,
+  createShortStayAvailability,
+  getShortStayAvailability,
+  listShortStayAvailability,
+  updateShortStayAvailability,
+  deleteShortStayAvailability,
+  listPropertyMedia,
+  uploadPropertyImages,
+  uploadPropertyVideo,
+  updatePropertyMedia,
+  deletePropertyMedia,
   createPropertyDocument,
   listPropertyDocuments,
   createEnquiry,
@@ -196,6 +274,45 @@ export function createLandlordRouter(): Router {
   router.post('/listings/:listingId/withdraw', validate(withdrawListingSchema), withdrawListing);
   router.post('/listings/:listingId/archive', validate(archiveListingSchema), archiveListing);
 
+  // Task 16.8 — moderation workflow. Submission is a provider action; approval
+  // and rejection require the `property.moderate` permission (moderator role).
+  router.post('/listings/:listingId/submit-review', submitListingForReview);
+  router.get('/listings/:listingId/moderation', getModerationHistory);
+  router.post(
+    '/listings/:listingId/moderation/approve',
+    requirePermission('property.moderate'),
+    approveListing,
+  );
+  router.post(
+    '/listings/:listingId/moderation/reject',
+    requirePermission('property.moderate'),
+    rejectListing,
+  );
+
+  // Task 16.11 — moderator queue + review detail (permission-gated).
+  router.get(
+    '/moderation/queue',
+    requirePermission('property.moderate'),
+    getModerationQueue,
+  );
+  router.get(
+    '/moderation/listings/:listingId',
+    requirePermission('property.moderate'),
+    getModerationDetail,
+  );
+  router.post(
+    '/moderation/bulk/approve',
+    requirePermission('property.moderate'),
+    validate(bulkModerationSchema),
+    bulkApproveListings,
+  );
+  router.post(
+    '/moderation/bulk/reject',
+    requirePermission('property.moderate'),
+    validate(bulkModerationSchema),
+    bulkRejectListings,
+  );
+
   // ============================================================================
   // Properties
   // ============================================================================
@@ -213,6 +330,88 @@ export function createLandlordRouter(): Router {
   router.get('/units/:unitId', getUnit);
   router.patch('/units/:unitId', validate(updateUnitSchema), updateUnit);
   router.delete('/units/:unitId', deleteUnit);
+
+  // ============================================================================
+  // Unified Property Inventory — Sections + Units (Task 15.6)
+  // ============================================================================
+  router.get('/properties/:propertyId/inventory', validate(inventoryOverviewParamSchema, 'params'), getPropertyInventory);
+  router.post('/inventory-sections', validate(createInventorySectionSchema), createInventorySection);
+  router.get('/inventory-sections', validate(inventorySectionQuerySchema, 'query'), listInventorySections);
+  router.get('/inventory-sections/:sectionId', getInventorySection);
+  router.patch('/inventory-sections/:sectionId', validate(updateInventorySectionSchema), updateInventorySection);
+  router.delete('/inventory-sections/:sectionId', deleteInventorySection);
+  router.post('/inventory-units', validate(createInventoryUnitSchema), createInventoryUnit);
+  router.get('/inventory-units', validate(inventoryUnitQuerySchema, 'query'), listInventoryUnits);
+  router.get('/inventory-units/:unitId', getInventoryUnit);
+  router.patch('/inventory-units/:unitId', validate(updateInventoryUnitSchema), updateInventoryUnit);
+  router.delete('/inventory-units/:unitId', deleteInventoryUnit);
+
+  // ============================================================================
+  // Advertised Property Pricing — inventory-scoped (Task 15.7)
+  // ============================================================================
+  router.get('/properties/:propertyId/pricing', validate(inventoryOverviewParamSchema, 'params'), getPropertyPricing);
+  router.post('/pricing', validate(createPropertyPricingSchema), createPricing);
+  router.get('/pricing', validate(propertyPricingQuerySchema, 'query'), listPricing);
+  router.get('/pricing/:pricingId', getPricing);
+  router.patch('/pricing/:pricingId', validate(updatePropertyPricingSchema), updatePricing);
+  router.delete('/pricing/:pricingId', deletePricing);
+
+  // ============================================================================
+  // Student Accommodation — Rooms + Bed Spaces (Task 15.4)
+  // ============================================================================
+  router.get('/properties/:propertyId/student-inventory', validate(propertyIdParamSchema, 'params'), getStudentInventory);
+  router.post('/student-rooms', validate(createStudentRoomSchema), createStudentRoom);
+  router.get('/student-rooms', validate(studentRoomQuerySchema, 'query'), listStudentRooms);
+  router.get('/student-rooms/:roomId', getStudentRoom);
+  router.patch('/student-rooms/:roomId', validate(updateStudentRoomSchema), updateStudentRoom);
+  router.delete('/student-rooms/:roomId', deleteStudentRoom);
+  router.post('/student-rooms/:roomId/beds', validate(createStudentBedSchema), createStudentBed);
+  router.get('/student-beds', validate(studentBedQuerySchema, 'query'), listStudentBeds);
+  router.get('/student-beds/:bedId', getStudentBed);
+  router.patch('/student-beds/:bedId', validate(updateStudentBedSchema), updateStudentBed);
+  router.delete('/student-beds/:bedId', deleteStudentBed);
+
+  // ============================================================================
+  // Short-Stay Accommodation — Advertised Availability (Task 15.5)
+  // Marketing availability only; never a confirmed booking.
+  // ============================================================================
+  router.post('/short-stay-availability', validate(createShortStayAvailabilitySchema), createShortStayAvailability);
+  router.get('/short-stay-availability', validate(shortStayAvailabilityQuerySchema, 'query'), listShortStayAvailability);
+  router.get('/short-stay-availability/:availabilityId', getShortStayAvailability);
+  router.patch('/short-stay-availability/:availabilityId', validate(updateShortStayAvailabilitySchema), updateShortStayAvailability);
+  router.delete('/short-stay-availability/:availabilityId', deleteShortStayAvailability);
+
+  // ============================================================================
+  // Property Media (images + walkthrough video)
+  // ============================================================================
+  router.get(
+    '/properties/:propertyId/media',
+    validate(propertyIdParamSchema, 'params'),
+    listPropertyMedia,
+  );
+  router.post(
+    '/properties/:propertyId/media/images',
+    validate(propertyIdParamSchema, 'params'),
+    receivePropertyImages,
+    uploadPropertyImages,
+  );
+  router.post(
+    '/properties/:propertyId/media/video',
+    validate(propertyIdParamSchema, 'params'),
+    receivePropertyVideo,
+    uploadPropertyVideo,
+  );
+  router.patch(
+    '/properties/:propertyId/media/:mediaId',
+    validate(mediaIdParamSchema, 'params'),
+    validate(updatePropertyMediaSchema),
+    updatePropertyMedia,
+  );
+  router.delete(
+    '/properties/:propertyId/media/:mediaId',
+    validate(mediaIdParamSchema, 'params'),
+    deletePropertyMedia,
+  );
 
   // ============================================================================
   // Property Documents
@@ -268,6 +467,17 @@ export function createLandlordRouter(): Router {
     '/site-visits/:visitId',
     validate(siteVisitIdParamSchema, 'params'),
     getLandlordSiteVisit,
+  );
+  router.patch(
+    '/site-visits/:visitId/assign',
+    validate(siteVisitIdParamSchema, 'params'),
+    validate(assignSiteVisitBodySchema, 'body'),
+    assignSiteVisit,
+  );
+  router.get(
+    '/leasing-dashboard',
+    validate(leasingDashboardQuerySchema, 'query'),
+    listLeasingDashboard,
   );
 
   // ============================================================================

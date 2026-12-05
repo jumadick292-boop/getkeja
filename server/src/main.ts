@@ -17,6 +17,11 @@ import { startGarbageRecurringWorker, stopGarbageRecurringWorker } from './modul
 import { startLaundryOverdueWorker, stopLaundryOverdueWorker } from './modules/laundry/laundry-overdue.worker.js';
 import { startSchedulingWorker, stopSchedulingWorker } from './modules/scheduling/scheduling-reminders.worker.js';
 import { startRecurringBillingWorker, stopRecurringBillingWorker } from './modules/rms/billing/billing.worker.js';
+import { startArrearsReminderWorker, stopArrearsReminderWorker } from './modules/rms/arrears/arrears-reminder.worker.js';
+import { startMovingExpiryWorker, stopMovingExpiryWorker } from './modules/moving/moving-expiry.worker.js';
+import { startRecurringExpensesWorker, stopRecurringExpensesWorker } from './modules/rms/expenses/expenses.worker.js';
+import { startMarketplaceHandoffWorker, stopMarketplaceHandoffWorker } from './modules/marketplace/marketplace-handoff.worker.js';
+import { attachMessagingRealtime } from './modules/messaging/messaging.realtime.js';
 
 let env: Env;
 try {
@@ -148,11 +153,16 @@ async function start(): Promise<void> {
     const server = app.listen(env.PORT, () => {
       logger.info({ port: env.PORT }, 'server listening');
     });
+    await attachMessagingRealtime(server);
 
-    if (env.NOTIFICATION_OUTBOX_WORKER_ENABLED) {
+    if (env.NODE_ENV !== 'test' && env.NOTIFICATION_OUTBOX_WORKER_ENABLED) {
       await startOutboxWorker();
     }
-    await startAccountPurgeWorker();
+    if (env.NODE_ENV === 'test') {
+      logger.info('Pg-boss workers disabled during test mode');
+    } else {
+      await startMarketplaceHandoffWorker(logger);
+      await startAccountPurgeWorker();
     await startSearchAlertWorker();
     await startSiteVisitReminderWorker();
     await startMpesaReconciliationWorker();
@@ -162,6 +172,10 @@ async function start(): Promise<void> {
     await startLaundryOverdueWorker();
     await startSchedulingWorker();
     await startRecurringBillingWorker();
+    await startArrearsReminderWorker();
+    await startMovingExpiryWorker();
+      await startRecurringExpensesWorker();
+    }
 
     process.once('SIGTERM', () => shutdown(server, 'SIGTERM'));
     process.once('SIGINT', () => shutdown(server, 'SIGINT'));
@@ -189,6 +203,7 @@ function shutdown(server: Server, signal: NodeJS.Signals): void {
       logger.info('server closed');
     }
     await stopOutboxWorker();
+    await stopMarketplaceHandoffWorker();
     await stopAccountPurgeWorker();
     await stopSearchAlertWorker();
     await stopSiteVisitReminderWorker();
@@ -199,6 +214,9 @@ function shutdown(server: Server, signal: NodeJS.Signals): void {
     await stopLaundryOverdueWorker();
     await stopSchedulingWorker();
     await stopRecurringBillingWorker();
+    await stopArrearsReminderWorker();
+    await stopMovingExpiryWorker();
+    await stopRecurringExpensesWorker();
     await closeDatabase();
     await closeRedis();
     process.exit(error ? 1 : 0);

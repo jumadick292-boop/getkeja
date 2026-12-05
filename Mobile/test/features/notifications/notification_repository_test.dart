@@ -5,7 +5,6 @@ import 'package:get_keja_mobile/core/errors/app_exceptions.dart';
 import 'package:get_keja_mobile/features/notifications/data/datasources/notification_remote_datasource.dart';
 import 'package:get_keja_mobile/features/notifications/data/repositories/notification_repository_impl.dart';
 import 'package:get_keja_mobile/features/notifications/domain/entities/notification_model.dart';
-import 'package:get_keja_mobile/features/notifications/domain/repositories/notification_repository.dart';
 
 class _FakeRemoteDataSource implements NotificationRemoteDataSource {
   _FakeRemoteDataSource({

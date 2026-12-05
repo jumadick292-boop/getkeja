@@ -2,6 +2,7 @@ import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import request from 'supertest';
 import { createApp } from '../../app.js';
 import { pool } from '../../db/pool.js';
+import { createMfaAuthenticatedAccount } from '../../test-fixtures/mfa-authenticated-account.js';
 
 const app = createApp({ nodeEnv: 'test' });
 
@@ -10,35 +11,11 @@ const app = createApp({ nodeEnv: 'test' });
 // ---------------------------------------------------------------------------
 
 async function registerUser(role = 'tenant'): Promise<{ id: string; token: string }> {
-  const email = `prov${Date.now()}${Math.floor(Math.random() * 1e6)}@example.com`;
-  const phone = `+2547${Math.floor(Math.random() * 900000000 + 100000000)}`;
-  const reg = await request(app).post('/api/auth/register/email').send({
-    firstName: 'Prov',
-    lastName: 'User',
-    email,
-    password: 'password123',
-    role,
-    termsAccepted: true,
+  const account = await createMfaAuthenticatedAccount(app, {
+    legacyRole: role,
+    provisionedRoles: role === 'house_seeker' ? [] : [role],
   });
-  expect(reg.status, `role=${role} ${JSON.stringify(reg.body)}`).toBe(201);
-  await pool.query(
-    `UPDATE user_login_identities SET verified_at = NOW() WHERE identifier = $1 AND provider = 'email'`,
-    [email],
-  );
-  await pool.query(
-    `UPDATE users SET email_verified = TRUE, account_status = 'active', mfa_enrollment_required = FALSE WHERE email = $1`,
-    [email],
-  );
-  const user = await pool.query('SELECT id FROM users WHERE email = $1', [email]);
-  const userId = user.rows[0].id;
-  await pool.query(
-    `INSERT INTO user_roles (user_id, role_id) VALUES ($1, $2) ON CONFLICT DO NOTHING`,
-    [userId, role],
-  );
-  const login = await request(app).post('/api/auth/login/email').send({ email, password: 'password123' });
-  expect(login.status).toBe(200);
-  const token = login.headers['x-access-token'] as string;
-  return { id: userId, token };
+  return { id: account.id, token: account.accessToken };
 }
 
 function auth(token: string) {
@@ -530,6 +507,62 @@ describe('Provider domain foundation', () => {
         .set(auth(tenantA.token));
       expect(res.status).toBe(200);
       expect(res.body.data.length).toBeGreaterThanOrEqual(1);
+    });
+
+    it('matches exact active categories, filters public search, and paginates', async () => {
+      for (const [profileId, userId] of [
+        [moverProfileId, moverProvider.id],
+        [mover2ProfileId, mover2Provider.id],
+      ]) {
+        await pool.query(
+          `INSERT INTO provider_service_offerings
+             (specialized_profile_id, domain, category_id, title, description, status, created_by)
+           VALUES ($1, 'moving', 'moving_household', 'Moving service', 'Household move assistance', 'active', $2)`,
+          [profileId, userId],
+        );
+      }
+
+      const firstPage = await request(app)
+        .get('/api/v1/provider/discovery?categoryId=moving_household&domain=moving&county=Nairobi&search=assistance&limit=1&sortBy=name')
+        .set(auth(tenantA.token));
+      expect(firstPage.status).toBe(200);
+      expect(firstPage.body.data).toHaveLength(1);
+      expect(firstPage.body.data[0].offerings).toHaveLength(1);
+      expect(firstPage.body.data[0].offerings[0].categoryId).toBe('moving_household');
+      expect(firstPage.body.pagination).toMatchObject({
+        limit: 1,
+        offset: 0,
+        hasMore: true,
+      });
+
+      const wrongDomain = await request(app)
+        .get('/api/v1/provider/discovery?categoryId=moving_household&domain=solar&county=Nairobi')
+        .set(auth(tenantA.token));
+      expect(wrongDomain.status).toBe(200);
+      expect(wrongDomain.body.data).toHaveLength(0);
+
+      const secondPage = await request(app)
+        .get('/api/v1/provider/discovery?categoryId=moving_household&domain=moving&county=Nairobi&search=assistance&limit=1&offset=1&sortBy=name')
+        .set(auth(tenantA.token));
+      expect(secondPage.status).toBe(200);
+      expect(secondPage.body.data).toHaveLength(1);
+      expect(secondPage.body.pagination.hasMore).toBe(false);
+
+      const inactiveCategory = await pool.query(
+        `UPDATE service_categories SET is_active = FALSE WHERE id = 'moving_household'`,
+      );
+      try {
+        const inactive = await request(app)
+          .get('/api/v1/provider/discovery?categoryId=moving_household&domain=moving&county=Nairobi')
+          .set(auth(tenantA.token));
+        expect(inactive.status).toBe(200);
+        expect(inactive.body.data).toHaveLength(0);
+      } finally {
+        await pool.query(
+          `UPDATE service_categories SET is_active = TRUE WHERE id = 'moving_household'`,
+        );
+      }
+      expect(inactiveCategory.rowCount).toBe(1);
     });
 
     it('rejects invalid coordinate input', async () => {

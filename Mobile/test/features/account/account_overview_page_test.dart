@@ -62,6 +62,29 @@ void main() {
     );
     expect(emailIcon.color, isNot(phoneIcon.color));
   });
+
+  testWidgets('account overview exposes roles and support destinations', (
+    tester,
+  ) async {
+    await tester.pumpWidget(
+      ProviderScope(
+        overrides: [
+          authNotifierProvider.overrideWith((ref) => _AccountAuthNotifier()),
+          profilePhotoUrlProvider.overrideWith((ref) async => null),
+        ],
+        child: MaterialApp(
+          theme: AppTheme.light(),
+          localizationsDelegates: AppLocalizations.localizationsDelegates,
+          supportedLocales: AppLocalizations.supportedLocales,
+          home: const AccountOverviewPage(),
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+
+    expect(find.text('Roles & profiles'), findsOneWidget);
+    expect(find.text('Help & support'), findsOneWidget);
+  });
 }
 
 class _AccountAuthNotifier extends AuthNotifier {

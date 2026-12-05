@@ -6,12 +6,17 @@ import { describe, expect, it, afterAll } from 'vitest';
 import request from 'supertest';
 import { createApp } from '../../app.js';
 import { pool } from '../../db/pool.js';
+import { generate } from 'otplib';
+import * as authRepository from '../auth/auth.repository.js';
+import { encryptSecret } from '../auth/crypto.js';
 
 const app = createApp({ nodeEnv: 'test' });
 const future = new Date(Date.now() + 7 * 24 * 60 * 60 * 1000).toISOString();
 const moveDate = new Date(Date.now() + 10 * 24 * 60 * 60 * 1000).toISOString().slice(0, 10);
+const testTotpSecret = 'JBSWY3DPEHPK3PXPJBSWY3DPEHPK3PXP';
 
 interface Session { id: string; token: string }
+interface CustomerSession extends Session { savedLocationId: string }
 
 async function registerUser(role: string): Promise<Session> {
   const email = `mv_${role}_${Date.now()}_${Math.random().toString(36).slice(2)}@example.com`;
@@ -25,9 +30,21 @@ async function registerUser(role: string): Promise<Session> {
   const user = await pool.query<{ id: string }>('SELECT id FROM users WHERE email = $1', [email]);
   const userId = user.rows[0]!.id;
   await pool.query(`INSERT INTO user_roles (user_id, role_id) VALUES ($1, $2) ON CONFLICT DO NOTHING`, [userId, role]);
-  const login = await request(app).post('/api/auth/login/email').send({ email, password });
+  let login = await request(app).post('/api/auth/login/email').send({ email, password });
   expect(login.status).toBe(200);
-  return { id: userId, token: login.headers['x-access-token'] as string };
+  if (login.body.data.authenticationStatus === 'mfa_enrollment_required') {
+    const method = await authRepository.createMfaMethod(userId, 'totp', 'Test fixture', true, {});
+    await authRepository.updateMfaMethod(method.id, { isVerified: true });
+    await authRepository.createMfaTotpSecret(userId, method.id, encryptSecret(testTotpSecret), 'SHA1', 6, 30);
+    await authRepository.updateUserMfaEnrolled(userId, true);
+    login = await request(app).post('/api/auth/login/email').send({ email, password });
+  }
+  expect(login.body.data.authenticationStatus).toBe('mfa_required');
+  const code = await generate({ secret: testTotpSecret, period: 30, digits: 6, algorithm: 'sha1' });
+  const verified = await request(app).post('/api/v1/auth/mfa/verify')
+    .send({ challengeId: login.body.data.challengeId, totpCode: code });
+  expect(verified.status, JSON.stringify(verified.body)).toBe(200);
+  return { id: userId, token: verified.headers['x-access-token'] as string };
 }
 
 const auth = (token: string) => ({ Authorization: `Bearer ${token}` });
@@ -44,6 +61,23 @@ async function createApprovedProfile(userId: string, category = 'moving_service_
 const created = { users: [] as string[], profiles: [] as string[] };
 afterAll(async () => {
   // Delete moving jobs first (FK to profiles/users), then profiles, then users.
+  await pool.query(
+    `DELETE FROM marketplace_operations_handoffs
+      WHERE service_request_id IN (
+        SELECT id FROM service_requests WHERE customer_user_id = ANY($1::uuid[])
+      )
+         OR provider_profile_id = ANY($2::uuid[])`,
+    [created.users, created.profiles],
+  );
+  await pool.query(
+    `DELETE FROM invoices
+      WHERE source = 'moving'
+        AND created_by = ANY($1::uuid[])
+        AND NOT EXISTS (
+          SELECT 1 FROM wallet_ledger_entries entries WHERE entries.invoice_id = invoices.id
+        )`,
+    [created.users],
+  );
   await pool.query(
     `DELETE FROM moving_jobs WHERE provider_profile_id = ANY($1::uuid[]) OR customer_user_id = ANY($2::uuid[])`,
     [created.profiles, created.users],
@@ -67,19 +101,27 @@ async function newProvider() {
   return { id, token, profileId };
 }
 
-async function newCustomer() {
+async function newCustomer(): Promise<CustomerSession> {
   const { id, token } = await registerUser('tenant');
   created.users.push(id);
-  return { id, token };
+  const location = await pool.query<{ id: string }>(
+    `INSERT INTO saved_locations
+       (user_id, location_type, location_source, label, latitude, longitude, formatted_address)
+     VALUES ($1, 'personal_residential', 'manual_map_pin', 'Home', -1.2921, 36.8219, 'Nairobi')
+     RETURNING id`,
+    [id],
+  );
+  return { id, token, savedLocationId: location.rows[0]!.id };
 }
 
 // Drive a request to an accepted quotation; returns { requestId, quotationId }.
-async function acceptedQuotation(customer: Session, provider: Session & { profileId: string }) {
+async function acceptedQuotation(customer: CustomerSession, provider: Session & { profileId: string }) {
   const created1 = await request(app).post('/api/v1/marketplace/requests').set(auth(customer.token)).send({
     categoryId: 'moving_household',
     description: 'Move a 3 bedroom house across town next month',
     details: { rooms: 3 },
     serviceCounty: 'Nairobi',
+    savedLocationId: customer.savedLocationId,
   });
   const requestId = created1.body.data.id as string;
   const quote = await request(app).post(`/api/v1/marketplace/provider/requests/${requestId}/quotations`).set(auth(provider.token)).send({
@@ -100,7 +142,7 @@ describe('Task 13.6 moving operations', () => {
   it('1. accepted quotation creates exactly one job; duplicate prevented', async () => {
     const customer = await newCustomer();
     const provider = await newProvider();
-    const { quotationId } = await acceptedQuotation(customer, provider);
+    const { requestId, quotationId } = await acceptedQuotation(customer, provider);
 
     const job = await request(app).post('/api/v1/moving/provider/jobs').set(auth(provider.token)).send({
       quotationId,
@@ -114,7 +156,13 @@ describe('Task 13.6 moving operations', () => {
     expect(job.body.data.agreedPrice).toBe('18000.00');
 
     const dup = await request(app).post('/api/v1/moving/provider/jobs').set(auth(provider.token)).send({ quotationId });
-    expect(dup.status).toBe(409);
+    expect(dup.status).toBe(201);
+    expect(dup.body.data.id).toBe(job.body.data.id);
+    const jobs = await pool.query<{ count: string }>(
+      'SELECT COUNT(*)::text AS count FROM moving_jobs WHERE service_request_id = $1',
+      [requestId],
+    );
+    expect(Number(jobs.rows[0]!.count)).toBe(1);
   });
 
   it('2. full lifecycle to completion via customer confirmation', async () => {
@@ -133,7 +181,11 @@ describe('Task 13.6 moving operations', () => {
     for (const [to, expected] of [
       ['preparation', 'preparation'],
       ['ready_for_move', 'ready_for_move'],
+      ['heading_to_pickup', 'heading_to_pickup'],
+      ['arrived_at_pickup', 'arrived_at_pickup'],
+      ['loading', 'loading'],
       ['in_progress', 'in_progress'],
+      ['en_route_to_destination', 'en_route_to_destination'],
       ['arrived_at_destination', 'arrived_at_destination'],
       ['unloading', 'unloading'],
     ] as const) {

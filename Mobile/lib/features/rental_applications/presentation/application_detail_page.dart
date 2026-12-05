@@ -2,7 +2,7 @@ import 'package:file_picker/file_picker.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
-import 'package:get_keja_mobile/features/house_seeker/domain/repositories/house_seeker_repository.dart';
+import 'package:get_keja_mobile/core/widgets/design_widgets.dart';
 import 'package:get_keja_mobile/features/house_seeker/presentation/state/house_seeker_state.dart';
 import 'package:get_keja_mobile/features/rental_applications/domain/rental_application_models.dart';
 import 'package:get_keja_mobile/features/rental_applications/presentation/rental_application_providers.dart';
@@ -24,7 +24,8 @@ class RentalApplicationDetailPage extends ConsumerWidget {
       body: asyncDetail.when(
         loading: () => const Center(child: CircularProgressIndicator()),
         error: (error, _) => _ErrorRetry(
-          onRetry: () => ref.invalidate(applicationDetailProvider(applicationId)),
+          onRetry: () =>
+              ref.invalidate(applicationDetailProvider(applicationId)),
         ),
         data: (detail) => _DetailBody(detail: detail),
       ),
@@ -38,26 +39,26 @@ class _DetailBody extends ConsumerWidget {
   final RentalApplicationDetailModel detail;
 
   Future<void> _withdraw(BuildContext context, WidgetRef ref) async {
-    final confirmed = await showDialog<bool>(
+    final l10n = AppLocalizations.of(context)!;
+    final confirmed = await showAppConfirmationDialog(
       context: context,
-      builder: (ctx) => AlertDialog(
-        title: const Text('Withdraw application?'),
-        content: const Text('The landlord will be notified. This cannot be undone.'),
-        actions: [
-          TextButton(onPressed: () => Navigator.of(ctx).pop(false), child: const Text('Cancel')),
-          FilledButton(onPressed: () => Navigator.of(ctx).pop(true), child: const Text('Withdraw')),
-        ],
-      ),
+      title: l10n.rentalAppWithdrawConfirmTitle,
+      message: l10n.rentalAppWithdrawConfirmBody,
+      confirmLabel: l10n.rentalAppWithdraw,
+      cancelLabel: l10n.cancel,
+      destructive: true,
     );
     if (confirmed != true) return;
     try {
-      await ref.read(rentalApplicationRepositoryProvider).withdraw(detail.application.id);
+      await ref
+          .read(rentalApplicationRepositoryProvider)
+          .withdraw(detail.application.id);
       ref.invalidate(applicationDetailProvider(detail.application.id));
     } catch (error) {
       if (context.mounted) {
-        ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(content: Text('Could not withdraw: $error')),
-        );
+        ScaffoldMessenger.of(
+          context,
+        ).showSnackBar(SnackBar(content: Text('Could not withdraw: $error')));
       }
     }
   }
@@ -71,10 +72,15 @@ class _DetailBody extends ConsumerWidget {
         content: TextField(
           controller: controller,
           maxLines: 3,
-          decoration: const InputDecoration(hintText: 'Add your response or note'),
+          decoration: const InputDecoration(
+            hintText: 'Add your response or note',
+          ),
         ),
         actions: [
-          TextButton(onPressed: () => Navigator.of(ctx).pop(), child: const Text('Cancel')),
+          TextButton(
+            onPressed: () => Navigator.of(ctx).pop(),
+            child: const Text('Cancel'),
+          ),
           FilledButton(
             onPressed: () => Navigator.of(ctx).pop(controller.text.trim()),
             child: const Text('Resubmit'),
@@ -84,22 +90,25 @@ class _DetailBody extends ConsumerWidget {
     );
     if (note == null) return;
     try {
-      await ref
-          .read(rentalApplicationRepositoryProvider)
-          .resubmit(detail.application.id, <String, dynamic>{'responseNote': note});
+      await ref.read(rentalApplicationRepositoryProvider).resubmit(
+        detail.application.id,
+        <String, dynamic>{'responseNote': note},
+      );
       ref.invalidate(applicationDetailProvider(detail.application.id));
     } catch (error) {
       if (context.mounted) {
-        ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(content: Text('Could not resubmit: $error')),
-        );
+        ScaffoldMessenger.of(
+          context,
+        ).showSnackBar(SnackBar(content: Text('Could not resubmit: $error')));
       }
     }
   }
 
   Future<void> _openConversation(BuildContext context, WidgetRef ref) async {
     try {
-      final result = await ref.read(houseSeekerRepositoryProvider).startConversation(
+      final result = await ref
+          .read(houseSeekerRepositoryProvider)
+          .startConversation(
             propertyId: detail.application.propertyId,
             rentalApplicationId: detail.application.id,
             message: '',
@@ -133,18 +142,22 @@ class _DetailBody extends ConsumerWidget {
       return;
     }
     try {
-      await ref.read(rentalApplicationRepositoryProvider).uploadDocument(
+      await ref
+          .read(rentalApplicationRepositoryProvider)
+          .uploadDocument(
             detail.application.id,
             path,
             picked.name,
-            picked.extension == 'pdf' ? 'application/pdf' : 'image/${picked.extension ?? 'jpeg'}',
+            picked.extension == 'pdf'
+                ? 'application/pdf'
+                : 'image/${picked.extension ?? 'jpeg'}',
             category: 'supporting_document',
           );
       if (context.mounted) {
         ref.invalidate(applicationDetailProvider(detail.application.id));
-        ScaffoldMessenger.of(context).showSnackBar(
-          const SnackBar(content: Text('Document uploaded.')),
-        );
+        ScaffoldMessenger.of(
+          context,
+        ).showSnackBar(const SnackBar(content: Text('Document uploaded.')));
       }
     } catch (error) {
       if (context.mounted) {
@@ -163,7 +176,10 @@ class _DetailBody extends ConsumerWidget {
       padding: const EdgeInsets.all(16),
       children: [
         if (app.propertyTitle != null) ...[
-          Text(app.propertyTitle!, style: Theme.of(context).textTheme.titleLarge),
+          Text(
+            app.propertyTitle!,
+            style: Theme.of(context).textTheme.titleLarge,
+          ),
           const SizedBox(height: 4),
         ],
         _StatusChip(status: app.status),
@@ -193,14 +209,23 @@ class _DetailBody extends ConsumerWidget {
         ],
         const SizedBox(height: 12),
         if (app.proposedRentAmount != null)
-          _Row(label: l10n.rentalAppProposedRent, value: 'KES ${app.proposedRentAmount}'),
+          _Row(
+            label: l10n.rentalAppProposedRent,
+            value: 'KES ${app.proposedRentAmount}',
+          ),
         if (app.preferredStartDate != null)
-          _Row(label: l10n.rentalAppPreferredStart, value: app.preferredStartDate!),
+          _Row(
+            label: l10n.rentalAppPreferredStart,
+            value: app.preferredStartDate!,
+          ),
         if (app.preferredEndDate != null)
           _Row(label: l10n.rentalAppPreferredEnd, value: app.preferredEndDate!),
         if (detail.documents.isNotEmpty) ...[
           const SizedBox(height: 16),
-          Text(l10n.rentalAppDocuments, style: Theme.of(context).textTheme.titleMedium),
+          Text(
+            l10n.rentalAppDocuments,
+            style: Theme.of(context).textTheme.titleMedium,
+          ),
           ...detail.documents.map(
             (doc) => ListTile(
               leading: const Icon(Icons.description_outlined),
@@ -211,7 +236,10 @@ class _DetailBody extends ConsumerWidget {
             ),
           ),
         ],
-        if (app.status == 'draft' || app.status == 'information_requested' || app.status == 'pending_documents' || app.canRespondToInfo) ...[
+        if (app.status == 'draft' ||
+            app.status == 'information_requested' ||
+            app.status == 'pending_documents' ||
+            app.canRespondToInfo) ...[
           const SizedBox(height: 8),
           OutlinedButton.icon(
             onPressed: () => _uploadDocument(context, ref),
@@ -220,9 +248,41 @@ class _DetailBody extends ConsumerWidget {
           ),
         ],
         const SizedBox(height: 16),
-        Text(l10n.rentalAppTimeline, style: Theme.of(context).textTheme.titleMedium),
+        Text(
+          l10n.rentalAppTimeline,
+          style: Theme.of(context).textTheme.titleMedium,
+        ),
         const SizedBox(height: 8),
-        ...detail.history.map((entry) => _TimelineEntry(entry: entry)),
+        AppTimeline(
+          emptyMessage: l10n.rentalAppNoHistory,
+          entries: detail.history
+              .map((entry) {
+                final status = entry.newStatus ?? entry.action;
+                final normalized = status.toLowerCase();
+                final tone = switch (normalized) {
+                  'approved' ||
+                  'completed' ||
+                  'onboarded' => AppTimelineTone.success,
+                  'rejected' ||
+                  'withdrawn' ||
+                  'expired' ||
+                  'cancelled' => AppTimelineTone.error,
+                  'information_requested' ||
+                  'pending_documents' ||
+                  'pending' => AppTimelineTone.warning,
+                  _ => AppTimelineTone.info,
+                };
+                return AppTimelineEntry(
+                  title: _humanizeEvent(status),
+                  subtitle: entry.action == status
+                      ? null
+                      : _humanizeEvent(entry.action),
+                  timestamp: entry.createdAt,
+                  tone: tone,
+                );
+              })
+              .toList(growable: false),
+        ),
         const SizedBox(height: 24),
         if (app.canRespondToInfo)
           FilledButton.icon(
@@ -288,21 +348,10 @@ class _Row extends StatelessWidget {
   }
 }
 
-class _TimelineEntry extends StatelessWidget {
-  const _TimelineEntry({required this.entry});
-  final ApplicationHistoryEntry entry;
-
-  @override
-  Widget build(BuildContext context) {
-    final status = (entry.newStatus ?? entry.action).replaceAll('_', ' ');
-    return ListTile(
-      dense: true,
-      contentPadding: EdgeInsets.zero,
-      leading: const Icon(Icons.circle, size: 10),
-      title: Text(status[0].toUpperCase() + status.substring(1)),
-      subtitle: entry.createdAt != null ? Text(entry.createdAt!) : null,
-    );
-  }
+String _humanizeEvent(String value) {
+  final words = value.replaceAll('_', ' ').trim();
+  if (words.isEmpty) return words;
+  return words[0].toUpperCase() + words.substring(1);
 }
 
 class _ErrorRetry extends StatelessWidget {

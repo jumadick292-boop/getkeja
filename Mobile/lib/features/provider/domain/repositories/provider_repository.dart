@@ -5,6 +5,12 @@ abstract class ProviderRepository {
 
   Future<List<Map<String, dynamic>>> listProfiles();
   Future<Map<String, dynamic>> createProfile(Map<String, dynamic> body);
+  Future<Map<String, dynamic>> getProfile(String profileId);
+  Future<Map<String, dynamic>> updateProfile(
+    String profileId,
+    Map<String, dynamic> body,
+  );
+  Future<Map<String, dynamic>> submitProfile(String profileId);
 
   Future<List<Map<String, dynamic>>> listOrganizations();
   Future<Map<String, dynamic>> createOrganization(Map<String, dynamic> body);
@@ -17,6 +23,7 @@ abstract class ProviderRepository {
 
   // ---- Service catalogue (Task 13.4) ----
   Future<Map<String, dynamic>> getCatalogue({String? domain});
+  Future<Map<String, dynamic>> getEligibleCatalogue({String? organizationId});
   Future<List<Map<String, dynamic>>> listOfferings({
     String? organizationId,
     String? domain,

@@ -21,18 +21,47 @@ class InstallationOperationsRemoteDataSource {
     } else if (error.message != null) {
       message = error.message!;
     }
-    if (statusCode == 401) return UnauthorizedException(message, statusCode: statusCode, originalError: error);
-    if (statusCode == 403) return ForbiddenException(message, statusCode: statusCode, originalError: error);
-    if (statusCode == 404) return ServerException(message: message, code: 'NOT_FOUND', statusCode: 404, originalError: error);
-    if (statusCode == 409) return ServerException(message: message, code: 'CONFLICT', statusCode: 409, originalError: error);
-    return ServerException(message: message, statusCode: statusCode ?? 500, originalError: error);
+    if (statusCode == 401)
+      return UnauthorizedException(
+        message,
+        statusCode: statusCode,
+        originalError: error,
+      );
+    if (statusCode == 403)
+      return ForbiddenException(
+        message,
+        statusCode: statusCode,
+        originalError: error,
+      );
+    if (statusCode == 404)
+      return ServerException(
+        message: message,
+        code: 'NOT_FOUND',
+        statusCode: 404,
+        originalError: error,
+      );
+    if (statusCode == 409)
+      return ServerException(
+        message: message,
+        code: 'CONFLICT',
+        statusCode: 409,
+        originalError: error,
+      );
+    return ServerException(
+      message: message,
+      statusCode: statusCode ?? 500,
+      originalError: error,
+    );
   }
 
   Future<List<Map<String, dynamic>>> listCustomerJobs({String? status}) async {
     try {
       final res = await _dio.get<Map<String, dynamic>>(
         '$_basePath/jobs',
-        queryParameters: <String, dynamic>{if (status != null) 'status': status, 'limit': 50},
+        queryParameters: <String, dynamic>{
+          if (status != null) 'status': status,
+          'limit': 50,
+        },
       );
       return (res.data?['data'] as List<dynamic>? ?? <dynamic>[])
           .whereType<Map<String, dynamic>>()
@@ -44,55 +73,88 @@ class InstallationOperationsRemoteDataSource {
 
   Future<Map<String, dynamic>> getCustomerJob(String jobId) async {
     try {
-      final res = await _dio.get<Map<String, dynamic>>('$_basePath/jobs/$jobId');
-      return (res.data?['data'] as Map<String, dynamic>).cast<String, dynamic>();
+      final res = await _dio.get<Map<String, dynamic>>(
+        '$_basePath/jobs/$jobId',
+      );
+      return (res.data?['data'] as Map<String, dynamic>)
+          .cast<String, dynamic>();
     } on DioException catch (e) {
       throw _mapError(e);
     }
   }
 
-  Future<Map<String, dynamic>> confirmCompletion(String jobId, {required bool confirm, String? notes}) async {
+  Future<Map<String, dynamic>> confirmCompletion(
+    String jobId, {
+    required bool confirm,
+    String? notes,
+    Map<String, dynamic>? exception,
+  }) async {
     try {
       final res = await _dio.post<Map<String, dynamic>>(
         '$_basePath/jobs/$jobId/confirm-completion',
-        data: <String, dynamic>{'confirm': confirm, if (notes != null) 'notes': notes},
+        data: <String, dynamic>{
+          'confirm': confirm,
+          if (notes != null) 'notes': notes,
+          if (exception != null) 'exception': exception,
+        },
       );
-      return (res.data?['data'] as Map<String, dynamic>).cast<String, dynamic>();
+      return (res.data?['data'] as Map<String, dynamic>)
+          .cast<String, dynamic>();
     } on DioException catch (e) {
       throw _mapError(e);
     }
   }
 
-  Future<Map<String, dynamic>> decideAmendment(String jobId, String amendmentId, {required bool approve}) async {
+  Future<Map<String, dynamic>> decideAmendment(
+    String jobId,
+    String amendmentId, {
+    required bool approve,
+  }) async {
     try {
       final res = await _dio.post<Map<String, dynamic>>(
         '$_basePath/jobs/$jobId/amendments/$amendmentId/decide',
         data: <String, dynamic>{'decision': approve ? 'approve' : 'reject'},
       );
-      return (res.data?['data'] as Map<String, dynamic>).cast<String, dynamic>();
+      return (res.data?['data'] as Map<String, dynamic>)
+          .cast<String, dynamic>();
     } on DioException catch (e) {
       throw _mapError(e);
     }
   }
 
-  Future<Map<String, dynamic>> decideEquipment(String jobId, String equipmentId, {required bool approve}) async {
+  Future<Map<String, dynamic>> decideEquipment(
+    String jobId,
+    String equipmentId, {
+    required bool approve,
+  }) async {
     try {
       final res = await _dio.post<Map<String, dynamic>>(
         '$_basePath/jobs/$jobId/equipment/$equipmentId/decide',
         data: <String, dynamic>{'decision': approve ? 'approve' : 'reject'},
       );
-      return (res.data?['data'] as Map<String, dynamic>).cast<String, dynamic>();
+      return (res.data?['data'] as Map<String, dynamic>)
+          .cast<String, dynamic>();
     } on DioException catch (e) {
       throw _mapError(e);
     }
   }
 
-  Future<List<Map<String, dynamic>>> listProviderJobs({String? status, String? organizationId}) async {
+  Future<List<Map<String, dynamic>>> listProviderJobs({
+    String? status,
+    String? organizationId,
+  }) async {
     try {
       final res = await _dio.get<Map<String, dynamic>>(
         '$_basePath/provider/jobs',
-        options: Options(headers: <String, dynamic>{if (organizationId != null) 'x-organization-id': organizationId}),
-        queryParameters: <String, dynamic>{if (status != null) 'status': status, 'limit': 50},
+        options: Options(
+          headers: <String, dynamic>{
+            if (organizationId != null) 'x-organization-id': organizationId,
+          },
+        ),
+        queryParameters: <String, dynamic>{
+          if (status != null) 'status': status,
+          'limit': 50,
+        },
       );
       return (res.data?['data'] as List<dynamic>? ?? <dynamic>[])
           .whereType<Map<String, dynamic>>()
@@ -102,129 +164,267 @@ class InstallationOperationsRemoteDataSource {
     }
   }
 
-  Future<Map<String, dynamic>> getProviderJob(String jobId, {String? organizationId}) async {
+  Future<Map<String, dynamic>> getProviderJob(
+    String jobId, {
+    String? organizationId,
+  }) async {
     try {
       final res = await _dio.get<Map<String, dynamic>>(
         '$_basePath/provider/jobs/$jobId',
-        options: Options(headers: <String, dynamic>{if (organizationId != null) 'x-organization-id': organizationId}),
+        options: Options(
+          headers: <String, dynamic>{
+            if (organizationId != null) 'x-organization-id': organizationId,
+          },
+        ),
       );
-      return (res.data?['data'] as Map<String, dynamic>).cast<String, dynamic>();
+      return (res.data?['data'] as Map<String, dynamic>)
+          .cast<String, dynamic>();
     } on DioException catch (e) {
       throw _mapError(e);
     }
   }
 
-  Future<Map<String, dynamic>> updateProgress(String jobId, String to, {String? reason, String? organizationId}) async {
+  Future<Map<String, dynamic>> updateProgress(
+    String jobId,
+    String to, {
+    String? reason,
+    String? organizationId,
+  }) async {
     try {
       final res = await _dio.post<Map<String, dynamic>>(
         '$_basePath/provider/jobs/$jobId/progress',
-        options: Options(headers: <String, dynamic>{if (organizationId != null) 'x-organization-id': organizationId}),
+        options: Options(
+          headers: <String, dynamic>{
+            if (organizationId != null) 'x-organization-id': organizationId,
+          },
+        ),
         data: <String, dynamic>{'to': to, if (reason != null) 'reason': reason},
       );
-      return (res.data?['data'] as Map<String, dynamic>).cast<String, dynamic>();
+      return (res.data?['data'] as Map<String, dynamic>)
+          .cast<String, dynamic>();
     } on DioException catch (e) {
       throw _mapError(e);
     }
   }
 
-  Future<Map<String, dynamic>> submitCompletion(String jobId, {String? notes, String? organizationId}) async {
+  Future<Map<String, dynamic>> submitCompletion(
+    String jobId, {
+    String? notes,
+    String? organizationId,
+  }) async {
     try {
       final res = await _dio.post<Map<String, dynamic>>(
         '$_basePath/provider/jobs/$jobId/completion',
-        options: Options(headers: <String, dynamic>{if (organizationId != null) 'x-organization-id': organizationId}),
+        options: Options(
+          headers: <String, dynamic>{
+            if (organizationId != null) 'x-organization-id': organizationId,
+          },
+        ),
         data: <String, dynamic>{if (notes != null) 'notes': notes},
       );
-      return (res.data?['data'] as Map<String, dynamic>).cast<String, dynamic>();
+      return (res.data?['data'] as Map<String, dynamic>)
+          .cast<String, dynamic>();
     } on DioException catch (e) {
       throw _mapError(e);
     }
   }
 
-  Future<Map<String, dynamic>> recordAssessment(String jobId, Map<String, dynamic> body, {String? organizationId}) async {
+  Future<Map<String, dynamic>> failJob(
+    String jobId,
+    String reason, {
+    String? organizationId,
+  }) async {
+    try {
+      final res = await _dio.post<Map<String, dynamic>>(
+        '$_basePath/provider/jobs/$jobId/fail',
+        options: Options(
+          headers: <String, dynamic>{
+            if (organizationId != null) 'x-organization-id': organizationId,
+          },
+        ),
+        data: <String, dynamic>{'reason': reason},
+      );
+      return (res.data?['data'] as Map<String, dynamic>)
+          .cast<String, dynamic>();
+    } on DioException catch (e) {
+      throw _mapError(e);
+    }
+  }
+
+  Future<Map<String, dynamic>> cancelJob(
+    String jobId,
+    String reason, {
+    String? organizationId,
+  }) async {
+    try {
+      final res = await _dio.post<Map<String, dynamic>>(
+        '$_basePath/provider/jobs/$jobId/cancel',
+        options: Options(
+          headers: <String, dynamic>{
+            if (organizationId != null) 'x-organization-id': organizationId,
+          },
+        ),
+        data: <String, dynamic>{'reason': reason},
+      );
+      return (res.data?['data'] as Map<String, dynamic>)
+          .cast<String, dynamic>();
+    } on DioException catch (e) {
+      throw _mapError(e);
+    }
+  }
+
+  Future<Map<String, dynamic>> recordAssessment(
+    String jobId,
+    Map<String, dynamic> body, {
+    String? organizationId,
+  }) async {
     try {
       final res = await _dio.post<Map<String, dynamic>>(
         '$_basePath/provider/jobs/$jobId/assessments',
-        options: Options(headers: <String, dynamic>{if (organizationId != null) 'x-organization-id': organizationId}),
+        options: Options(
+          headers: <String, dynamic>{
+            if (organizationId != null) 'x-organization-id': organizationId,
+          },
+        ),
         data: body,
       );
-      return (res.data?['data'] as Map<String, dynamic>).cast<String, dynamic>();
+      return (res.data?['data'] as Map<String, dynamic>)
+          .cast<String, dynamic>();
     } on DioException catch (e) {
       throw _mapError(e);
     }
   }
 
-  Future<Map<String, dynamic>> createPlan(String jobId, Map<String, dynamic> body, {String? organizationId}) async {
+  Future<Map<String, dynamic>> createPlan(
+    String jobId,
+    Map<String, dynamic> body, {
+    String? organizationId,
+  }) async {
     try {
       final res = await _dio.post<Map<String, dynamic>>(
         '$_basePath/provider/jobs/$jobId/plans',
-        options: Options(headers: <String, dynamic>{if (organizationId != null) 'x-organization-id': organizationId}),
+        options: Options(
+          headers: <String, dynamic>{
+            if (organizationId != null) 'x-organization-id': organizationId,
+          },
+        ),
         data: body,
       );
-      return (res.data?['data'] as Map<String, dynamic>).cast<String, dynamic>();
+      return (res.data?['data'] as Map<String, dynamic>)
+          .cast<String, dynamic>();
     } on DioException catch (e) {
       throw _mapError(e);
     }
   }
 
-  Future<Map<String, dynamic>> addEquipment(String jobId, Map<String, dynamic> body, {String? organizationId}) async {
+  Future<Map<String, dynamic>> addEquipment(
+    String jobId,
+    Map<String, dynamic> body, {
+    String? organizationId,
+  }) async {
     try {
       final res = await _dio.post<Map<String, dynamic>>(
         '$_basePath/provider/jobs/$jobId/equipment',
-        options: Options(headers: <String, dynamic>{if (organizationId != null) 'x-organization-id': organizationId}),
+        options: Options(
+          headers: <String, dynamic>{
+            if (organizationId != null) 'x-organization-id': organizationId,
+          },
+        ),
         data: body,
       );
-      return (res.data?['data'] as Map<String, dynamic>).cast<String, dynamic>();
+      return (res.data?['data'] as Map<String, dynamic>)
+          .cast<String, dynamic>();
     } on DioException catch (e) {
       throw _mapError(e);
     }
   }
 
-  Future<Map<String, dynamic>> recordTest(String jobId, Map<String, dynamic> body, {String? organizationId}) async {
+  Future<Map<String, dynamic>> recordTest(
+    String jobId,
+    Map<String, dynamic> body, {
+    String? organizationId,
+  }) async {
     try {
       final res = await _dio.post<Map<String, dynamic>>(
         '$_basePath/provider/jobs/$jobId/tests',
-        options: Options(headers: <String, dynamic>{if (organizationId != null) 'x-organization-id': organizationId}),
+        options: Options(
+          headers: <String, dynamic>{
+            if (organizationId != null) 'x-organization-id': organizationId,
+          },
+        ),
         data: body,
       );
-      return (res.data?['data'] as Map<String, dynamic>).cast<String, dynamic>();
+      return (res.data?['data'] as Map<String, dynamic>)
+          .cast<String, dynamic>();
     } on DioException catch (e) {
       throw _mapError(e);
     }
   }
 
-  Future<Map<String, dynamic>> addAttachment(String jobId, Map<String, dynamic> body, {String? organizationId}) async {
+  Future<Map<String, dynamic>> addAttachment(
+    String jobId,
+    Map<String, dynamic> body, {
+    String? organizationId,
+  }) async {
     try {
       final res = await _dio.post<Map<String, dynamic>>(
         '$_basePath/provider/jobs/$jobId/attachments',
-        options: Options(headers: <String, dynamic>{if (organizationId != null) 'x-organization-id': organizationId}),
+        options: Options(
+          headers: <String, dynamic>{
+            if (organizationId != null) 'x-organization-id': organizationId,
+          },
+        ),
         data: body,
       );
-      return (res.data?['data'] as Map<String, dynamic>).cast<String, dynamic>();
+      return (res.data?['data'] as Map<String, dynamic>)
+          .cast<String, dynamic>();
     } on DioException catch (e) {
       throw _mapError(e);
     }
   }
 
-  Future<Map<String, dynamic>> assignStaff(String jobId, String userId, {String? label, String? organizationId}) async {
+  Future<Map<String, dynamic>> assignStaff(
+    String jobId,
+    String userId, {
+    String? label,
+    String? organizationId,
+  }) async {
     try {
       final res = await _dio.post<Map<String, dynamic>>(
         '$_basePath/provider/jobs/$jobId/staff',
-        options: Options(headers: <String, dynamic>{if (organizationId != null) 'x-organization-id': organizationId}),
-        data: <String, dynamic>{'userId': userId, if (label != null) 'label': label},
+        options: Options(
+          headers: <String, dynamic>{
+            if (organizationId != null) 'x-organization-id': organizationId,
+          },
+        ),
+        data: <String, dynamic>{
+          'userId': userId,
+          if (label != null) 'label': label,
+        },
       );
-      return (res.data?['data'] as Map<String, dynamic>).cast<String, dynamic>();
+      return (res.data?['data'] as Map<String, dynamic>)
+          .cast<String, dynamic>();
     } on DioException catch (e) {
       throw _mapError(e);
     }
   }
 
-  Future<Map<String, dynamic>> revokeStaff(String jobId, String staffUserId, {String? organizationId}) async {
+  Future<Map<String, dynamic>> revokeStaff(
+    String jobId,
+    String staffUserId, {
+    String? organizationId,
+  }) async {
     try {
       final res = await _dio.delete<Map<String, dynamic>>(
         '$_basePath/provider/jobs/$jobId/staff/$staffUserId',
-        options: Options(headers: <String, dynamic>{if (organizationId != null) 'x-organization-id': organizationId}),
+        options: Options(
+          headers: <String, dynamic>{
+            if (organizationId != null) 'x-organization-id': organizationId,
+          },
+        ),
       );
-      return (res.data?['data'] as Map<String, dynamic>).cast<String, dynamic>();
+      return (res.data?['data'] as Map<String, dynamic>)
+          .cast<String, dynamic>();
     } on DioException catch (e) {
       throw _mapError(e);
     }

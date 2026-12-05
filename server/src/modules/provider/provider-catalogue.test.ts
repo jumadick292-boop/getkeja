@@ -3,6 +3,7 @@ import { describe, expect, it, afterAll } from 'vitest';
 import request from 'supertest';
 import { createApp } from '../../app.js';
 import { pool } from '../../db/pool.js';
+import { createMfaAuthenticatedAccount } from '../../test-fixtures/mfa-authenticated-account.js';
 
 const app = createApp({ nodeEnv: 'test' });
 
@@ -12,28 +13,11 @@ interface Session {
 }
 
 async function registerUser(role: string): Promise<Session> {
-  const email = `cat_${role}_${Date.now()}_${Math.random().toString(36).slice(2)}@example.com`;
-  const password = 'password123';
-  const reg = await request(app).post('/api/auth/register/email').send({
-    firstName: 'Cat',
-    lastName: 'Tester',
-    email,
-    password,
-    role,
-    termsAccepted: true,
+  const account = await createMfaAuthenticatedAccount(app, {
+    legacyRole: role,
+    provisionedRoles: [role],
   });
-  expect(reg.status, `role=${role} ${JSON.stringify(reg.body)}`).toBe(201);
-  await pool.query(`UPDATE user_login_identities SET verified_at = NOW() WHERE identifier = $1 AND provider = 'email'`, [email]);
-  await pool.query(
-    `UPDATE users SET email_verified = TRUE, account_status = 'active', mfa_enrollment_required = FALSE WHERE email = $1`,
-    [email],
-  );
-  const user = await pool.query<{ id: string }>('SELECT id FROM users WHERE email = $1', [email]);
-  const userId = user.rows[0]!.id;
-  await pool.query(`INSERT INTO user_roles (user_id, role_id) VALUES ($1, $2) ON CONFLICT DO NOTHING`, [userId, role]);
-  const login = await request(app).post('/api/auth/login/email').send({ email, password });
-  expect(login.status).toBe(200);
-  return { id: userId, token: login.headers['x-access-token'] as string };
+  return { id: account.id, token: account.accessToken };
 }
 
 function auth(token: string) {
@@ -459,5 +443,132 @@ describe('Task 13.4 provider service catalogue', () => {
       .set(auth(token))
       .send({ hours: [{ dayOfWeek: 1, openTime: '08:00', closeTime: '17:00' }] });
     expect(res.status).toBe(400);
+  });
+
+  it('26. Solar offering capabilities and pricing are publishable and discoverable', async () => {
+    const { token, profileId } = await newProvider('solar_service_provider');
+    await request(app)
+      .post('/api/v1/provider/service-areas')
+      .set(auth(token))
+      .send({ specializedProfileId: profileId, county: 'Nairobi', city: 'Nairobi' });
+    const created = await request(app)
+      .post('/api/v1/provider/services')
+      .set(auth(token))
+      .send({
+        profileId,
+        domain: 'solar',
+        categoryId: 'solar_installation',
+        title: 'Residential Solar',
+        description: 'Panels, inverter and battery installations',
+        status: 'active',
+        config: {
+          supportedSystemTypes: ['grid_tied', 'hybrid'],
+          supportedCapacityRangeKw: { min: 1, max: 20 },
+          installationScope: 'Supply and installation',
+        },
+        capabilities: [
+          { capabilityId: 'solar_new_install', enabled: true, detail: 'Residential and commercial systems' },
+          { capabilityId: 'solar_battery', enabled: true, detail: 'Battery backup systems' },
+        ],
+        pricing: {
+          pricingModel: 'starting',
+          currency: 'KES',
+          baseAmount: 120000,
+          isIndicative: true,
+          quotationRequired: true,
+          priceNotes: 'Final scope confirmed after assessment',
+        },
+      });
+    expect(created.status, JSON.stringify(created.body)).toBe(201);
+    expect(created.body.data.capabilities.length).toBe(2);
+    expect(created.body.data.pricing.baseAmount).toBe('120000.00');
+
+    const discovery = await request(app)
+      .get('/api/v1/provider/discovery?category=solar_service_provider&county=Nairobi')
+      .set(auth(token));
+    expect(discovery.status).toBe(200);
+    const solar = discovery.body.data.find((p: { profileId: string }) => p.profileId === profileId);
+    expect(solar).toBeDefined();
+    expect(solar.offerings.some((o: { categoryId: string }) => o.categoryId === 'solar_installation')).toBe(true);
+  });
+
+  it('27. Pest Control offering capabilities and pricing are publishable', async () => {
+    const { token, profileId } = await newProvider('pest_control_service_provider');
+    await request(app)
+      .post('/api/v1/provider/service-areas')
+      .set(auth(token))
+      .send({ specializedProfileId: profileId, county: 'Nairobi', city: 'Nairobi' });
+    const created = await request(app)
+      .post('/api/v1/provider/services')
+      .set(auth(token))
+      .send({
+        profileId,
+        domain: 'pest_control',
+        categoryId: 'pest_control_general',
+        title: 'Residential Pest Control',
+        description: 'Inspection and pest-control treatments',
+        status: 'active',
+        config: {
+          supportedTreatments: ['inspection', 'spraying', 'baiting'],
+          fumigationAvailable: false,
+        },
+        capabilities: [
+          { capabilityId: 'pest_inspection', enabled: true, detail: 'On-site inspection and identification' },
+          { capabilityId: 'pest_cockroaches', enabled: true, detail: 'Cockroach treatment' },
+        ],
+        pricing: {
+          pricingModel: 'starting',
+          currency: 'KES',
+          baseAmount: 4500,
+          isIndicative: true,
+          quotationRequired: true,
+          priceNotes: 'Treatment scope confirmed after inspection',
+        },
+      });
+    expect(created.status, JSON.stringify(created.body)).toBe(201);
+    expect(created.body.data.capabilities.length).toBe(2);
+    expect(created.body.data.pricing.baseAmount).toBe('4500.00');
+  });
+
+  it('28. Cleaning providers can publish Landscaping and Gardening offerings', async () => {
+    const { token, profileId } = await newProvider('cleaning_service_provider');
+    await request(app)
+      .post('/api/v1/provider/service-areas')
+      .set(auth(token))
+      .send({ specializedProfileId: profileId, county: 'Nairobi', city: 'Nairobi' });
+
+    const landscaping = await request(app)
+      .post('/api/v1/provider/services')
+      .set(auth(token))
+      .send({
+        profileId,
+        domain: 'landscaping',
+        categoryId: 'landscaping_general',
+        title: 'Residential landscaping',
+        description: 'Garden maintenance and landscaping',
+        status: 'active',
+        config: { workTypes: ['mowing', 'trimming', 'planting'] },
+        capabilities: [
+          { capabilityId: 'landscaping_mow', enabled: true, detail: 'Mowing and garden maintenance' },
+        ],
+        pricing: {
+          pricingModel: 'starting',
+          currency: 'KES',
+          baseAmount: 2500,
+          isIndicative: true,
+          quotationRequired: true,
+          priceNotes: 'Final scope confirmed after assessment',
+        },
+      });
+    expect(landscaping.status, JSON.stringify(landscaping.body)).toBe(201);
+    expect(landscaping.body.data.capabilities.length).toBe(1);
+
+    const discovery = await request(app)
+      .get('/api/v1/provider/discovery?category=cleaning_service_provider&county=Nairobi')
+      .set(auth(token));
+    expect(discovery.status).toBe(200);
+    const provider = discovery.body.data.find((p: { profileId: string }) => p.profileId === profileId);
+    expect(provider).toBeDefined();
+    expect(provider.offerings.some((o: { categoryId: string }) => o.categoryId === 'landscaping_general')).toBe(true);
   });
 });

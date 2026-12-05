@@ -15,6 +15,7 @@
 
 import { pool } from '../../db/pool.js';
 import { transaction } from '../../db/tx.js';
+import { randomUUID } from 'node:crypto';
 import type { PoolClient } from 'pg';
 import {
   ConflictError,
@@ -36,6 +37,13 @@ import {
   getMpesaConfig,
 } from './mpesa.service.js';
 import { pesapalAdapter } from './pesapal.service.js';
+import { centsToNumber, toCents } from '../rms/billing/billing.calculations.js';
+import {
+  postJournal,
+  postVerifiedPayment,
+  reverseAllocation,
+  reverseAllocationPartially,
+} from '../rms/finance/ledger.repository.js';
 
 const OPEN_PAYMENT_STATUSES = new Set(['pending', 'processing']);
 
@@ -73,7 +81,7 @@ function getProvider(provider: string): PaymentProviderAdapter {
  */
 export interface PaymentInitiationResult {
   paymentTransactionId: string;
-  status: 'pending';
+  status: string;
   providerTransactionId: string;
   merchantRequestId: string | null;
   checkoutUrl: string | null;
@@ -258,6 +266,151 @@ export async function initiatePayment(input: {
   });
 }
 
+export async function initiateDepositPayment(input: {
+  depositId: string;
+  tenantId: string;
+  amount: number;
+  phoneNumber?: string;
+  idempotencyKey: string;
+  createdBy: string;
+  provider?: string;
+  merchantReference?: string;
+}): Promise<PaymentInitiationResult> {
+  const provider = input.provider ?? 'mpesa';
+  const providerAdapter = getProvider(provider);
+  const amount = money(input.amount);
+  if (!Number.isFinite(amount) || amount <= 0) {
+    throw new ValidationError('Payment amount must be a positive number');
+  }
+
+  let initiationFailed = false;
+  let initiationError: unknown;
+  const result = await transaction(async (client) => {
+    const depositResult = await client.query<{
+      tenantId: string;
+      propertyId: string;
+      expectedAmount: string;
+      receivedAmount: string;
+      outstandingAmount: string;
+      currency: string;
+      status: string;
+    }>(
+      `SELECT tenant_id AS "tenantId", property_id AS "propertyId",
+              expected_amount::text AS "expectedAmount",
+              received_amount::text AS "receivedAmount",
+              outstanding_amount::text AS "outstandingAmount",
+              currency, status
+         FROM tenant_deposits WHERE id = $1 FOR UPDATE`,
+      [input.depositId],
+    );
+    const deposit = depositResult.rows[0];
+    if (!deposit) throw new NotFoundError('Deposit obligation not found');
+    if (deposit.tenantId !== input.tenantId) {
+      throw new ForbiddenError('You can only pay your own deposit obligation');
+    }
+
+    const existingKey = await client.query<{
+      id: string;
+      depositId: string | null;
+      tenantId: string | null;
+      amount: string;
+      providerTransactionId: string | null;
+      status: string;
+    }>(
+      `SELECT id, deposit_id AS "depositId", tenant_id AS "tenantId",
+              amount::text AS amount,
+              provider_transaction_id AS "providerTransactionId", status
+         FROM payment_transactions WHERE idempotency_key = $1`,
+      [input.idempotencyKey],
+    );
+    if (existingKey.rows[0]) {
+      const existing = existingKey.rows[0];
+      if (existing.depositId !== input.depositId || existing.tenantId !== input.tenantId ||
+          money(Number(existing.amount)) !== amount) {
+        throw new ConflictError('Idempotency key was already used for a different payment');
+      }
+      return {
+        paymentTransactionId: existing.id,
+        status: existing.status,
+        providerTransactionId: existing.providerTransactionId ?? '',
+        merchantRequestId: null,
+        checkoutUrl: null,
+        amount,
+        invoiceId: null,
+        provider,
+      };
+    }
+
+    const outstanding = money(Number(deposit.outstandingAmount));
+    if (outstanding <= 0) throw new ConflictError('Deposit obligation is already paid');
+    if (amount > outstanding) {
+      throw new ValidationError(`Payment amount ${amount} exceeds deposit outstanding ${outstanding}`);
+    }
+
+    const open = await client.query<{ id: string }>(
+      `SELECT id FROM payment_transactions
+        WHERE deposit_id = $1
+          AND status = ANY($2::payment_transaction_status[])
+        LIMIT 1`,
+      [input.depositId, Array.from(OPEN_PAYMENT_STATUSES)],
+    );
+    if (open.rows[0]) throw new ConflictError('A payment for this deposit is already in progress');
+
+    const payment = await client.query<{ id: string }>(
+      `INSERT INTO payment_transactions
+         (transaction_reference, deposit_id, tenant_id, property_id, amount,
+          currency, provider, status, payment_date, idempotency_key, created_by)
+       VALUES ($1, $2, $3, $4, $5, $6, $7, 'pending', NOW(), $8, $9)
+       RETURNING id`,
+      [
+        `DEP-${Date.now()}-${randomUUID()}`, input.depositId, input.tenantId,
+        deposit.propertyId, amount, deposit.currency, provider,
+        input.idempotencyKey, input.createdBy,
+      ],
+    );
+    const paymentId = payment.rows[0]!.id;
+
+    let providerResult;
+    try {
+      providerResult = await providerAdapter.initiatePayment({
+        amount,
+        phoneNumber: input.phoneNumber,
+        invoiceReference: `DEP-${input.depositId}`,
+        merchantReference: input.merchantReference,
+      });
+    } catch (error) {
+      await client.query(
+        `UPDATE payment_transactions SET status = 'failed',
+           failure_reason = $2, updated_at = NOW() WHERE id = $1`,
+        [paymentId, (error as Error).message],
+      );
+      initiationFailed = true;
+      initiationError = error;
+      return null;
+    }
+    await client.query(
+      `UPDATE payment_transactions
+          SET provider_transaction_id = $1, updated_at = NOW()
+        WHERE id = $2`,
+      [providerResult.providerTransactionId, paymentId],
+    );
+
+    return {
+      paymentTransactionId: paymentId,
+      status: 'pending',
+      providerTransactionId: providerResult.providerTransactionId,
+      merchantRequestId: providerResult.merchantRequestId ?? null,
+      checkoutUrl: providerResult.checkoutUrl ?? null,
+      amount,
+      invoiceId: null,
+      provider,
+    };
+  });
+  if (initiationFailed) throw initiationError;
+  if (!result) throw new Error('Deposit payment initiation did not produce a result');
+  return result;
+}
+
 /**
  * Process an incoming provider callback. The provider identifier is derived
  * from the callback context (route). All callbacks are treated as untrusted
@@ -314,8 +467,8 @@ export async function processProviderCallback(
     );
 
     // Find the internal payment attempt for this provider transaction.
-    const payment = await client.query<repo.PaymentTransaction>(
-      `SELECT id, invoice_id as "invoiceId", tenant_id as "tenantId",
+    const payment = await client.query<repo.PaymentTransaction & { depositId: string | null }>(
+      `SELECT id, invoice_id as "invoiceId", deposit_id as "depositId", tenant_id as "tenantId",
               property_id as "propertyId", amount, status, provider,
               idempotency_key as "idempotencyKey", created_by as "createdBy"
        FROM payment_transactions
@@ -351,7 +504,10 @@ export async function processProviderCallback(
     // do not re-finalize. Prevents double-credit from concurrent or duplicate
     // callbacks that pass the audit-row check before either commits, and
     // prevents re-completing a payment that has already been reversed.
-    if (payRow.status === 'completed' || payRow.status === 'reversed') {
+    if (payRow.status === 'completed'
+      || payRow.status === 'reversed'
+      || payRow.status === 'failed'
+      || payRow.status === 'refunded') {
       await client.query(
         `UPDATE payment_callback_audit SET processed = TRUE, processed_at = NOW()
          WHERE provider = $1 AND provider_transaction_id = $2`,
@@ -405,6 +561,17 @@ export async function processProviderCallback(
          WHERE provider = $1 AND provider_transaction_id = $2`,
         [provider, callbackResult.providerTransactionId],
       );
+      await client.query(
+        `UPDATE payment_transactions SET status='failed', failure_reason=$2, updated_at=NOW()
+         WHERE id=$1`,
+        [payRow.id, 'Callback amount mismatch'],
+      );
+      await client.query(
+        `UPDATE wallet_funding_attempts
+           SET status='mismatched', failure_reason=$2, updated_at=NOW()
+         WHERE payment_transaction_id=$1`,
+        [payRow.id, 'Callback amount mismatch'],
+      );
       return { status: 'processed', paymentTransactionId: payRow.id };
     }
 
@@ -438,8 +605,39 @@ export async function processProviderCallback(
              WHERE provider = $2 AND provider_transaction_id = $3`,
             [`Provider did not confirm transaction: ${verified.failureReason ?? 'unknown'}`, provider, callbackResult.providerTransactionId],
           );
+          await client.query(
+            `UPDATE payment_transactions SET status='failed', failure_reason=$2, updated_at=NOW()
+             WHERE id=$1`,
+            [payRow.id, 'Provider did not confirm transaction'],
+          );
+          await client.query(
+            `UPDATE wallet_funding_attempts
+               SET status='unverifiable', failure_reason=$2, updated_at=NOW()
+             WHERE payment_transaction_id=$1`,
+            [payRow.id, 'Provider did not confirm transaction'],
+          );
           return { status: 'ignored' };
         }
+      }
+
+      if (verified.currency != null && verified.currency !== 'KES') {
+        await client.query(
+          `UPDATE payment_callback_audit SET processing_error=$1, processed_at=NOW()
+           WHERE provider=$2 AND provider_transaction_id=$3`,
+          ['Verified currency is not KES', provider, callbackResult.providerTransactionId],
+        );
+        await client.query(
+          `UPDATE payment_transactions SET status='failed', failure_reason=$2, updated_at=NOW()
+           WHERE id=$1`,
+          [payRow.id, 'Verified currency is not KES'],
+        );
+        await client.query(
+          `UPDATE wallet_funding_attempts
+             SET status='mismatched', failure_reason=$2, updated_at=NOW()
+           WHERE payment_transaction_id=$1`,
+          [payRow.id, 'Verified currency is not KES'],
+        );
+        return { status: 'ignored' };
       }
 
       const receiptNumber =
@@ -449,6 +647,17 @@ export async function processProviderCallback(
           `UPDATE payment_callback_audit SET processing_error = $1, processed_at = NOW()
            WHERE provider = $2 AND provider_transaction_id = $3`,
           ['Verified transaction has no receipt number', provider, callbackResult.providerTransactionId],
+        );
+        await client.query(
+          `UPDATE payment_transactions SET status='failed', failure_reason=$2, updated_at=NOW()
+           WHERE id=$1`,
+          [payRow.id, 'Verified transaction has no receipt number'],
+        );
+        await client.query(
+          `UPDATE wallet_funding_attempts
+             SET status='unverifiable', failure_reason=$2, updated_at=NOW()
+           WHERE payment_transaction_id=$1`,
+          [payRow.id, 'Verified transaction has no receipt number'],
         );
         return { status: 'ignored' };
       }
@@ -461,6 +670,17 @@ export async function processProviderCallback(
           `UPDATE payment_callback_audit SET processing_error = $1, processed_at = NOW()
            WHERE provider = $2 AND provider_transaction_id = $3`,
           [`Callback amount ${verifiedAmount} does not match payment attempt ${payRow.amount}`, provider, callbackResult.providerTransactionId],
+        );
+        await client.query(
+          `UPDATE payment_transactions SET status='failed', failure_reason=$2, updated_at=NOW()
+           WHERE id=$1`,
+          [payRow.id, 'Verified amount mismatch'],
+        );
+        await client.query(
+          `UPDATE wallet_funding_attempts
+             SET status='mismatched', failure_reason=$2, updated_at=NOW()
+           WHERE payment_transaction_id=$1`,
+          [payRow.id, 'Verified amount mismatch'],
         );
         return { status: 'ignored' };
       }
@@ -495,8 +715,14 @@ export async function processProviderCallback(
     await client.query(
       `UPDATE payment_transactions
        SET status = 'failed', failure_reason = $2, updated_at = NOW()
-       WHERE id = $3`,
+       WHERE id = $1`,
       [payRow.id, `Provider callback rejected`],
+    );
+    await client.query(
+      `UPDATE wallet_funding_attempts
+         SET status='failed', failure_reason=$2, updated_at=NOW()
+       WHERE payment_transaction_id=$1`,
+      [payRow.id, 'Provider callback rejected'],
     );
     await client.query(
       `UPDATE payment_callback_audit SET processed = TRUE, processed_at = NOW()
@@ -512,9 +738,176 @@ export async function processProviderCallback(
  * update the invoice balance (with row-level lock), write a ledger entry,
  * issue a receipt, and enqueue a critical outbox notification.
  */
-async function finalizePayment(
+// ---- Moving-job invoice payments (Task 14.19) ----
+// Customer-owned invoices with no tenancy/property. Reuses payment_transactions,
+// receipts and the outbox; skips property ledger allocation.
+
+async function finalizeMovingPayment(
   client: PoolClient,
   payment: repo.PaymentTransaction,
+  invoice: Invoice & { movingJobId?: string | null },
+  details: {
+    providerTransactionId: string;
+    providerReceipt: string;
+    transactionDate?: Date | null;
+    amount: number;
+    callbackPayload: Record<string, unknown>;
+  },
+): Promise<void> {
+  const amount = money(details.amount);
+  const currentPaid = money(Number(invoice.amountPaid));
+  const outstanding = money(Number(invoice.amountOutstanding));
+  const newPaid = money(currentPaid + amount);
+  const newOutstanding = money(Math.max(0, outstanding - amount));
+  const newStatus = newOutstanding <= 0 ? 'paid' : 'partially_paid';
+
+  await client.query(
+    `UPDATE invoices SET amount_paid = $2, amount_outstanding = $3, status = $4::invoice_status,
+       updated_at = NOW() WHERE id = $1`,
+    [invoice.id, newPaid, newOutstanding, newStatus],
+  );
+
+  await createReceipt(client, {
+    paymentTransactionId: payment.id,
+    invoiceId: invoice.id,
+    tenantId: null,
+    tenancyId: null,
+    propertyId: null,
+    unitId: null,
+    amount,
+    currency: invoice.currency ?? 'KES',
+    paymentMethod: payment.provider,
+    transactionReference: details.providerReceipt,
+    paymentDate: details.transactionDate ?? new Date(),
+    outstandingBalanceAfter: newOutstanding,
+    createdBy: payment.createdBy ?? 'system',
+  });
+
+  await client.query(
+    `UPDATE payment_transactions SET status = 'completed', callback_payload = $2,
+       updated_at = NOW() WHERE id = $1`,
+    [payment.id, JSON.stringify(details.callbackPayload)],
+  );
+
+  const customer = await client.query<{ customer_user_id: string | null }>(
+    `SELECT customer_user_id FROM invoices WHERE id = $1`, [invoice.id],
+  );
+  const recipient = customer.rows[0]?.customer_user_id;
+  await enqueueOutboxEventTransactional(client, {
+    idempotencyKey: `payment.completed:${payment.id}`,
+    eventType: 'payment.completed',
+    category: 'financial',
+    priority: 'high',
+    recipientUserIds: recipient ? [recipient] : [],
+    organisationId: null,
+    resourceType: 'payment_transaction',
+    resourceId: payment.id,
+    payload: {
+      paymentTransactionId: payment.id,
+      invoiceId: invoice.id,
+      movingJobId: invoice.movingJobId,
+      receiptNumber: details.providerReceipt,
+      amount,
+      currency: invoice.currency ?? 'KES',
+      status: newStatus,
+      outstandingBalance: newOutstanding,
+    },
+    channels: ['in_app', 'email'],
+    classification: classifyEventType('payment.completed'),
+  });
+}
+
+export async function initiateMovingInvoicePayment(input: {
+  invoiceId: string;
+  amount: number;
+  idempotencyKey: string;
+  createdBy: string;
+  phoneNumber?: string;
+  provider?: string;
+  merchantReference?: string;
+  allowProvisional?: boolean;
+}): Promise<{ paymentTransactionId: string; status: string; providerTransactionId: string; merchantRequestId: string | null; checkoutUrl: string | null; amount: number; invoiceId: string; provider: string }> {
+  const { invoiceId, amount, idempotencyKey, createdBy, phoneNumber, provider = 'mpesa', merchantReference, allowProvisional = false } = input;
+  const providerAdapter = getProvider(provider);
+  const amt = money(amount);
+  if (!Number.isFinite(amt) || amt <= 0) throw new ValidationError('Payment amount must be a positive number');
+
+  return transaction(async (client) => {
+    const inv = await client.query<{
+      id: string; invoice_number: string; status: string; currency: string;
+      amount_outstanding: string; customer_user_id: string | null; moving_job_id: string | null;
+      marketplace_request_id: string | null; marketplace_provider_profile_id: string | null;
+      tax_status: string;
+    }>(
+      `SELECT id, invoice_number AS invoice_number, status, currency,
+              amount_outstanding::text AS amount_outstanding,
+              customer_user_id AS customer_user_id, moving_job_id AS moving_job_id,
+              marketplace_request_id AS marketplace_request_id,
+              marketplace_provider_profile_id AS marketplace_provider_profile_id,
+              tax_status::text AS tax_status
+         FROM invoices WHERE id = $1 FOR UPDATE`,
+      [invoiceId],
+    );
+    const row = inv.rows[0];
+    if (!row) throw new NotFoundError('Invoice not found');
+    if (!row.customer_user_id) throw new ValidationError('Not a customer marketplace invoice');
+    if (!row.moving_job_id && !row.marketplace_request_id) {
+      throw new ValidationError('Invoice is not linked to a supported marketplace request');
+    }
+    if (row.customer_user_id !== createdBy) throw new ForbiddenError('You can only pay your own marketplace invoices');
+    if (['cancelled', 'void', 'refunded'].includes(row.status)) throw new ConflictError(`Invoice is ${row.status} and cannot be paid`);
+    // A tax-unconfirmed invoice is not a final payable amount. Block payment
+    // unless an explicitly provisional collection is requested.
+    if (row.tax_status === 'tax_unconfirmed' && !allowProvisional) {
+      throw new ValidationError('Invoice tax is unconfirmed; payment is blocked until tax is confirmed');
+    }
+    const outstanding = money(Number(row.amount_outstanding));
+    if (amt > outstanding) throw new ValidationError(`Payment amount ${amt} exceeds outstanding balance ${outstanding}`);
+
+    const open = await client.query<{ id: string }>(
+      `SELECT id FROM payment_transactions WHERE invoice_id = $1 AND status = ANY($2::payment_transaction_status[]) ORDER BY created_at DESC LIMIT 1`,
+      [invoiceId, Array.from(OPEN_PAYMENT_STATUSES)],
+    );
+    if (open.rows.length > 0) throw new ConflictError('A payment for this invoice is already in progress');
+
+    let paymentId: string;
+    try {
+      const inserted = await client.query<{ id: string }>(
+        `INSERT INTO payment_transactions (
+           transaction_reference, invoice_id, tenant_id, property_id, moving_job_id,
+           marketplace_request_id, marketplace_provider_profile_id, amount,
+           currency, provider, provider_transaction_id, status, payment_date, callback_payload, idempotency_key, created_by
+         ) VALUES ($1,$2,NULL,NULL,$3,$4,$5,$6,$7,$8,NULL,'pending',NOW(),NULL,$9,$10)
+         RETURNING id`,
+        [`PAY-${Date.now()}`, invoiceId, row.moving_job_id,
+          row.marketplace_request_id, row.marketplace_provider_profile_id,
+          amt, row.currency ?? 'KES', provider, idempotencyKey, createdBy],
+      );
+      paymentId = inserted.rows[0]!.id;
+    } catch (error) {
+      if ((error as Error).message.includes('idempotency_key')) {
+        const existing = await client.query<{ id: string; provider_transaction_id: string | null; amount: number }>(
+          `SELECT id, provider_transaction_id, amount FROM payment_transactions WHERE idempotency_key = $1`, [idempotencyKey],
+        );
+        if (existing.rows[0]) {
+          return { paymentTransactionId: existing.rows[0].id, status: 'pending', providerTransactionId: existing.rows[0].provider_transaction_id ?? '', merchantRequestId: null, checkoutUrl: null, amount: existing.rows[0].amount, invoiceId, provider };
+        }
+      }
+      throw error;
+    }
+
+    const providerResult = await providerAdapter.initiatePayment({ amount: amt, phoneNumber, invoiceReference: row.invoice_number, merchantReference });
+    await client.query(
+      `UPDATE payment_transactions SET provider_transaction_id = $2, status = 'processing', updated_at = NOW() WHERE id = $1`,
+      [paymentId, providerResult.providerTransactionId ?? null],
+    );
+    return { paymentTransactionId: paymentId, status: 'processing', providerTransactionId: providerResult.providerTransactionId ?? '', merchantRequestId: providerResult.merchantRequestId ?? null, checkoutUrl: providerResult.checkoutUrl ?? null, amount: amt, invoiceId, provider };
+  });
+}
+
+async function finalizePayment(
+  client: PoolClient,
+  payment: repo.PaymentTransaction & { depositId?: string | null },
   details: {
     providerTransactionId: string;
     providerReceipt: string;
@@ -524,6 +917,203 @@ async function finalizePayment(
     callbackPayload: Record<string, unknown>;
   },
 ): Promise<void> {
+  if (payment.depositId) {
+    const depositResult = await client.query<{
+      tenantId: string;
+      propertyId: string;
+      unitId: string | null;
+      tenancyId: string | null;
+      currency: string;
+      receivedAmount: string;
+      outstandingAmount: string;
+    }>(
+      `SELECT td.tenant_id AS "tenantId", td.property_id AS "propertyId",
+              td.unit_id AS "unitId", td.tenancy_id AS "tenancyId",
+              td.currency, td.received_amount::text AS "receivedAmount",
+              td.outstanding_amount::text AS "outstandingAmount"
+         FROM tenant_deposits td WHERE td.id = $1 FOR UPDATE`,
+      [payment.depositId],
+    );
+    const deposit = depositResult.rows[0];
+    if (!deposit) throw new NotFoundError('Deposit obligation not found');
+    if (payment.tenantId !== deposit.tenantId) {
+      throw new ForbiddenError('Deposit payment tenant does not match obligation');
+    }
+    const amount = money(details.amount);
+    const outstanding = money(Number(deposit.outstandingAmount));
+    if (amount > outstanding) {
+      throw new ConflictError('Verified payment exceeds the remaining deposit obligation');
+    }
+
+    const inserted = await client.query<{ id: string }>(
+      `INSERT INTO deposit_transactions
+         (deposit_id, transaction_type, amount, currency, reference, notes,
+          created_by, payment_transaction_id, idempotency_key, authorized_by)
+       VALUES ($1, 'received', $2, $3, $4, 'Provider-confirmed deposit payment',
+               $5, $6, $7, $5)
+       ON CONFLICT (idempotency_key) WHERE idempotency_key IS NOT NULL DO NOTHING
+       RETURNING id`,
+      [
+        payment.depositId, amount, deposit.currency, details.providerReceipt,
+        payment.createdBy ?? null, payment.id, `deposit-payment:${payment.id}`,
+      ],
+    );
+    if (!inserted.rows[0]) return;
+
+    await postJournal(client, {
+      sourceType: 'deposit_received',
+      sourceEventId: payment.id,
+      currency: deposit.currency,
+      description: `Verified rental deposit payment ${details.providerReceipt}`,
+      postedBy: payment.createdBy ?? null,
+      lines: [
+        { account: 'CASH', debit: amount },
+        { account: 'DEPOSIT_LIABILITY', credit: amount },
+      ],
+    });
+
+    const received = money(Number(deposit.receivedAmount) + amount);
+    const remaining = money(Math.max(0, outstanding - amount));
+    const status = remaining === 0 ? 'received' : 'partially_received';
+    await client.query(
+      `UPDATE tenant_deposits SET received_amount = $2, outstanding_amount = $3,
+              status = $4::deposit_status, updated_by = $5, updated_at = NOW()
+        WHERE id = $1`,
+      [payment.depositId, received, remaining, status, payment.createdBy ?? null],
+    );
+    await client.query(
+      `UPDATE tenancies SET deposit_paid = ($2 = 0) WHERE id = $1`,
+      [deposit.tenancyId, remaining],
+    );
+    await createReceipt(client, {
+      paymentTransactionId: payment.id,
+      invoiceId: null,
+      tenantId: deposit.tenantId,
+      tenancyId: deposit.tenancyId,
+      propertyId: deposit.propertyId,
+      unitId: deposit.unitId,
+      amount,
+      currency: deposit.currency,
+      paymentMethod: payment.provider,
+      transactionReference: details.providerReceipt,
+      paymentDate: details.transactionDate ?? new Date(),
+      outstandingBalanceAfter: remaining,
+      createdBy: payment.createdBy ?? 'system',
+    });
+    await client.query(
+      `UPDATE payment_transactions SET status = 'completed', callback_payload = $2,
+          updated_at = NOW() WHERE id = $1`,
+      [payment.id, JSON.stringify(details.callbackPayload)],
+    );
+    return;
+  }
+
+  const funding = await client.query<{
+    id: string;
+    walletAccountId: string;
+    status: string;
+    customerUserId: string;
+  }>(
+    `SELECT id, wallet_account_id AS "walletAccountId", status,
+            customer_user_id AS "customerUserId"
+       FROM wallet_funding_attempts
+      WHERE payment_transaction_id=$1
+      FOR UPDATE`,
+    [payment.id],
+  );
+  if (funding.rows[0]) {
+    const attempt = funding.rows[0];
+    if (attempt.status === 'confirmed') return;
+
+    if (payment.createdBy !== attempt.customerUserId) {
+      await client.query(
+        `UPDATE wallet_funding_attempts SET status='mismatched', failure_reason=$2, updated_at=NOW()
+         WHERE id=$1`,
+        [attempt.id, 'Wallet funding customer association mismatch'],
+      );
+      await client.query(
+        `UPDATE payment_transactions SET status='failed', failure_reason=$2, updated_at=NOW()
+         WHERE id=$1`,
+        [payment.id, 'Wallet funding customer association mismatch'],
+      );
+      throw new Error('Wallet funding customer association mismatch');
+    }
+    const walletOwner = await client.query<{ ownerUserId: string | null }>(
+      `SELECT owner_user_id AS "ownerUserId"
+         FROM wallet_accounts
+        WHERE id=$1 AND purpose='customer'`,
+      [attempt.walletAccountId],
+    );
+    if (walletOwner.rows[0]?.ownerUserId !== attempt.customerUserId) {
+      await client.query(
+        `UPDATE wallet_funding_attempts SET status='mismatched', failure_reason=$2, updated_at=NOW()
+         WHERE id=$1`,
+        [attempt.id, 'Wallet funding owner mismatch'],
+      );
+      await client.query(
+        `UPDATE payment_transactions SET status='failed', failure_reason=$2, updated_at=NOW()
+         WHERE id=$1`,
+        [payment.id, 'Wallet funding owner mismatch'],
+      );
+      throw new Error('Wallet funding owner mismatch');
+    }
+
+    await client.query(
+      `SELECT id FROM wallet_accounts WHERE id=$1 FOR UPDATE`,
+      [attempt.walletAccountId],
+    );
+    await postJournal(client, {
+      sourceType: 'wallet_funding',
+      sourceEventId: `wallet-funding:${attempt.id}`,
+      currency: 'KES',
+      description: `Verified customer wallet funding ${details.providerReceipt}`,
+      postedBy: payment.createdBy ?? null,
+      lines: [
+        { account: 'CASH', debit: money(details.amount) },
+        { account: 'WALLET_FUNDS', credit: money(details.amount) },
+      ],
+    });
+    await client.query(
+      `INSERT INTO wallet_ledger_entries (
+         wallet_account_id,direction,balance_class,amount,currency,transaction_type,
+         source_type,source_event_id,payment_transaction_id,metadata
+       ) VALUES ($1,'credit','available',$2,'KES','wallet_funding','wallet_funding',$3,$4,$5)
+       ON CONFLICT (wallet_account_id,source_type,source_event_id) DO NOTHING`,
+      [attempt.walletAccountId, toCents(details.amount).toString(),
+       `wallet-funding:${attempt.id}`, payment.id,
+       JSON.stringify({ providerReceipt: details.providerReceipt, provider: payment.provider })],
+    );
+    await createReceipt(client, {
+      paymentTransactionId: payment.id,
+      invoiceId: null,
+      tenantId: null,
+      tenancyId: null,
+      propertyId: null,
+      unitId: null,
+      amount: money(details.amount),
+      currency: 'KES',
+      paymentMethod: payment.provider,
+      transactionReference: details.providerReceipt,
+      paymentDate: details.transactionDate ?? new Date(),
+      outstandingBalanceAfter: 0,
+      createdBy: payment.createdBy ?? 'system',
+    });
+    await client.query(
+      `UPDATE wallet_funding_attempts
+         SET status='confirmed', confirmed_at=NOW(), callback_payload=$2,
+             provider_transaction_id=$3, updated_at=NOW()
+       WHERE id=$1`,
+      [attempt.id, JSON.stringify(details.callbackPayload), details.providerTransactionId],
+    );
+    await client.query(
+      `UPDATE payment_transactions SET status='completed', callback_payload=$2,
+              provider_transaction_id=$3, updated_at=NOW()
+       WHERE id=$1`,
+      [payment.id, JSON.stringify(details.callbackPayload), details.providerTransactionId],
+    );
+    return;
+  }
+
   const invoiceId = payment.invoiceId;
   if (!invoiceId) {
     await client.query(
@@ -535,47 +1125,48 @@ async function finalizePayment(
   }
 
   // Lock the invoice row to serialize balance updates.
-  const inv = await client.query<Invoice>(
+  const inv = await client.query<Invoice & { movingJobId?: string | null }>(
     `SELECT id, invoice_number as "invoiceNumber", property_id as "propertyId",
             unit_id as "unitId", tenant_id as "tenantId", tenancy_id as "tenancyId",
             status, currency, total_amount as "totalAmount",
-            amount_paid as "amountPaid", amount_outstanding as "amountOutstanding"
+            amount_paid as "amountPaid", amount_outstanding as "amountOutstanding",
+            moving_job_id as "movingJobId",
+            billing_period_start::text as "billingPeriodStart",
+            billing_period_end::text as "billingPeriodEnd",
+            due_date::text as "dueDate"
      FROM invoices WHERE id = $1 FOR UPDATE`,
     [invoiceId],
   );
   const invoice = inv.rows[0];
   if (!invoice) return;
 
+  // Moving-job invoices have no tenancy/property: finalize without property
+  // ledger allocation (customer-owned invoice).
+  if (invoice.movingJobId) {
+    await finalizeMovingPayment(client, payment, invoice, details);
+    return;
+  }
+
   const amount = money(details.amount);
-  const newPaid = money(Number(invoice.amountPaid) + amount);
-  const newOutstanding = money(Math.max(0, Number(invoice.amountOutstanding) - amount));
-  const newStatus = newOutstanding <= 0 ? 'paid' : 'partially_paid';
 
-  // Update invoice balance within the same transaction (row already locked).
-  await client.query(
-    `UPDATE invoices SET status = $1, amount_paid = $2, amount_outstanding = $3,
-      updated_by = $4, updated_at = NOW() WHERE id = $5`,
-    [newStatus, newPaid, newOutstanding, payment.createdBy ?? 'system', invoiceId],
-  );
-
-  // Ledger entry recording the payment (within the transaction).
-  await client.query(
-    `INSERT INTO rent_ledger_entries (
-      tenancy_id, tenant_id, property_id, unit_id, invoice_id, entry_type,
-      amount, currency, billing_period_start, billing_period_end, due_date,
-      payment_date, reference, notes, created_by
-    ) VALUES (
-      $1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15
-    )`,
-    [
-      invoice.tenancyId, invoice.tenantId, invoice.propertyId, invoice.unitId,
-      invoiceId, 'payment', amount, invoice.currency ?? 'KES',
-      invoice.billingPeriodStart, invoice.billingPeriodEnd, invoice.dueDate,
-      new Date(), details.providerReceipt,
-      `${payment.provider} payment ${details.providerTransactionId}`,
-      payment.createdBy ?? 'system',
-    ],
-  );
+  // Post the verified payment through the double-entry ledger + allocation
+  // engine (idempotent per payment). Updates invoice balance, writes the
+  // allocation + journal entries and the legacy rent_ledger_entries row.
+  const applied = await postVerifiedPayment(client, {
+    payment: {
+      id: payment.id,
+      createdBy: payment.createdBy ?? null,
+      provider: payment.provider,
+      providerTransactionId: details.providerTransactionId,
+    },
+    invoice: invoice as unknown as import('../rms/finance/ledger.repository.js').InvoiceLike,
+    amount,
+    currency: invoice.currency ?? 'KES',
+    receiptReference: details.providerReceipt,
+    postedBy: payment.createdBy ?? 'system',
+  });
+  const newOutstanding = applied.newOutstanding;
+  const newStatus = applied.newStatus;
 
   // Receipt only for confirmed successful payments.
   const outstandingAfter = newOutstanding;
@@ -641,14 +1232,14 @@ async function finalizePayment(
  * Issue a receipt for a confirmed successful payment. Receipts are immutable
  * once created; a duplicate receipt for the same payment is not allowed.
  */
-async function createReceipt(
+export async function createReceipt(
   client: PoolClient,
   input: {
     paymentTransactionId: string;
-    invoiceId: string;
+    invoiceId: string | null;
     tenantId: string | null;
     tenancyId: string | null;
-    propertyId: string;
+    propertyId: string | null;
     unitId: string | null;
     amount: number;
     currency: string;
@@ -685,8 +1276,8 @@ async function createReceipt(
 export async function reconcilePayment(
   paymentTransactionId: string,
 ): Promise<{ reconciled: boolean; status: string }> {
-  const payment = await pool.query<repo.PaymentTransaction>(
-    `SELECT id, invoice_id as "invoiceId", provider_transaction_id as "providerTransactionId",
+  const payment = await pool.query<repo.PaymentTransaction & { depositId: string | null }>(
+    `SELECT id, invoice_id as "invoiceId", deposit_id as "depositId", provider_transaction_id as "providerTransactionId",
             provider, status, idempotency_key as "idempotencyKey", amount
      FROM payment_transactions WHERE id = $1`,
     [paymentTransactionId],
@@ -812,49 +1403,164 @@ export async function recordPaymentReversal(input: {
   createdBy: string;
   providerPayload?: Record<string, unknown>;
 }): Promise<string> {
-  const result = await pool.query<{ id: string }>(
-    `INSERT INTO payment_reversals (
-      payment_transaction_id, reversal_reference, provider_reversal_id,
-      amount, currency, reason, status, provider_payload, created_by
-    ) VALUES (
-      $1, $2, $3, $4, $5, $6, $7, $8, $9
-    )
-    RETURNING id`,
-    [
-      input.paymentTransactionId,
-      input.reversalReference,
-      input.providerReversalId ?? null,
-      money(input.amount),
-      input.currency ?? 'KES',
-      input.reason,
-      'completed',
-      input.providerPayload ?? null,
-      input.createdBy,
-    ],
-  );
-
-  // Mark the original payment as reversed if fully reversed.
-  const payment = await pool.query<{ id: string; status: string; amount: number }>(
-    `SELECT id, status, amount FROM payment_transactions WHERE id = $1`,
-    [input.paymentTransactionId],
-  );
-  const payRow = payment.rows[0];
-  if (payRow && payRow.status === 'completed') {
-    const existingReversals = await pool.query<{ total: number }>(
-      `SELECT COALESCE(SUM(amount), 0) as total FROM payment_reversals
-       WHERE payment_transaction_id = $1 AND status = 'completed'`,
-      [input.paymentTransactionId],
-    );
-    const totalReversed = Number(existingReversals.rows[0]!.total);
-    if (totalReversed >= payRow.amount) {
-      await pool.query(
-        `UPDATE payment_transactions SET status = 'reversed', updated_at = NOW() WHERE id = $1`,
-        [input.paymentTransactionId],
-      );
-    }
+  const amountCents = toCents(input.amount);
+  if (!Number.isFinite(input.amount) || amountCents <= 0n) {
+    throw new ValidationError('Reversal amount must be positive');
+  }
+  if (!input.reversalReference.trim() || !input.reason.trim()) {
+    throw new ValidationError('Reversal reference and reason are required');
   }
 
-  return result.rows[0]!.id;
+  try {
+    return await transaction(async (client) => {
+      const paymentResult = await client.query<{
+        id: string;
+        status: string;
+        amount: string;
+        currency: string;
+        depositId: string | null;
+        provider: string;
+      }>(
+        `SELECT id, status, amount::text AS amount, currency, provider::text AS provider,
+                deposit_id AS "depositId"
+           FROM payment_transactions
+          WHERE id = $1
+          FOR UPDATE`,
+        [input.paymentTransactionId],
+      );
+      const payment = paymentResult.rows[0];
+      if (!payment) throw new NotFoundError('Payment transaction not found');
+      if (payment.depositId) {
+        throw new ConflictError(
+          'Deposit payments must be settled through the authorized deposit settlement workflow',
+        );
+      }
+      if (payment.status !== 'completed') {
+        throw new ConflictError('Only completed payments can be reversed');
+      }
+
+      const currency = input.currency ?? payment.currency;
+      if (currency !== payment.currency) {
+        throw new ValidationError('Reversal currency must match the payment currency');
+      }
+      const paymentCents = toCents(payment.amount);
+      const priorResult = await client.query<{ total: string }>(
+        `SELECT COALESCE(SUM(amount), 0)::text AS total
+           FROM payment_reversals
+          WHERE payment_transaction_id = $1 AND status = 'completed'`,
+        [payment.id],
+      );
+      const priorReversedCents = toCents(priorResult.rows[0]?.total ?? '0');
+      const remainingCents = paymentCents - priorReversedCents;
+      if (remainingCents <= 0n || amountCents > remainingCents) {
+        throw new ConflictError('Reversal amount exceeds the remaining reversible payment amount');
+      }
+
+      const allocations = await client.query<{
+        id: string;
+        amountAllocated: string;
+      }>(
+        `SELECT id, amount_allocated::text AS "amountAllocated"
+           FROM payment_allocations
+          WHERE payment_transaction_id = $1 AND status = 'active'
+          ORDER BY allocated_at, id
+          FOR UPDATE`,
+        [payment.id],
+      );
+      const allocatedCents = allocations.rows.reduce(
+        (sum, allocation) => sum + toCents(allocation.amountAllocated),
+        0n,
+      );
+      const reversesPaymentInFull = amountCents === remainingCents;
+      if (payment.provider !== 'wallet'
+        && !reversesPaymentInFull
+        && amountCents > remainingCents - allocatedCents) {
+        throw new ConflictError(
+          'Reverse the relevant invoice allocations before partially reversing allocated payment funds',
+        );
+      }
+
+      const inserted = await client.query<{ id: string }>(
+        `INSERT INTO payment_reversals (
+           payment_transaction_id, reversal_reference, provider_reversal_id,
+           amount, currency, reason, status, provider_payload, created_by
+         ) VALUES ($1, $2, $3, $4, $5, $6, 'pending', $7, $8)
+         RETURNING id`,
+        [
+          payment.id,
+          input.reversalReference.trim(),
+          input.providerReversalId ?? null,
+          centsToNumber(amountCents),
+          currency,
+          input.reason.trim(),
+          input.providerPayload ?? null,
+          input.createdBy,
+        ],
+      );
+      const reversalId = inserted.rows[0]!.id;
+
+      if (reversesPaymentInFull) {
+        for (const allocation of allocations.rows) {
+          await reverseAllocation(client, {
+            allocationId: allocation.id,
+            reason: `Payment reversal ${input.reversalReference.trim()}`,
+            actor: input.createdBy,
+            providerPayload: input.providerPayload,
+          });
+        }
+      } else if (payment.provider === 'wallet') {
+        let remainingToReverse = amountCents;
+        for (const allocation of allocations.rows) {
+          if (remainingToReverse <= 0n) break;
+          const allocationCents = toCents(allocation.amountAllocated);
+          const partialCents = remainingToReverse < allocationCents
+            ? remainingToReverse
+            : allocationCents;
+          await reverseAllocationPartially(client, {
+            allocationId: allocation.id,
+            amountCents: partialCents,
+            reason: `Payment reversal ${input.reversalReference.trim()}`,
+            actor: input.createdBy,
+            sourceEventId: `wallet-payment-reversal:${reversalId}:${allocation.id}`,
+          });
+          remainingToReverse -= partialCents;
+        }
+      }
+
+      if (payment.provider !== 'wallet') {
+        const journal = await postJournal(client, {
+          sourceType: 'payment_reversal',
+          sourceEventId: reversalId,
+          currency,
+          description: `Provider-confirmed payment reversal ${input.reversalReference.trim()}`,
+          postedBy: input.createdBy,
+          lines: [
+            { account: 'CUSTOMER_FUNDS', debit: centsToNumber(amountCents) },
+            { account: 'CASH', credit: centsToNumber(amountCents) },
+          ],
+        });
+        if (!journal) throw new ConflictError('Payment reversal accounting entry already exists');
+      }
+
+      const totalReversedCents = priorReversedCents + amountCents;
+      await client.query(
+        `UPDATE payment_reversals SET status = 'completed', updated_at = NOW() WHERE id = $1`,
+        [reversalId],
+      );
+      if (totalReversedCents === paymentCents) {
+        await client.query(
+          `UPDATE payment_transactions SET status = 'reversed', updated_at = NOW() WHERE id = $1`,
+          [payment.id],
+        );
+      }
+      return reversalId;
+    });
+  } catch (error) {
+    if (typeof error === 'object' && error !== null && 'code' in error && error.code === '23505') {
+      throw new ConflictError('This payment reversal has already been recorded');
+    }
+    throw error;
+  }
 }
 
 export { money, PROVIDERS, getProvider };

@@ -1,11 +1,12 @@
 import { describe, expect, it, vi, beforeEach, afterEach } from 'vitest';
 import request from 'supertest';
-import { createHmac } from 'node:crypto';
+import { createHash, createHmac } from 'node:crypto';
 import { createApp } from '../../app.js';
 import * as authRepository from './auth.repository.js';
-import { encryptSecret } from './crypto.js';
+import { encryptSecret, verifyRecoveryCodeHash } from './crypto.js';
 import { pool } from '../../db/pool.js';
 import { loadEnv } from '../../config/env.js';
+import * as recoveryService from './mfa/recovery.js';
 
 vi.mock('google-auth-library', () => ({
   OAuth2Client: class {
@@ -84,15 +85,18 @@ describe('MFA Challenge and Verification', () => {
     await pool.query('DELETE FROM users');
   });
 
-  const setupUserWithTotp = async (email: string) => {
+  const setupUserWithTotp = async (email: string, secret = 'JBSWY3DPEHPK3PXPJBSWY3DPEHPK3PXP') => {
     const user = await createVerifiedEmailUser(email);
-    const secret = 'JBSWY3DPEHPK3PXPJBSWY3DPEHPK3PXP';
-    const method = await authRepository.createMfaMethod(user.id, 'totp', 'Test', true, {});
-    await authRepository.updateMfaMethod(method.id, { isVerified: true });
-    const encryptedSecret = encryptSecret(secret);
-    await authRepository.createMfaTotpSecret(user.id, method.id, encryptedSecret, 'SHA1', 6, 30);
+    const method = await addVerifiedTotp(user.id, secret);
     await authRepository.updateUserMfaEnrolled(user.id, true);
-    return { user, secret };
+    return { user, secret, method };
+  };
+
+  const addVerifiedTotp = async (userId: string, secret: string) => {
+    const method = await authRepository.createMfaMethod(userId, 'totp', 'Test', true, {});
+    await authRepository.updateMfaMethod(method.id, { isVerified: true });
+    await authRepository.createMfaTotpSecret(userId, method.id, encryptSecret(secret), 'SHA1', 6, 30);
+    return method;
   };
 
   it('returns MFA challenge on login with enrolled TOTP', async () => {
@@ -133,6 +137,10 @@ describe('MFA Challenge and Verification', () => {
     expect(verify.headers['x-access-token']).toBeDefined();
     expect(verify.body.data.accessToken).toBeDefined();
     expect(verify.body.data.refreshToken).toBeDefined();
+    const sessionProof = await pool.query<{ mfa_verified_at: Date | null }>(
+      'SELECT mfa_verified_at FROM sessions WHERE id = $1', [verify.body.data.sessionId],
+    );
+    expect(sessionProof.rows[0]?.mfa_verified_at).toBeInstanceOf(Date);
 
     const refreshed = await request(app)
       .post('/api/v1/auth/refresh')
@@ -145,7 +153,244 @@ describe('MFA Challenge and Verification', () => {
     const currentUser = await request(app)
       .get('/api/v1/auth/me')
       .set('Authorization', `Bearer ${refreshed.body.data.accessToken}`);
-    expect(currentUser.status).toBe(200);
+    expect(currentUser.status, JSON.stringify(currentUser.body)).toBe(200);
+  });
+
+  it('persists session MFA proof and allows an authenticated session list request', async () => {
+    const email = `mfa-session-proof-${Date.now()}@example.com`;
+    const { user, secret } = await setupUserWithTotp(email);
+    const login = await request(app)
+      .post('/api/v1/auth/login/email')
+      .send({ email, password: TEST_PASSWORD });
+    expect(login.status).toBe(200);
+    expect(login.body.data.authenticationStatus).toBe('mfa_required');
+
+    const { generate } = await import('otplib');
+    const totpCode = await generate({ secret, period: 30, digits: 6, algorithm: 'sha1' });
+    const verification = await request(app)
+      .post('/api/v1/auth/mfa/verify')
+      .set('X-Client-Platform', 'mobile')
+      .send({ challengeId: login.body.data.challengeId, totpCode });
+    expect(verification.status, JSON.stringify(verification.body)).toBe(200);
+
+    const proof = await pool.query<{ mfa_verified_at: Date | null }>(
+      'SELECT mfa_verified_at FROM sessions WHERE id = $1 AND user_id = $2',
+      [verification.body.data.sessionId, user.id],
+    );
+    expect(proof.rows[0]?.mfa_verified_at).toBeInstanceOf(Date);
+
+    const sessions = await request(app)
+      .get('/api/v1/auth/sessions')
+      .set('Authorization', `Bearer ${verification.body.data.accessToken}`);
+    expect(sessions.status, JSON.stringify(sessions.body)).toBe(200);
+    expect(sessions.body.data.sessions).toHaveLength(1);
+  });
+
+  it('stores Argon2id recovery hashes and allows a recovery code to complete only one concurrent MFA challenge', async () => {
+    const email = `mfa-recovery-race-${Date.now()}@example.com`;
+    const user = await createVerifiedEmailUser(email);
+    const { method, codes } = await recoveryService.createRecoveryCodesMethod(user.id, true);
+    const recoveryCode = codes[0]!;
+    await authRepository.updateUserMfaEnrolled(user.id, true);
+    const stored = await pool.query<{ code_hash: string }>(
+      'SELECT code_hash FROM mfa_recovery_codes WHERE user_id = $1 ORDER BY created_at',
+      [user.id],
+    );
+    expect(stored.rows).toHaveLength(10);
+    expect(stored.rows.every((row) => row.code_hash.startsWith('$argon2id$'))).toBe(true);
+    expect(stored.rows.some((row) => row.code_hash === codes[0])).toBe(false);
+
+    const firstLogin = await request(app).post('/api/v1/auth/login/email')
+      .send({ email, password: TEST_PASSWORD });
+    const secondLogin = await request(app).post('/api/v1/auth/login/email')
+      .send({ email, password: TEST_PASSWORD });
+    expect(firstLogin.body.data.availableMethods).toContain('recovery_codes');
+    expect(secondLogin.body.data.availableMethods).toContain('recovery_codes');
+
+    const attempt = (challengeId: string) => request(app)
+      .post('/api/v1/auth/mfa/verify')
+      .set('X-Client-Platform', 'mobile')
+      .send({ challengeId, methodType: 'recovery_codes', recoveryCode });
+    const [first, second] = await Promise.all([
+      attempt(firstLogin.body.data.challengeId),
+      attempt(secondLogin.body.data.challengeId),
+    ]);
+    expect([first.status, second.status].filter((status) => status === 200)).toHaveLength(1);
+    expect([first.status, second.status].filter((status) => status !== 200)).toHaveLength(1);
+    const success = first.status === 200 ? first : second;
+    const sessionProof = await pool.query<{ mfa_verified_at: Date | null }>(
+      'SELECT mfa_verified_at FROM sessions WHERE id = $1',
+      [success.body.data.sessionId],
+    );
+    expect(sessionProof.rows[0]?.mfa_verified_at).toBeInstanceOf(Date);
+
+    const replay = await recoveryService.verifyRecoveryCode(user.id, method.id, recoveryCode);
+    expect(replay.valid).toBe(false);
+  });
+
+  it('rejects another user’s recovery code and preserves the rightful owner’s code', async () => {
+    const owner = await createVerifiedEmailUser(`recovery-owner-${Date.now()}@example.com`);
+    const other = await createVerifiedEmailUser(`recovery-other-${Date.now()}@example.com`);
+    const { method, codes } = await recoveryService.createRecoveryCodesMethod(owner.id, true);
+    const recoveryCode = codes[0]!;
+    const otherMethod = await authRepository.createMfaMethod(
+      other.id,
+      'recovery_codes',
+      'Recovery Codes',
+      true,
+      {},
+    );
+    await authRepository.updateMfaMethod(otherMethod.id, { isVerified: true });
+    const rejected = await recoveryService.verifyRecoveryCode(other.id, otherMethod.id, recoveryCode);
+    expect(rejected.valid).toBe(false);
+    const accepted = await recoveryService.verifyRecoveryCode(owner.id, method.id, recoveryCode);
+    expect(accepted.valid).toBe(true);
+  });
+
+  it('preserves verified sessions and rejects sessions without proof, expired sessions, and revoked sessions', async () => {
+    const email = `mfa-session-proof-${Date.now()}@example.com`;
+    const { user, secret, method } = await setupUserWithTotp(email);
+
+    const { generate } = await import('otplib');
+    const authenticateWith = async (secret: string) => {
+      const login = await request(app).post('/api/v1/auth/login/email')
+        .send({ email, password: TEST_PASSWORD });
+      expect(login.body.data.authenticationStatus).toBe('mfa_required');
+      const code = await generate({ secret, period: 30, digits: 6, algorithm: 'sha1' });
+      const verify = await request(app).post('/api/v1/auth/mfa/verify')
+        .set('X-Client-Platform', 'mobile')
+        .send({ challengeId: login.body.data.challengeId, totpCode: code });
+      expect(verify.status, JSON.stringify(verify.body)).toBe(200);
+      return verify.body.data as { accessToken: string; refreshToken: string; sessionId: string };
+    };
+
+    const first = await authenticateWith(secret);
+    const firstMe = await request(app).get('/api/v1/auth/me').set('Authorization', `Bearer ${first.accessToken}`);
+    expect(firstMe.status).toBe(200);
+
+    await pool.query('UPDATE sessions SET mfa_verified_at = NULL WHERE id = $1', [first.sessionId]);
+    const missingProofAccess = await request(app).get('/api/v1/auth/me').set('Authorization', `Bearer ${first.accessToken}`);
+    expect(missingProofAccess.status).toBe(401);
+    const missingProofRefresh = await request(app).post('/api/v1/auth/refresh')
+      .send({ refreshToken: first.refreshToken });
+    expect(missingProofRefresh.status).toBe(401);
+
+    // Isolate replay behavior from this session compatibility test.
+    await pool.query('UPDATE mfa_totp_secrets SET last_used_step = -1 WHERE mfa_method_id = $1', [method.id]);
+    const second = await authenticateWith(secret);
+    const secondMe = await request(app).get('/api/v1/auth/me').set('Authorization', `Bearer ${second.accessToken}`);
+    expect(secondMe.status).toBe(200);
+    await pool.query('UPDATE sessions SET idle_expires_at = NOW() - INTERVAL \'1 second\' WHERE id = $1', [second.sessionId]);
+    const expiredAccess = await request(app).get('/api/v1/auth/me').set('Authorization', `Bearer ${second.accessToken}`);
+    expect(expiredAccess.status).toBe(401);
+    const expiredRefresh = await request(app).post('/api/v1/auth/refresh').send({ refreshToken: second.refreshToken });
+    expect(expiredRefresh.status).toBe(401);
+
+    await pool.query('UPDATE mfa_totp_secrets SET last_used_step = -1 WHERE mfa_method_id = $1', [method.id]);
+    const third = await authenticateWith(secret);
+    await pool.query('UPDATE sessions SET revoked_at = NOW(), revoked_reason = \'test\' WHERE id = $1', [third.sessionId]);
+    const revokedAccess = await request(app).get('/api/v1/auth/me').set('Authorization', `Bearer ${third.accessToken}`);
+    expect(revokedAccess.status).toBe(401);
+    const revokedRefresh = await request(app).post('/api/v1/auth/refresh').send({ refreshToken: third.refreshToken });
+    expect(revokedRefresh.status).toBe(401);
+  });
+
+  it('revokes the session and token family when a rotated refresh token is reused', async () => {
+    const email = `mfa-refresh-reuse-${Date.now()}@example.com`;
+    const { secret, user } = await setupUserWithTotp(email);
+    const login = await request(app).post('/api/v1/auth/login/email')
+      .send({ email, password: TEST_PASSWORD });
+    const { generate } = await import('otplib');
+    const code = await generate({ secret, period: 30, digits: 6, algorithm: 'sha1' });
+    const verified = await request(app).post('/api/v1/auth/mfa/verify')
+      .set('X-Client-Platform', 'mobile')
+      .send({ challengeId: login.body.data.challengeId, totpCode: code });
+    expect(verified.status).toBe(200);
+
+    const rotated = await request(app).post('/api/v1/auth/refresh')
+      .send({ refreshToken: verified.body.data.refreshToken });
+    expect(rotated.status).toBe(200);
+
+    const replay = await request(app).post('/api/v1/auth/refresh')
+      .send({ refreshToken: verified.body.data.refreshToken });
+    expect(replay.status).toBe(401);
+    expect(replay.body.message).toContain('reuse');
+
+    const accessAfterReplay = await request(app).get('/api/v1/auth/me')
+      .set('Authorization', `Bearer ${rotated.body.data.accessToken}`);
+    expect(accessAfterReplay.status).toBe(401);
+    const rotatedRefreshAfterReplay = await request(app).post('/api/v1/auth/refresh')
+      .send({ refreshToken: rotated.body.data.refreshToken });
+    expect(rotatedRefreshAfterReplay.status).toBe(401);
+    const stored = await pool.query<{ revoked_at: Date | null; revoked_reason: string | null }>(
+      'SELECT revoked_at, revoked_reason FROM sessions WHERE id = $1', [verified.body.data.sessionId],
+    );
+    expect(stored.rows[0]?.revoked_at).toBeInstanceOf(Date);
+    expect(stored.rows[0]?.revoked_reason).toBe('token_reuse_detected');
+    expect((await authRepository.findUserWithRolesById(user.id))?.lastMfaVerifiedAt).toBeInstanceOf(Date);
+  });
+
+  it('revokes current and concurrent sessions through logout and logout-all routes', async () => {
+    const email = `mfa-logout-${Date.now()}@example.com`;
+    const { secret, method, user } = await setupUserWithTotp(email);
+    const { generate } = await import('otplib');
+    const authenticate = async () => {
+      const login = await request(app).post('/api/v1/auth/login/email')
+        .send({ email, password: TEST_PASSWORD });
+      const code = await generate({ secret, period: 30, digits: 6, algorithm: 'sha1' });
+      const verified = await request(app).post('/api/v1/auth/mfa/verify')
+        .set('X-Client-Platform', 'mobile')
+        .send({ challengeId: login.body.data.challengeId, totpCode: code });
+      expect(verified.status).toBe(200);
+      return verified.body.data as { accessToken: string; refreshToken: string; sessionId: string };
+    };
+
+    const current = await authenticate();
+    const logout = await request(app).post('/api/v1/auth/logout')
+      .send({ refreshToken: current.refreshToken });
+    expect(logout.status).toBe(200);
+    expect((await request(app).get('/api/v1/auth/me')
+      .set('Authorization', `Bearer ${current.accessToken}`)).status).toBe(401);
+    expect((await request(app).post('/api/v1/auth/refresh')
+      .send({ refreshToken: current.refreshToken })).status).toBe(401);
+
+    await pool.query('UPDATE mfa_totp_secrets SET last_used_step = -1 WHERE mfa_method_id = $1', [method.id]);
+    const first = await authenticate();
+    await pool.query('UPDATE mfa_totp_secrets SET last_used_step = -1 WHERE mfa_method_id = $1', [method.id]);
+    const second = await authenticate();
+    const logoutAll = await request(app).post('/api/v1/auth/logout-all')
+      .set('Authorization', `Bearer ${first.accessToken}`);
+    expect(logoutAll.status).toBe(200);
+    for (const session of [first, second]) {
+      expect((await request(app).get('/api/v1/auth/me')
+        .set('Authorization', `Bearer ${session.accessToken}`)).status).toBe(401);
+      expect((await request(app).post('/api/v1/auth/refresh')
+        .send({ refreshToken: session.refreshToken })).status).toBe(401);
+    }
+    const revoked = await pool.query<{ count: string }>(
+      `SELECT COUNT(*)::text AS count FROM sessions
+       WHERE user_id = $1 AND revoked_at IS NOT NULL AND revoked_reason = 'logout_all'`, [user.id],
+    );
+    expect(Number(revoked.rows[0]?.count)).toBeGreaterThanOrEqual(2);
+  });
+
+  it('does not issue a session when the account is suspended during an MFA challenge', async () => {
+    const email = `mfa-suspend-challenge-${Date.now()}@example.com`;
+    const { user, secret } = await setupUserWithTotp(email);
+    const login = await request(app).post('/api/v1/auth/login/email')
+      .send({ email, password: TEST_PASSWORD });
+    expect(login.body.data.authenticationStatus).toBe('mfa_required');
+    await pool.query("UPDATE users SET account_status = 'suspended', is_suspended = TRUE WHERE id = $1", [user.id]);
+
+    const { generate } = await import('otplib');
+    const code = await generate({ secret, period: 30, digits: 6, algorithm: 'sha1' });
+    const verification = await request(app).post('/api/v1/auth/mfa/verify')
+      .send({ challengeId: login.body.data.challengeId, totpCode: code });
+    expect(verification.status).toBeGreaterThanOrEqual(400);
+    expect(verification.headers['x-access-token']).toBeUndefined();
+    expect(verification.headers['set-cookie']).toBeUndefined();
+    const sessions = await pool.query('SELECT id FROM sessions WHERE user_id = $1', [user.id]);
+    expect(sessions.rowCount).toBe(0);
   });
 
   it('lets an unenrolled user start MFA enrollment with a restricted transaction', async () => {
@@ -173,7 +418,7 @@ describe('MFA Challenge and Verification', () => {
     expect(protectedRequest.status).toBe(401);
   });
 
-  it('lets an unenrolled user skip MFA and keeps MFA optional on later logins', async () => {
+  it('rejects enrollment skip without issuing a session or clearing the requirement', async () => {
     const email = `mfa-skip-${Date.now()}@example.com`;
     const user = await createVerifiedEmailUser(email);
     const login = await request(app)
@@ -189,28 +434,26 @@ describe('MFA Challenge and Verification', () => {
       .set('X-Client-Platform', 'mobile')
       .send();
 
-    expect(skip.status).toBe(200);
-    expect(skip.body.data.authenticationStatus).toBe('complete');
-    expect(skip.body.data.accessToken).toBeDefined();
-    expect(skip.body.data.refreshToken).toBeDefined();
-    expect(skip.headers['x-access-token']).toBeDefined();
+    expect(skip.status).toBe(403);
+    expect(skip.body.code).toBe('MFA_ENROLLMENT_REQUIRED');
+    expect(skip.body.data).toBeUndefined();
+    expect(skip.headers['x-access-token']).toBeUndefined();
+    expect(skip.headers['set-cookie']).toBeUndefined();
 
     const updatedUser = await authRepository.findUserWithRolesById(user.id);
-    expect(updatedUser?.mfaEnrollmentRequired).toBe(false);
+    expect(updatedUser?.mfaEnrollmentRequired).toBe(true);
     expect(updatedUser?.mfaEnabled).toBe(false);
+    const managedSessions = await pool.query('SELECT id FROM sessions WHERE user_id = $1', [user.id]);
+    expect(managedSessions.rowCount).toBe(0);
 
     const nextLogin = await request(app)
       .post('/api/v1/auth/login/email')
       .set('X-Client-Platform', 'mobile')
       .send({ email, password: TEST_PASSWORD });
     expect(nextLogin.status).toBe(200);
-    expect(nextLogin.body.data.authenticationStatus).toBe('complete');
-    expect(nextLogin.body.data.accessToken).toBeDefined();
-
-    const currentUser = await request(app)
-      .get('/api/v1/auth/me')
-      .set('Authorization', `Bearer ${nextLogin.body.data.accessToken}`);
-    expect(currentUser.status).toBe(200);
+    expect(nextLogin.body.data.authenticationStatus).toBe('mfa_enrollment_required');
+    expect(nextLogin.body.data.accessToken).toBeUndefined();
+    expect(nextLogin.body.data.refreshToken).toBeUndefined();
   });
 
   it('rejects invalid TOTP code', async () => {
@@ -227,6 +470,39 @@ describe('MFA Challenge and Verification', () => {
     expect(verify.status).toBe(401);
     expect(verify.body.code).toBe('UNAUTHORIZED');
     expect(verify.body.message).toBe('Invalid MFA code');
+  });
+
+  it('rejects an MFA challenge when the submitted code belongs to another user', async () => {
+    const userA = `mfa-bound-a-${Date.now()}@example.com`;
+    const userB = `mfa-bound-b-${Date.now()}@example.com`;
+    const secretA = 'JBSWY3DPEHPK3PXPJBSWY3DPEHPK3PXP';
+    const secretB = 'GEZDGNBVGY3TQOJQGEZDGNBVGY3TQOJQ';
+    await setupUserWithTotp(userA, secretA);
+    await setupUserWithTotp(userB, secretB);
+
+    const loginA = await request(app).post('/api/v1/auth/login/email')
+      .send({ email: userA, password: TEST_PASSWORD });
+    const { generate } = await import('otplib');
+    const codeB = await generate({ secret: secretB, period: 30, digits: 6, algorithm: 'sha1' });
+    const rejected = await request(app).post('/api/v1/auth/mfa/verify')
+      .send({ challengeId: loginA.body.data.challengeId, totpCode: codeB });
+    expect(rejected.status).toBe(401);
+    expect(rejected.headers['x-access-token']).toBeUndefined();
+  });
+
+  it('rejects an expired MFA challenge even with a valid factor code', async () => {
+    const email = `mfa-expired-${Date.now()}@example.com`;
+    const { user, secret } = await setupUserWithTotp(email);
+    const login = await request(app).post('/api/v1/auth/login/email')
+      .send({ email, password: TEST_PASSWORD });
+    await pool.query('UPDATE mfa_challenges SET expires_at = NOW() - INTERVAL \'1 second\' WHERE id = $1', [login.body.data.challengeId]);
+    const { generate } = await import('otplib');
+    const code = await generate({ secret, period: 30, digits: 6, algorithm: 'sha1' });
+    const rejected = await request(app).post('/api/v1/auth/mfa/verify')
+      .send({ challengeId: login.body.data.challengeId, totpCode: code });
+    expect(rejected.status).toBe(401);
+    expect(rejected.headers['x-access-token']).toBeUndefined();
+    expect((await authRepository.findUserWithRolesById(user.id))?.lastMfaVerifiedAt).toBeNull();
   });
 
   it('rejects replayed TOTP code', async () => {
@@ -283,6 +559,7 @@ describe('MFA Challenge and Verification', () => {
 
 describe('MFA Management', () => {
   let accessToken: string;
+  let managementUserId: string;
 
   beforeEach(async () => {
     await pool.query('DELETE FROM auth_sessions');
@@ -301,6 +578,7 @@ describe('MFA Management', () => {
 
     const email = `mfa-mgmt-${Date.now()}@example.com`;
     const user = await createVerifiedEmailUser(email);
+    managementUserId = user.id;
 
     // Enable TOTP and complete full login to get session
     const secret = 'JBSWY3DPEHPK3PXPJBSWY3DPEHPK3PXP';
@@ -383,6 +661,7 @@ describe('MFA Management', () => {
     expect(start.body.data.recoveryCodes).toBeDefined();
     expect(start.body.data.recoveryCodes).toHaveLength(10);
     const recoveryCode = start.body.data.recoveryCodes[0];
+    expect(recoveryCode.replace('-', '')).toHaveLength(16);
 
     const methods = await authRequest('get', '/api/v1/auth/mfa/methods');
     const recoveryMethod = methods.body.data.methods.find((m: any) => m.methodType === 'recovery_codes');
@@ -405,6 +684,27 @@ describe('MFA Management', () => {
     expect(activeMethods[0].methodType).toBe('totp');
   });
 
+  it('creates recovery codes and returns MFA status over authenticated HTTP', async () => {
+    const start = await authRequest('post', '/api/v1/auth/mfa/methods/add')
+      .send({ methodType: 'recovery_codes' });
+    expect(start.status, JSON.stringify(start.body)).toBe(200);
+    expect(start.body.data.recoveryCodes).toHaveLength(10);
+
+    const stored = await pool.query<{ code_hash: string }>(
+      `SELECT code_hash FROM mfa_recovery_codes
+        WHERE user_id = $1 AND used_at IS NULL`,
+      [managementUserId],
+    );
+    expect(stored.rows).toHaveLength(10);
+    expect(stored.rows.every(({ code_hash }) => code_hash.startsWith('$argon2id$'))).toBe(true);
+
+    const status = await authRequest('get', '/api/v1/auth/mfa/status');
+    expect(status.status, JSON.stringify(status.body)).toBe(200);
+    expect(status.body.data.recoveryCodesRemaining).toBe(10);
+    expect(status.body.data.legacyRecoveryCodesRemaining).toBe(0);
+    expect(JSON.stringify(status.body)).not.toContain(stored.rows[0]!.code_hash);
+  });
+
   it('prevents disabling last/primary MFA method', async () => {
     const methods = await authRequest('get', '/api/v1/auth/mfa/methods');
     const totpMethod = methods.body.data.methods.find((m: any) => m.methodType === 'totp');
@@ -425,6 +725,67 @@ describe('MFA Management', () => {
     expect(disable.body.code).toBe('LAST_MFA_METHOD');
   }, 40000);
 
+  it('consumes a legacy recovery code at most once across concurrent attempts', async () => {
+    const start = await authRequest('post', '/api/v1/auth/mfa/methods/add')
+      .send({ methodType: 'recovery_codes' });
+    expect(start.status).toBe(200);
+    const methods = await authRepository.findMfaMethodsByUserId(managementUserId);
+    const method = methods.find((candidate) => candidate.methodType === 'recovery_codes');
+    expect(method).toBeDefined();
+
+    const legacyCode = 'AB234-CD567';
+    const legacyHash = createHash('sha256').update(legacyCode.replace('-', '')).digest('hex');
+    const stored = await authRepository.findUnusedRecoveryCodes(managementUserId);
+    await pool.query('UPDATE mfa_recovery_codes SET code_hash = $1 WHERE id = $2', [legacyHash, stored[0]!.id]);
+
+    const otherMethod = await authRepository.createMfaMethod(
+      managementUserId,
+      'recovery_codes',
+      'Other recovery set',
+      false,
+      {},
+    );
+    await authRepository.updateMfaMethod(otherMethod.id, { isVerified: true });
+    expect((await recoveryService.verifyRecoveryCode(managementUserId, otherMethod.id, legacyCode)).valid)
+      .toBe(false);
+
+    const results = await Promise.all([
+      recoveryService.verifyRecoveryCode(managementUserId, method!.id, legacyCode),
+      recoveryService.verifyRecoveryCode(managementUserId, method!.id, legacyCode),
+    ]);
+    expect(results.filter((result) => result.valid)).toHaveLength(1);
+    expect(results.filter((result) => !result.valid)).toHaveLength(1);
+  });
+
+  it('rolls back failed replacement without invalidating the previous set', async () => {
+    const start = await authRequest('post', '/api/v1/auth/mfa/methods/add')
+      .send({ methodType: 'recovery_codes' });
+    expect(start.status).toBe(200);
+    const methods = await authRepository.findMfaMethodsByUserId(managementUserId);
+    const method = methods.find((candidate) => candidate.methodType === 'recovery_codes');
+    const stored = await authRepository.findUnusedRecoveryCodes(managementUserId);
+    const firstCode = start.body.data.recoveryCodes[0] as string;
+    let firstCodeRow = stored[0]!;
+    for (const row of stored) {
+      if (await verifyRecoveryCodeHash(firstCode, row.codeHash)) {
+        firstCodeRow = row;
+        break;
+      }
+    }
+
+    await expect(authRepository.replaceMfaRecoveryCodes(
+      managementUserId,
+      method!.id,
+      ['x'.repeat(300)],
+      firstCodeRow.id,
+      method!.metadata,
+    )).rejects.toThrow();
+
+    const remaining = await authRepository.countUnusedRecoveryCodes(managementUserId, method!.id);
+    expect(remaining).toBe(10);
+    expect(await verifyRecoveryCodeHash(firstCode, firstCodeRow.codeHash)).toBe(true);
+  });
+
   it('regenerates recovery codes', async () => {
     // First enroll recovery codes
     const start = await authRequest('post', '/api/v1/auth/mfa/methods/add')
@@ -434,6 +795,26 @@ describe('MFA Management', () => {
     expect(start.body.data.recoveryCodes).toHaveLength(10);
     const originalCodes = start.body.data.recoveryCodes;
     const recoveryCode = originalCodes[0];
+    const recoveryRows = await authRepository.findUnusedRecoveryCodes(managementUserId);
+    let recoveryRow = recoveryRows[0]!;
+    for (const row of recoveryRows) {
+      if (await verifyRecoveryCodeHash(recoveryCode, row.codeHash)) {
+        recoveryRow = row;
+        break;
+      }
+    }
+    const oldHash = createHash('sha256')
+      .update((recoveryCode as string).toUpperCase().replace(/[-\s]/g, ''))
+      .digest('hex');
+    await pool.query(
+      'UPDATE mfa_recovery_codes SET code_hash = $1 WHERE id = $2',
+      [oldHash, recoveryRow.id],
+    );
+
+    const legacyStatus = await authRequest('get', '/api/v1/auth/mfa/status');
+    expect(legacyStatus.body.data.legacyRecoveryCodesRemaining).toBe(1);
+    expect(JSON.stringify(legacyStatus.body)).not.toMatch(/\$argon2id\$/);
+    expect(JSON.stringify(legacyStatus.body)).not.toContain(oldHash);
 
     // Regenerate using a recovery code
     const regen = await authRequest('post', '/api/v1/auth/mfa/recovery-codes/regenerate')
@@ -445,10 +826,19 @@ describe('MFA Management', () => {
     const newCodes = regen.body.data.codes;
     const overlap = originalCodes.filter((c: string) => newCodes.includes(c));
     expect(overlap.length).toBe(0);
+    const recoveryMethod = (await authRepository.findMfaMethodsByUserId(managementUserId))
+      .find((method) => method.methodType === 'recovery_codes');
+    expect(recoveryMethod).toBeDefined();
+    expect((await recoveryService.verifyRecoveryCode(
+      managementUserId,
+      recoveryMethod!.id,
+      recoveryCode,
+    )).valid).toBe(false);
 
     // Status should show full recovery codes remaining
     const status = await authRequest('get', '/api/v1/auth/mfa/status');
     expect(status.body.data.recoveryCodesRemaining).toBe(10);
+    expect(status.body.data.legacyRecoveryCodesRemaining).toBe(0);
   });
 
 }); // Close MFA Management

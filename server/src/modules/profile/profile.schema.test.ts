@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import {
   createSpecializedProfileSchema,
+  updateSpecializedProfileSchema,
   organizationProfileSchema,
   placeIdParamsSchema,
   placeSearchQuerySchema,
@@ -12,9 +13,15 @@ import {
 } from './profile.schema.js';
 
 describe('profile schemas', () => {
-  it('supports all blueprint categories and the laundry provider category', () => {
+  it('supports all blueprint categories and the service provider categories', () => {
     expect(profileCategorySchema.options).toContain('laundry_service_provider');
-    expect(profileCategorySchema.options).toHaveLength(10);
+    expect(profileCategorySchema.options).toContain('cleaning_service_provider');
+    expect(profileCategorySchema.options).toContain('network_service_provider');
+    expect(profileCategorySchema.options).toContain('solar_service_provider');
+    expect(profileCategorySchema.options).toContain('finishing_service_provider');
+    expect(profileCategorySchema.options).toContain('technical_installation_service_provider');
+    expect(profileCategorySchema.options).toContain('pest_control_service_provider');
+    expect(profileCategorySchema.options).toHaveLength(16);
   });
 
   it('rejects profile fields that could grant roles or property access', () => {
@@ -23,7 +30,29 @@ describe('profile schemas', () => {
       role: 'platform_admin',
       propertyId: '00000000-0000-4000-8000-000000000001',
     });
+
     expect(result.success).toBe(false);
+  });
+
+  it('requires a separate public number before enabling provider calls', () => {
+    const profileId = '00000000-0000-4000-8000-000000000001';
+    expect(createSpecializedProfileSchema.safeParse({
+      profileCategory: 'moving_service_provider',
+      publicCallEnabled: true,
+    }).success).toBe(false);
+    expect(updateSpecializedProfileSchema.safeParse({
+      publicCallEnabled: true,
+      publicCallPhone: '+254700000000',
+    }).success).toBe(true);
+    expect(updateSpecializedProfileSchema.safeParse({
+      publicCallEnabled: true,
+      publicCallPhone: 'Call me at +254700000000',
+    }).success).toBe(false);
+    expect(updateSpecializedProfileSchema.safeParse({
+      publicCallPhone: '+254700000000',
+      publicCallEnabled: false,
+      profileId,
+    }).success).toBe(false);
   });
 
   it('validates image upload kinds and scope identifiers', () => {
@@ -96,6 +125,21 @@ describe('profile schemas', () => {
     expect(profileReviewSchema.safeParse({
       decision: 'rejected',
     }).success).toBe(false);
+  });
+
+  it('validates organization public-call consent and business phone format', () => {
+    expect(organizationProfileSchema.safeParse({
+      publicCallEnabled: true,
+      contactPhone: '+254 700 000 000',
+    }).success).toBe(true);
+    expect(organizationProfileSchema.safeParse({
+      publicCallEnabled: true,
+      contactPhone: 'Call me',
+    }).success).toBe(false);
+    expect(organizationProfileSchema.safeParse({
+      publicCallEnabled: false,
+      contactPhone: 'office extension',
+    }).success).toBe(true);
   });
 
   it('validates place search terms and Google place IDs', () => {

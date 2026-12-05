@@ -3,6 +3,7 @@ import { pool } from '../../db/pool.js';
 import { ForbiddenError, HttpError, NotFoundError, ValidationError } from '../../shared/errors.js';
 import { NotificationService } from '../auth/notification.service.js';
 import * as repo from './messaging.repository.js';
+import { publishMessagingEvent } from './messaging.realtime.js';
 import type {
   AttachmentRow,
   ConversationContextType,
@@ -73,6 +74,7 @@ export interface StartConversationInput {
   garbageJobId?: string | null;
   laundryOrderId?: string | null;
   schedulingActivityId?: string | null;
+  providerProfileId?: string | null;
   /** Client-suggested counterpart(s). Validated against the authorized set. */
   participantUserIds?: string[];
   message?: string | null;
@@ -92,6 +94,7 @@ interface ResolvedContext {
   garbageJobId?: string | null;
   laundryOrderId?: string | null;
   schedulingActivityId?: string | null;
+  providerProfileId?: string | null;
   /** The full authorized participant universe for this context. */
   authorizedUserIds: string[];
   /**
@@ -113,7 +116,8 @@ interface ResolvedContext {
       | 'marketplace_request_id'
       | 'garbage_job_id'
       | 'laundry_order_id'
-      | 'scheduling_activity_id';
+      | 'scheduling_activity_id'
+      | 'provider_profile_id';
     id: string;
   } | null;
 }
@@ -369,6 +373,49 @@ async function resolveMarketplaceRequestContext(
   };
 }
 
+async function resolveProviderProfileContext(
+  connection: PoolClient | typeof pool,
+  profileId: string,
+): Promise<ResolvedContext> {
+  const result = await connection.query<{
+    id: string;
+    user_id: string;
+    organisation_id: string | null;
+    full_name: string | null;
+    business_name: string | null;
+  }>(
+    `SELECT sp.id, sp.user_id, sp.organisation_id, sp.full_name, sp.business_name
+       FROM specialized_profiles sp
+       JOIN users u ON u.id = sp.user_id
+      WHERE sp.id = $1 AND sp.verification_status = 'approved'
+        AND u.is_active = TRUE AND u.account_status = 'active'`,
+    [profileId],
+  );
+  const profile = result.rows[0];
+  if (!profile) throw new NotFoundError('Provider profile');
+  const authorized = await deriveProviderParticipants(
+    connection,
+    profile.organisation_id,
+    [profile.user_id],
+  );
+  const name = profile.business_name?.trim() || profile.full_name?.trim();
+  return {
+    type: 'provider_profile',
+    propertyId: null,
+    unitId: null,
+    enquiryId: null,
+    rentalApplicationId: null,
+    rentalProposalId: null,
+    siteVisitId: null,
+    tenancyId: null,
+    providerProfileId: profile.id,
+    authorizedUserIds: authorized,
+    allowInitiatorJoin: true,
+    subject: name ? `Provider enquiry: ${name}` : 'Provider enquiry',
+    dedup: { column: 'provider_profile_id', id: profile.id },
+  };
+}
+
 async function resolveMovingJobContext(
   connection: PoolClient | typeof pool,
   jobId: string,
@@ -391,9 +438,22 @@ async function resolveMovingJobContext(
   );
   const staffIds = assigned.rows.map((r) => r.user_id);
   if (row.assigned_staff_user_id) staffIds.push(row.assigned_staff_user_id);
-  const providerUsers = await deriveProviderParticipants(connection, row.provider_organisation_id, staffIds);
+  // The company-issued driver behind the active assignment is a first-class
+  // participant for the job conversation (Task 14.16).
+  const assignedDriver = await connection.query<{ user_id: string | null }>(
+    `SELECT d.user_id FROM moving_job_assignments a
+       JOIN moving_drivers d ON d.id = a.driver_id
+      WHERE a.moving_job_id = $1 AND a.is_active = TRUE
+        AND d.user_id IS NOT NULL
+        AND d.account_status = 'active'
+        AND d.is_active = TRUE`,
+    [jobId],
+  );
+  const driverIds = assignedDriver.rows.map((r) => r.user_id).filter((v): v is string => !!v);
+  const providerUsers = await deriveProviderParticipants(connection, row.provider_organisation_id, [...staffIds, ...driverIds]);
   const authorized = new Set<string>(providerUsers);
   authorized.add(row.customer_user_id);
+  for (const id of driverIds) authorized.add(id);
   return {
     type: 'moving_job',
     propertyId: null,
@@ -540,6 +600,9 @@ async function resolveContext(
   connection: PoolClient | typeof pool,
   input: StartConversationInput,
 ): Promise<ResolvedContext> {
+  if (input.providerProfileId) {
+    return resolveProviderProfileContext(connection, input.providerProfileId);
+  }
   if (input.enquiryId) return resolveEnquiryContext(connection, input.enquiryId);
   if (input.rentalApplicationId) return resolveRentalApplicationContext(connection, input.rentalApplicationId);
   if (input.rentalProposalId) return resolveRentalProposalContext(connection, input.rentalProposalId);
@@ -683,6 +746,7 @@ export async function startConversation(userId: string, input: StartConversation
       garbageJobId: context.garbageJobId ?? null,
       laundryOrderId: context.laundryOrderId ?? null,
       schedulingActivityId: context.schedulingActivityId ?? null,
+      providerProfileId: context.providerProfileId ?? input.providerProfileId ?? null,
       participantUserIds: participantIds.filter((id) => id !== userId),
       createdBy: userId,
       firstMessage: input.message ?? null,
@@ -740,7 +804,7 @@ export async function listMyMessages(
 // ---------------------------------------------------------------------------
 export async function sendMessage(
   userId: string,
-  input: { conversationId: string; content: string; type?: string; replyToId?: string | null },
+  input: { conversationId: string; content: string; type?: string; replyToId?: string | null; clientMessageId?: string | null },
 ): Promise<MessageListItem> {
   const content = input.content?.trim() ?? '';
   if (!content) throw new ValidationError('Message content is required');
@@ -748,7 +812,7 @@ export async function sendMessage(
     throw new ValidationError(`Message must be at most ${MAX_MESSAGE_LENGTH} characters`);
   }
 
-  return repo.dbTransaction(async (client) => {
+  const message = await repo.dbTransaction(async (client) => {
     const conversation = await repo.getConversation(client, input.conversationId);
     if (!conversation) throw new NotFoundError('Conversation');
     await repo.assertActiveParticipant(client, input.conversationId, userId);
@@ -760,12 +824,38 @@ export async function sendMessage(
       }
     }
 
+    if (input.clientMessageId) {
+      const existing = await repo.findMessageByClientId(
+        client,
+        input.conversationId,
+        userId,
+        input.clientMessageId,
+      );
+      if (existing) {
+        return {
+          id: existing.id,
+          conversationId: existing.conversationId,
+          senderId: existing.senderId,
+          type: existing.type,
+          content: existing.content,
+          status: existing.status,
+          replyToId: existing.replyToId,
+          createdAt: existing.createdAt,
+          updatedAt: existing.updatedAt,
+          deletedAt: existing.deletedAt,
+          isRead: false,
+          attachments: [],
+        };
+      }
+    }
+
     const message = await repo.insertMessage({
       conversationId: input.conversationId,
       senderId: userId,
       content,
       type: input.type ?? 'text',
       replyToId: input.replyToId ?? null,
+      clientMessageId: input.clientMessageId ?? null,
       client,
     });
 
@@ -786,6 +876,17 @@ export async function sendMessage(
       attachments: [],
     };
   });
+
+  await publishMessagingEvent(message.conversationId, {
+    id: message.id,
+    conversationId: message.conversationId,
+    senderId: message.senderId,
+    content: message.content,
+    status: message.status,
+    type: message.type,
+    createdAt: message.createdAt,
+  });
+  return message;
 }
 
 async function enqueueNewMessageOutbox(

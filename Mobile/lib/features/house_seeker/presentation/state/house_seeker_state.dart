@@ -20,6 +20,34 @@ final houseSeekerRepositoryProvider = Provider<HouseSeekerRepository>((ref) {
   );
 });
 
+enum HouseSeekerFilterField {
+  q,
+  city,
+  county,
+  neighbourhood,
+  intent,
+  marketCategory,
+  intendedAudience,
+  propertyType,
+  rentMin,
+  rentMax,
+  bedrooms,
+  bathrooms,
+  furnished,
+  amenities,
+  floorAreaMin,
+  floorAreaMax,
+  maxGuestsMin,
+  maxGuestsMax,
+  minAvailableBeds,
+  studentPriceBasis,
+  shortStayPriceBasis,
+  facilities,
+  landAreaMin,
+  landAreaMax,
+  landAreaUnit,
+}
+
 /// Active search filters, preserved when navigating back from details.
 class HouseSeekerFilter {
   const HouseSeekerFilter({
@@ -27,6 +55,9 @@ class HouseSeekerFilter {
     this.city,
     this.county,
     this.neighbourhood,
+    this.intent,
+    this.marketCategory,
+    this.intendedAudience,
     this.propertyType,
     this.rentMin,
     this.rentMax,
@@ -34,6 +65,17 @@ class HouseSeekerFilter {
     this.bathrooms,
     this.furnished,
     this.amenities,
+    this.floorAreaMin,
+    this.floorAreaMax,
+    this.maxGuestsMin,
+    this.maxGuestsMax,
+    this.minAvailableBeds,
+    this.studentPriceBasis,
+    this.shortStayPriceBasis,
+    this.facilities,
+    this.landAreaMin,
+    this.landAreaMax,
+    this.landAreaUnit,
     this.sort = 'relevance',
   });
 
@@ -41,6 +83,9 @@ class HouseSeekerFilter {
   final String? city;
   final String? county;
   final String? neighbourhood;
+  final String? intent;
+  final String? marketCategory;
+  final String? intendedAudience;
   final String? propertyType;
   final num? rentMin;
   final num? rentMax;
@@ -48,6 +93,17 @@ class HouseSeekerFilter {
   final int? bathrooms;
   final String? furnished;
   final String? amenities;
+  final num? floorAreaMin;
+  final num? floorAreaMax;
+  final int? maxGuestsMin;
+  final int? maxGuestsMax;
+  final int? minAvailableBeds;
+  final String? studentPriceBasis;
+  final String? shortStayPriceBasis;
+  final String? facilities;
+  final num? landAreaMin;
+  final num? landAreaMax;
+  final String? landAreaUnit;
   final String sort;
 
   bool get isActive =>
@@ -55,22 +111,45 @@ class HouseSeekerFilter {
       (city != null && city!.isNotEmpty) ||
       (county != null && county!.isNotEmpty) ||
       (neighbourhood != null && neighbourhood!.isNotEmpty) ||
+      intent != null ||
+      marketCategory != null ||
+      intendedAudience != null ||
       propertyType != null ||
       rentMin != null ||
       rentMax != null ||
       bedrooms != null ||
       bathrooms != null ||
       furnished != null ||
-      (amenities != null && amenities!.isNotEmpty);
+      (amenities != null && amenities!.isNotEmpty) ||
+      floorAreaMin != null ||
+      floorAreaMax != null ||
+      maxGuestsMin != null ||
+      maxGuestsMax != null ||
+      minAvailableBeds != null ||
+      studentPriceBasis != null ||
+      shortStayPriceBasis != null ||
+      (facilities != null && facilities!.isNotEmpty) ||
+      landAreaMin != null ||
+      landAreaMax != null;
 
   int get activeCount => [
     q != null && q!.isNotEmpty,
     city != null && city!.isNotEmpty,
+    intent != null,
+    marketCategory != null,
+    intendedAudience != null,
     propertyType != null,
     rentMin != null || rentMax != null,
     bedrooms != null || bathrooms != null,
     furnished != null,
     amenities != null && amenities!.isNotEmpty,
+    floorAreaMin != null || floorAreaMax != null,
+    maxGuestsMin != null || maxGuestsMax != null,
+    minAvailableBeds != null,
+    studentPriceBasis != null,
+    shortStayPriceBasis != null,
+    facilities != null && facilities!.isNotEmpty,
+    landAreaMin != null || landAreaMax != null,
     neighbourhood != null && neighbourhood!.isNotEmpty,
   ].where((e) => e).length;
 
@@ -79,6 +158,9 @@ class HouseSeekerFilter {
     String? city,
     String? county,
     String? neighbourhood,
+    String? intent,
+    String? marketCategory,
+    String? intendedAudience,
     String? propertyType,
     num? rentMin,
     num? rentMax,
@@ -86,24 +168,103 @@ class HouseSeekerFilter {
     int? bathrooms,
     String? furnished,
     String? amenities,
+    num? floorAreaMin,
+    num? floorAreaMax,
+    int? maxGuestsMin,
+    int? maxGuestsMax,
+    int? minAvailableBeds,
+    String? studentPriceBasis,
+    String? shortStayPriceBasis,
+    String? facilities,
+    num? landAreaMin,
+    num? landAreaMax,
+    String? landAreaUnit,
     String? sort,
     bool clear = false,
+    Set<HouseSeekerFilterField> clearFields = const {},
   }) {
     if (clear) {
       return const HouseSeekerFilter();
     }
     return HouseSeekerFilter(
-      q: q ?? this.q,
-      city: city ?? this.city,
-      county: county ?? this.county,
-      neighbourhood: neighbourhood ?? this.neighbourhood,
-      propertyType: propertyType ?? this.propertyType,
-      rentMin: rentMin ?? this.rentMin,
-      rentMax: rentMax ?? this.rentMax,
-      bedrooms: bedrooms ?? this.bedrooms,
-      bathrooms: bathrooms ?? this.bathrooms,
-      furnished: furnished ?? this.furnished,
-      amenities: amenities ?? this.amenities,
+      q: clearFields.contains(HouseSeekerFilterField.q) ? null : q ?? this.q,
+      city: clearFields.contains(HouseSeekerFilterField.city)
+          ? null
+          : city ?? this.city,
+      county: clearFields.contains(HouseSeekerFilterField.county)
+          ? null
+          : county ?? this.county,
+      neighbourhood: clearFields.contains(HouseSeekerFilterField.neighbourhood)
+          ? null
+          : neighbourhood ?? this.neighbourhood,
+      intent: clearFields.contains(HouseSeekerFilterField.intent)
+          ? null
+          : intent ?? this.intent,
+      marketCategory:
+          clearFields.contains(HouseSeekerFilterField.marketCategory)
+          ? null
+          : marketCategory ?? this.marketCategory,
+      intendedAudience:
+          clearFields.contains(HouseSeekerFilterField.intendedAudience)
+          ? null
+          : intendedAudience ?? this.intendedAudience,
+      propertyType: clearFields.contains(HouseSeekerFilterField.propertyType)
+          ? null
+          : propertyType ?? this.propertyType,
+      rentMin: clearFields.contains(HouseSeekerFilterField.rentMin)
+          ? null
+          : rentMin ?? this.rentMin,
+      rentMax: clearFields.contains(HouseSeekerFilterField.rentMax)
+          ? null
+          : rentMax ?? this.rentMax,
+      bedrooms: clearFields.contains(HouseSeekerFilterField.bedrooms)
+          ? null
+          : bedrooms ?? this.bedrooms,
+      bathrooms: clearFields.contains(HouseSeekerFilterField.bathrooms)
+          ? null
+          : bathrooms ?? this.bathrooms,
+      furnished: clearFields.contains(HouseSeekerFilterField.furnished)
+          ? null
+          : furnished ?? this.furnished,
+      amenities: clearFields.contains(HouseSeekerFilterField.amenities)
+          ? null
+          : amenities ?? this.amenities,
+      floorAreaMin: clearFields.contains(HouseSeekerFilterField.floorAreaMin)
+          ? null
+          : floorAreaMin ?? this.floorAreaMin,
+      floorAreaMax: clearFields.contains(HouseSeekerFilterField.floorAreaMax)
+          ? null
+          : floorAreaMax ?? this.floorAreaMax,
+      maxGuestsMin: clearFields.contains(HouseSeekerFilterField.maxGuestsMin)
+          ? null
+          : maxGuestsMin ?? this.maxGuestsMin,
+      maxGuestsMax: clearFields.contains(HouseSeekerFilterField.maxGuestsMax)
+          ? null
+          : maxGuestsMax ?? this.maxGuestsMax,
+      minAvailableBeds:
+          clearFields.contains(HouseSeekerFilterField.minAvailableBeds)
+          ? null
+          : minAvailableBeds ?? this.minAvailableBeds,
+      studentPriceBasis:
+          clearFields.contains(HouseSeekerFilterField.studentPriceBasis)
+          ? null
+          : studentPriceBasis ?? this.studentPriceBasis,
+      shortStayPriceBasis:
+          clearFields.contains(HouseSeekerFilterField.shortStayPriceBasis)
+          ? null
+          : shortStayPriceBasis ?? this.shortStayPriceBasis,
+      facilities: clearFields.contains(HouseSeekerFilterField.facilities)
+          ? null
+          : facilities ?? this.facilities,
+      landAreaMin: clearFields.contains(HouseSeekerFilterField.landAreaMin)
+          ? null
+          : landAreaMin ?? this.landAreaMin,
+      landAreaMax: clearFields.contains(HouseSeekerFilterField.landAreaMax)
+          ? null
+          : landAreaMax ?? this.landAreaMax,
+      landAreaUnit: clearFields.contains(HouseSeekerFilterField.landAreaUnit)
+          ? null
+          : landAreaUnit ?? this.landAreaUnit,
       sort: sort ?? this.sort,
     );
   }
@@ -114,6 +275,9 @@ class HouseSeekerFilter {
     if (county != null && county!.isNotEmpty) 'county': county,
     if (neighbourhood != null && neighbourhood!.isNotEmpty)
       'neighbourhood': neighbourhood,
+    if (intent != null) 'intent': intent,
+    if (marketCategory != null) 'marketCategory': marketCategory,
+    if (intendedAudience != null) 'intendedAudience': intendedAudience,
     if (propertyType != null) 'propertyType': propertyType,
     if (rentMin != null) 'rentMin': rentMin,
     if (rentMax != null) 'rentMax': rentMax,
@@ -121,6 +285,17 @@ class HouseSeekerFilter {
     if (bathrooms != null) 'bathrooms': bathrooms,
     if (furnished != null) 'furnished': furnished,
     if (amenities != null && amenities!.isNotEmpty) 'amenities': amenities,
+    if (floorAreaMin != null) 'floorAreaMin': floorAreaMin,
+    if (floorAreaMax != null) 'floorAreaMax': floorAreaMax,
+    if (maxGuestsMin != null) 'maxGuestsMin': maxGuestsMin,
+    if (maxGuestsMax != null) 'maxGuestsMax': maxGuestsMax,
+    if (minAvailableBeds != null) 'minAvailableBeds': minAvailableBeds,
+    if (studentPriceBasis != null) 'studentPriceBasis': studentPriceBasis,
+    if (shortStayPriceBasis != null) 'shortStayPriceBasis': shortStayPriceBasis,
+    if (facilities != null && facilities!.isNotEmpty) 'facilities': facilities,
+    if (landAreaMin != null) 'landAreaMin': landAreaMin,
+    if (landAreaMax != null) 'landAreaMax': landAreaMax,
+    if (landAreaUnit != null) 'landAreaUnit': landAreaUnit,
     'sort': sort,
   };
 
@@ -150,6 +325,9 @@ class HouseSeekerFilter {
       city: str('city'),
       county: str('county'),
       neighbourhood: str('neighbourhood'),
+      intent: str('intent'),
+      marketCategory: str('marketCategory'),
+      intendedAudience: str('intendedAudience'),
       propertyType: str('propertyType'),
       rentMin: numeric('rentMin'),
       rentMax: numeric('rentMax'),
@@ -157,6 +335,17 @@ class HouseSeekerFilter {
       bathrooms: integer('bathrooms'),
       furnished: str('furnished'),
       amenities: str('amenities'),
+      floorAreaMin: numeric('floorAreaMin'),
+      floorAreaMax: numeric('floorAreaMax'),
+      maxGuestsMin: integer('maxGuestsMin'),
+      maxGuestsMax: integer('maxGuestsMax'),
+      minAvailableBeds: integer('minAvailableBeds'),
+      studentPriceBasis: str('studentPriceBasis'),
+      shortStayPriceBasis: str('shortStayPriceBasis'),
+      facilities: str('facilities'),
+      landAreaMin: numeric('landAreaMin'),
+      landAreaMax: numeric('landAreaMax'),
+      landAreaUnit: str('landAreaUnit'),
       sort: str('sort') ?? 'relevance',
     );
   }
@@ -206,6 +395,8 @@ class HouseSeekerSearchState {
 }
 
 class HouseSeekerSearchNotifier extends Notifier<HouseSeekerSearchState> {
+  bool _useLoadedSavedSearchResult = false;
+
   @override
   HouseSeekerSearchState build() => const HouseSeekerSearchState();
 
@@ -226,6 +417,10 @@ class HouseSeekerSearchNotifier extends Notifier<HouseSeekerSearchState> {
         q: activeFilter.q,
         city: activeFilter.city,
         county: activeFilter.county,
+        neighbourhood: activeFilter.neighbourhood,
+        intent: activeFilter.intent,
+        marketCategory: activeFilter.marketCategory,
+        intendedAudience: activeFilter.intendedAudience,
         propertyType: activeFilter.propertyType,
         rentMin: activeFilter.rentMin,
         rentMax: activeFilter.rentMax,
@@ -233,6 +428,17 @@ class HouseSeekerSearchNotifier extends Notifier<HouseSeekerSearchState> {
         bathrooms: activeFilter.bathrooms,
         furnished: activeFilter.furnished,
         amenities: activeFilter.amenities,
+        floorAreaMin: activeFilter.floorAreaMin,
+        landAreaMin: activeFilter.landAreaMin,
+        landAreaMax: activeFilter.landAreaMax,
+        landAreaUnit: activeFilter.landAreaUnit,
+        floorAreaMax: activeFilter.floorAreaMax,
+        maxGuestsMin: activeFilter.maxGuestsMin,
+        maxGuestsMax: activeFilter.maxGuestsMax,
+        minAvailableBeds: activeFilter.minAvailableBeds,
+        studentPriceBasis: activeFilter.studentPriceBasis,
+        shortStayPriceBasis: activeFilter.shortStayPriceBasis,
+        facilities: activeFilter.facilities,
         sort: activeFilter.sort,
         limit: 20,
         offset: offset,
@@ -277,6 +483,24 @@ class HouseSeekerSearchNotifier extends Notifier<HouseSeekerSearchState> {
     search(filter: const HouseSeekerFilter());
   }
 
+  void showSavedSearchResult({
+    required HouseSeekerFilter filter,
+    required SearchResultModel result,
+  }) {
+    _useLoadedSavedSearchResult = true;
+    state = HouseSeekerSearchState(
+      filter: filter,
+      result: result,
+      selectedListingId: state.selectedListingId,
+    );
+  }
+
+  bool consumeLoadedSavedSearchResult() {
+    final loaded = _useLoadedSavedSearchResult;
+    _useLoadedSavedSearchResult = false;
+    return loaded;
+  }
+
   void selectListing(String? listingId) {
     state = state.copyWith(selectedListingId: listingId);
   }
@@ -286,6 +510,97 @@ final houseSeekerSearchProvider =
     NotifierProvider<HouseSeekerSearchNotifier, HouseSeekerSearchState>(
       HouseSeekerSearchNotifier.new,
     );
+
+/// Map-discovery state (Task 16.1). Reuses the same [HouseSeekerFilter] as list
+/// search so switching between map and list never loses the active filters.
+class HouseSeekerMapState {
+  const HouseSeekerMapState({
+    this.items = const <ListingCardModel>[],
+    this.isLoading = false,
+    this.error,
+  });
+
+  final List<ListingCardModel> items;
+  final bool isLoading;
+  final String? error;
+
+  HouseSeekerMapState copyWith({
+    List<ListingCardModel>? items,
+    bool? isLoading,
+    String? error,
+  }) {
+    return HouseSeekerMapState(
+      items: items ?? this.items,
+      isLoading: isLoading ?? this.isLoading,
+      error: error,
+    );
+  }
+}
+
+class HouseSeekerMapNotifier extends Notifier<HouseSeekerMapState> {
+  HouseSeekerRepository get _repo => ref.read(houseSeekerRepositoryProvider);
+
+  @override
+  HouseSeekerMapState build() => const HouseSeekerMapState();
+
+  Future<void> search({
+    required double north,
+    required double south,
+    required double east,
+    required double west,
+    required HouseSeekerFilter filter,
+  }) async {
+    state = state.copyWith(isLoading: true, error: null);
+    try {
+      final items = await _repo.getMapListings(
+        north: north,
+        south: south,
+        east: east,
+        west: west,
+        q: filter.q,
+        intent: filter.intent,
+        marketCategory: filter.marketCategory,
+        intendedAudience: filter.intendedAudience,
+        propertyType: filter.propertyType,
+        furnished: filter.furnished,
+        rentMin: filter.rentMin,
+        rentMax: filter.rentMax,
+        bedrooms: filter.bedrooms,
+        floorAreaMin: filter.floorAreaMin,
+        landAreaMin: filter.landAreaMin,
+        landAreaMax: filter.landAreaMax,
+        landAreaUnit: filter.landAreaUnit,
+        floorAreaMax: filter.floorAreaMax,
+        maxGuestsMin: filter.maxGuestsMin,
+        maxGuestsMax: filter.maxGuestsMax,
+        minAvailableBeds: filter.minAvailableBeds,
+        studentPriceBasis: filter.studentPriceBasis,
+        shortStayPriceBasis: filter.shortStayPriceBasis,
+        facilities: filter.facilities,
+      );
+      state = state.copyWith(items: items, isLoading: false, error: null);
+    } on AppException catch (error) {
+      state = state.copyWith(isLoading: false, error: error.message);
+    } catch (error) {
+      state = state.copyWith(isLoading: false, error: error.toString());
+    }
+  }
+
+  void clear() {
+    state = const HouseSeekerMapState();
+  }
+}
+
+final houseSeekerMapProvider =
+    NotifierProvider<HouseSeekerMapNotifier, HouseSeekerMapState>(
+      HouseSeekerMapNotifier.new,
+    );
+
+/// Listings that have valid stored coordinates and can be placed on the map.
+/// Listings without coordinates are excluded (never fabricated).
+List<ListingCardModel> mappableListings(List<ListingCardModel> items) => items
+    .where((item) => item.latitude != null && item.longitude != null)
+    .toList(growable: false);
 
 final houseSeekerFeaturedProvider = FutureProvider<List<ListingCardModel>>((
   ref,
@@ -449,11 +764,8 @@ class HouseSeekerSavedSearchesNotifier
     return updated;
   }
 
-  Future<SavedSearchModel> run(String searchId) async {
-    final result = await _repo.runSavedSearch(searchId);
-    state = state.map((s) => s.id == searchId ? result : s).toList();
-    return result;
-  }
+  Future<SearchResultModel> run(String searchId) =>
+      _repo.runSavedSearch(searchId);
 }
 
 final houseSeekerSavedSearchesNotifierProvider =

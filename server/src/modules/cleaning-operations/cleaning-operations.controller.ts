@@ -157,6 +157,35 @@ export async function addAttachment(req: AuthenticatedRequest, res: Response) {
   res.status(201).json({ success: true, data: await service.addAttachment(userId, orgId(req), String(req.params.jobId), body) });
 }
 
+export async function uploadEvidence(req: AuthenticatedRequest, res: Response) {
+  const userId = assertAuth(req);
+  if (!req.file) throw new ForbiddenError('An evidence file is required');
+  const body = req.body as { kind?: 'before' | 'after' | 'evidence' | 'other' };
+  res.status(201).json({
+    success: true,
+    data: await service.uploadEvidence(
+      userId,
+      orgId(req),
+      String(req.params.jobId),
+      req.file,
+      body.kind ?? 'evidence',
+    ),
+  });
+}
+
+export async function getEvidenceDownloadUrl(req: AuthenticatedRequest, res: Response) {
+  const userId = assertAuth(req);
+  res.json({
+    success: true,
+    data: await service.getEvidenceDownloadUrl(
+      userId,
+      orgId(req),
+      String(req.params.jobId),
+      String(req.params.attachmentId),
+    ),
+  });
+}
+
 export async function assignStaff(req: AuthenticatedRequest, res: Response) {
   const userId = assertAuth(req);
   const body = req.body as { userId: string; label?: string };

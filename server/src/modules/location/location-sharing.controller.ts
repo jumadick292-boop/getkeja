@@ -2,6 +2,7 @@ import type { NextFunction, Request, Response } from 'express';
 import type { AuthUser } from '../auth/auth.types.js';
 import * as repository from './location-sharing.repository.js';
 import * as providerDiscovery from './provider-discovery.repository.js';
+import type { ProviderDiscoveryQuery } from './provider-discovery.schema.js';
 
 function userId(req: Request) {
   return (req.user as AuthUser).id;
@@ -108,9 +109,16 @@ export async function discoverProviders(
   next: NextFunction,
 ) {
   try {
+    const query = req.query as unknown as ProviderDiscoveryQuery;
+    const page = await providerDiscovery.findProviders(query);
     res.json({
       success: true,
-      data: await providerDiscovery.findProviders(req.query as never),
+      data: page.rows,
+      pagination: {
+        limit: query.limit,
+        offset: query.offset,
+        hasMore: page.hasMore,
+      },
     });
   } catch (error) {
     next(error);

@@ -13,6 +13,13 @@ abstract class PaymentRepository {
     String? merchantReference,
   });
 
+  Future<MpesaInitiateResponse> initiateDepositPayment({
+    required String depositId,
+    required num amount,
+    required String phoneNumber,
+    String? idempotencyKey,
+  });
+
   /// Backward-compatible alias: M-Pesa STK Push initiation.
   Future<MpesaInitiateResponse> initiateMpesaPayment({
     required String invoiceId,
@@ -47,10 +54,7 @@ abstract class PaymentRepository {
   Future<TenantDashboardResponse> getTenantDashboard();
 
   /// List receipts for the authenticated tenant.
-  Future<ReceiptListResponse> listReceipts({
-    int limit = 20,
-    int offset = 0,
-  });
+  Future<ReceiptListResponse> listReceipts({int limit = 20, int offset = 0});
 
   /// Get a single receipt by ID.
   Future<ReceiptModel?> getReceipt(String receiptId);
@@ -59,11 +63,48 @@ abstract class PaymentRepository {
   Future<SignedReceiptUrl> downloadReceipt(String receiptId);
 
   /// Get tenant statement (charges, payments, balances).
-  Future<StatementResponse> getStatement({
-    String? fromDate,
-    String? toDate,
-  });
+  Future<StatementResponse> getStatement({String? fromDate, String? toDate});
 
   /// Get tenant deposits and transaction history.
   Future<DepositListResponse> listDeposits();
+
+  Future<List<DepositModel>> listManagedDeposits({
+    String? propertyId,
+    String? tenancyId,
+    String? status,
+  });
+
+  Future<DepositModel> getDepositDetail(String depositId);
+
+  Future<DepositEligibilityModel> checkDepositEligibility(String depositId);
+
+  Future<DepositDeductionModel> proposeDepositDeduction({
+    required String depositId,
+    required num amount,
+    required String currency,
+    required String reason,
+    required String description,
+    String? evidenceReference,
+    required String idempotencyKey,
+  });
+
+  Future<void> respondToDepositDeduction({
+    required String deductionId,
+    required String decision,
+    String? response,
+  });
+
+  Future<DepositSettlementModel> initiateDepositSettlement({
+    required String depositId,
+    required num amount,
+    required String idempotencyKey,
+  });
+
+  Future<void> submitDepositSettlementEvidence({
+    required String settlementId,
+    required String evidenceReference,
+    String? externalTransactionReference,
+  });
+
+  Future<DepositReconciliationModel> reconcileDeposit(String depositId);
 }

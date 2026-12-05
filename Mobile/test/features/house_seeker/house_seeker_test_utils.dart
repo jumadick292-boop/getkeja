@@ -43,6 +43,10 @@ class FakeHouseSeekerRepository implements HouseSeekerRepository {
   final _Mode _mode;
   late final Completer<List<ListingCardModel>> _completer = Completer();
 
+  /// Task 16.7 — captured audience filter forwarded to search/map.
+  String? lastSearchAudience;
+  String? lastMapAudience;
+
   /// Completes a [loading] repository's featured future with [listings].
   void complete(List<ListingCardModel> listings) {
     assert(_mode == _Mode.loading);
@@ -78,6 +82,7 @@ class FakeHouseSeekerRepository implements HouseSeekerRepository {
     String? q,
     String? city,
     String? county,
+    String? neighbourhood,
     String? propertyType,
     num? rentMin,
     num? rentMax,
@@ -85,15 +90,32 @@ class FakeHouseSeekerRepository implements HouseSeekerRepository {
     int? bathrooms,
     String? furnished,
     String? amenities,
+    String? intent,
+    String? marketCategory,
+    String? intendedAudience,
+    num? floorAreaMin,
+    num? landAreaMin,
+    num? landAreaMax,
+    String? landAreaUnit,
+    num? floorAreaMax,
+    int? maxGuestsMin,
+    int? maxGuestsMax,
+    int? minAvailableBeds,
+    String? studentPriceBasis,
+    String? shortStayPriceBasis,
+    String? facilities,
     String sort = 'relevance',
     int limit = 20,
     int offset = 0,
-  }) async => SearchResultModel(
-    items: <ListingCardModel>[],
-    total: 0,
-    limit: limit,
-    offset: offset,
-  );
+  }) async {
+    lastSearchAudience = intendedAudience;
+    return SearchResultModel(
+      items: <ListingCardModel>[],
+      total: 0,
+      limit: limit,
+      offset: offset,
+    );
+  }
 
   @override
   Future<List<ListingCardModel>> getMapListings({
@@ -106,8 +128,26 @@ class FakeHouseSeekerRepository implements HouseSeekerRepository {
     num? rentMin,
     num? rentMax,
     int? bedrooms,
+    String? intent,
+    String? marketCategory,
+    String? intendedAudience,
+    String? furnished,
+    num? floorAreaMin,
+    num? landAreaMin,
+    num? landAreaMax,
+    String? landAreaUnit,
+    num? floorAreaMax,
+    int? maxGuestsMin,
+    int? maxGuestsMax,
+    int? minAvailableBeds,
+    String? studentPriceBasis,
+    String? shortStayPriceBasis,
+    String? facilities,
     int limit = 100,
-  }) async => <ListingCardModel>[];
+  }) async {
+    lastMapAudience = intendedAudience;
+    return <ListingCardModel>[];
+  }
 
   @override
   Future<FilterFacetsModel> getFilterFacets() async => FilterFacetsModel(
@@ -212,7 +252,7 @@ class FakeHouseSeekerRepository implements HouseSeekerRepository {
   }) async => throw UnimplementedError();
 
   @override
-  Future<SavedSearchModel> runSavedSearch(String searchId) async =>
+  Future<SearchResultModel> runSavedSearch(String searchId) async =>
       throw UnimplementedError();
 
   @override
@@ -301,6 +341,7 @@ class FakeHouseSeekerRepository implements HouseSeekerRepository {
   Future<MessageModel> sendMessage({
     required String conversationId,
     required String content,
+    String? clientMessageId,
   }) async => throw UnimplementedError();
 
   @override
@@ -352,11 +393,11 @@ class FakeHouseSeekerRepository implements HouseSeekerRepository {
     int limit = 20,
     int offset = 0,
   }) async => ComparisonListModel(
-        items: <ComparisonListingModel>[],
-        total: 0,
-        limit: limit,
-        offset: offset,
-      );
+    items: <ComparisonListingModel>[],
+    total: 0,
+    limit: limit,
+    offset: offset,
+  );
 
   @override
   Future<ComparisonAddResult> addToComparison(String listingId) async =>

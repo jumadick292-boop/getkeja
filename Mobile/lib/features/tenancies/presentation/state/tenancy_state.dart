@@ -51,3 +51,15 @@ final tenantDashboardProvider = FutureProvider<TenantDashboardModel>((ref) async
   final repo = ref.watch(tenancyRepositoryProvider);
   return repo.getDashboard();
 });
+
+final landlordPropertyTenantsProvider =
+    FutureProvider.family<List<LandlordTenantModel>, String>((ref, propertyId) {
+  final repo = ref.watch(tenancyRepositoryProvider);
+  return repo.getLandlordTenants(propertyId);
+});
+
+final landlordPropertyTenanciesProvider =
+    FutureProvider.family<List<TenancyModel>, String>((ref, propertyId) {
+  final repo = ref.watch(tenancyRepositoryProvider);
+  return repo.getLandlordTenancies(propertyId);
+});

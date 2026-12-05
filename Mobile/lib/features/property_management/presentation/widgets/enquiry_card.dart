@@ -47,7 +47,6 @@ class EnquiryCard extends StatelessWidget {
             height: 44,
             decoration: BoxDecoration(
               color: theme.colorScheme.primaryContainer,
-              borderRadius: AppBorderRadius.mediumRadius,
               shape: BoxShape.circle,
             ),
             child: Center(

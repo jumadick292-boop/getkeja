@@ -21,8 +21,17 @@ import type { RoleAssignmentScope } from './authorization.types.js';
 
 const PERMISSION_CACHE_TTL = 60; // 1 minute (reduced from 5 min for faster revocation)
 const PERMISSION_CACHE_PREFIX = 'auth:permissions:';
-const USER_PERMISSIONS_CACHE_PREFIX = 'auth:user-permissions:';
+// v3 applies the canonical global Platform Admin policy and clears earlier
+// cached permission resolutions.
+const USER_PERMISSIONS_CACHE_PREFIX = 'auth:user-permissions:v3:';
 const ORG_USERS_CACHE_PREFIX = 'auth:org-users:';
+const RETIRED_ADMIN_ROLE_IDS = new Set(['platform_admin']);
+const RESTRICTED_ADMIN_ROLE_IDS = new Set([
+  'moderator',
+  'support_admin',
+  'security_admin',
+  'compliance_officer',
+]);
 
 async function getRedisClient() {
   try {
@@ -35,22 +44,58 @@ async function getRedisClient() {
 async function getCachedPermissions(userId: string): Promise<ResolvedPermissions | null> {
   const redis = await getRedisClient();
   if (!redis) return null;
+  const cacheKey = `${USER_PERMISSIONS_CACHE_PREFIX}${userId}`;
+  let cached: string | null;
   try {
-    const cached = await redis.get(`${USER_PERMISSIONS_CACHE_PREFIX}${userId}`);
-    if (cached) {
-      const parsed = JSON.parse(cached);
-      return {
-        ...parsed,
-        permissions: new Set(parsed.permissions),
-        roles: new Set(parsed.roles),
-        resolvedAt: new Date(parsed.resolvedAt),
-        cached: true,
-      };
-    }
+    cached = await redis.get(cacheKey);
   } catch {
-    // Redis error, continue without cache
+    return null;
   }
-  return null;
+  if (!cached) return null;
+
+  let parsed: {
+    permissions: string[];
+    roles: string[];
+    globalRoles?: string[];
+    assignments: RoleAssignment[];
+    organizationMemberships: OrganisationMember[];
+    resolvedAt: string;
+  };
+  try {
+    parsed = JSON.parse(cached) as typeof parsed;
+  } catch {
+    return null;
+  }
+  if (
+    !Array.isArray(parsed.permissions) ||
+    !Array.isArray(parsed.roles) ||
+    !Array.isArray(parsed.globalRoles) ||
+    !Array.isArray(parsed.assignments) ||
+    !Array.isArray(parsed.organizationMemberships)
+  ) {
+    return null;
+  }
+
+  // Cached permissions must not outlive a global role assignment. In
+  // particular, expiration can occur without a mutation hook to invalidate
+  // Redis, so compare against the canonical assignment table on cache hits.
+  const activeGlobalRoles = await repo.getUserGlobalRoleIds(userId);
+  const cachedGlobalRoles = [...new Set(parsed.globalRoles)];
+  if (
+    cachedGlobalRoles.length !== activeGlobalRoles.length ||
+    cachedGlobalRoles.some((roleId) => !activeGlobalRoles.includes(roleId))
+  ) {
+    return null;
+  }
+
+  return {
+    ...parsed,
+    permissions: new Set(parsed.permissions),
+    roles: new Set(parsed.roles),
+    globalRoles: activeGlobalRoles,
+    resolvedAt: new Date(parsed.resolvedAt),
+    cached: true,
+  };
 }
 
 async function setCachedPermissions(userId: string, permissions: ResolvedPermissions): Promise<void> {
@@ -106,6 +151,11 @@ export async function invalidateOrganizationPermissionCache(organizationId: stri
   }
 }
 
+export async function invalidateRolePermissionCache(roleId: string): Promise<void> {
+  const userIds = await repo.getUserIdsWithActiveRoleAssignments(roleId);
+  await Promise.all(userIds.map((userId) => invalidateUserPermissionCache(userId)));
+}
+
 async function buildUserAuthorizationProfile(userId: string): Promise<UserAuthorizationProfile | null> {
   const user = await repo.findUserWithRolesById(userId);
   if (!user) return null;
@@ -137,37 +187,61 @@ async function resolvePermissionsForProfile(profile: UserAuthorizationProfile): 
 
   // 1. Global role permissions
   for (const roleId of profile.globalRoles) {
+    if (RETIRED_ADMIN_ROLE_IDS.has(roleId)) continue;
     const rolePerms = await repo.getRolePermissions(roleId);
     for (const perm of rolePerms) {
+      if (
+        RESTRICTED_ADMIN_ROLE_IDS.has(roleId) &&
+        (perm.category === 'admin' || perm.category === 'platform')
+      ) {
+        continue;
+      }
       permissions.add(perm.id);
+    }
+  }
+
+  if (profile.globalRoles.includes('super_admin')) {
+    for (const permission of await repo.getAllPermissions()) {
+      permissions.add(permission.id);
     }
   }
 
   // 2. Organization-scoped role permissions
   const orgRoleIds = new Set<string>();
   for (const assignment of profile.roleAssignments) {
-    if (assignment.scope === 'organization' && assignment.organizationId) {
+    if (
+      assignment.scope === 'organization' &&
+      assignment.organizationId &&
+      !RETIRED_ADMIN_ROLE_IDS.has(assignment.roleId) &&
+      assignment.roleId !== 'super_admin'
+    ) {
       orgRoleIds.add(assignment.roleId);
     }
   }
   for (const roleId of orgRoleIds) {
     const rolePerms = await repo.getRolePermissions(roleId);
     for (const perm of rolePerms) {
-      permissions.add(perm.id);
+      // Organization roles never grant platform-wide administrative power,
+      // even if a seeded role_permissions row was populated too broadly.
+      if (perm.category !== 'admin' && perm.category !== 'platform') permissions.add(perm.id);
     }
   }
 
   // 3. Resource-scoped role permissions
   const resourceRoleIds = new Set<string>();
   for (const assignment of profile.roleAssignments) {
-    if (assignment.scope === 'resource') {
+    if (
+      assignment.scope === 'resource' &&
+      !RETIRED_ADMIN_ROLE_IDS.has(assignment.roleId) &&
+      assignment.roleId !== 'super_admin'
+    ) {
       resourceRoleIds.add(assignment.roleId);
     }
   }
   for (const roleId of resourceRoleIds) {
     const rolePerms = await repo.getRolePermissions(roleId);
     for (const perm of rolePerms) {
-      permissions.add(perm.id);
+      if (perm.category !== 'admin' && perm.category !== 'platform') permissions.add(perm.id);
     }
   }
 
@@ -370,7 +444,9 @@ async function auditAuthorization(data: {
   try {
     await repo.createAuthorizationAuditEvent({
       userId: data.userId,
-      action: data.decision,
+      sessionId: data.sessionId,
+      organizationId: data.organizationId,
+      action: typeof data.metadata.action === 'string' ? data.metadata.action : data.decision,
       resourceType: data.resourceType,
       resourceId: data.resourceId,
       permission: data.permissionId,
@@ -403,6 +479,23 @@ export async function hasPermission(userId: string, permission: string): Promise
   return resolved.permissions.has(permission);
 }
 
+/** Check a permission using global grants and only the requested organization's scoped grants. */
+export async function hasPermissionInOrganization(
+  userId: string,
+  organizationId: string,
+  permission: string,
+): Promise<boolean> {
+  if (!(await isOrganizationMember(userId, organizationId))) return false;
+  const permissionRecord = await repo.getPermissionById(permission);
+  if (permissionRecord?.category === 'admin' || permissionRecord?.category === 'platform') return false;
+  const scopedRoleIds = await getUserOrganizationRoleIds(userId, organizationId);
+  for (const roleId of new Set(scopedRoleIds)) {
+    const permissions = await repo.getRolePermissions(roleId);
+    if (permissions.some((entry) => entry.id === permission)) return true;
+  }
+  return false;
+}
+
 export async function hasAnyPermission(userId: string, permissions: string[]): Promise<boolean> {
   const resolved = await resolveUserPermissions(userId);
   return permissions.some(p => resolved.permissions.has(p));
@@ -414,8 +507,21 @@ export async function hasAllPermissions(userId: string, permissions: string[]): 
 }
 
 export async function hasPlatformRole(userId: string, roleId: string): Promise<boolean> {
+  return hasAnyPlatformRole(userId, [roleId]);
+}
+
+export async function hasPlatformAdminAccess(userId: string): Promise<boolean> {
+  return hasPlatformRole(userId, 'super_admin');
+}
+
+export async function hasAnyPlatformRole(userId: string, roleIds: readonly string[]): Promise<boolean> {
   const globalRoles = await repo.getUserGlobalRoleIds(userId);
-  return globalRoles.includes(roleId);
+  return roleIds.some((roleId) => globalRoles.includes(roleId));
+}
+
+export async function hasFinancialAdminAccess(userId: string): Promise<boolean> {
+  return (await hasPlatformAdminAccess(userId)) ||
+    (await hasPlatformRole(userId, 'financial_admin'));
 }
 
 export async function hasSystemRole(userId: string): Promise<boolean> {
@@ -440,7 +546,13 @@ export async function getUserOrganizations(userId: string): Promise<string[]> {
 export async function getUserOrganizationRoleIds(userId: string, organizationId: string): Promise<string[]> {
   const assignments = await repo.getUserActiveRoleAssignments(userId);
   return assignments
-    .filter(a => a.scope === 'organization' && a.organizationId === organizationId)
+    .filter(
+      a =>
+        a.scope === 'organization' &&
+        a.organizationId === organizationId &&
+        a.roleId !== 'super_admin' &&
+        !RETIRED_ADMIN_ROLE_IDS.has(a.roleId),
+    )
     .map(a => a.roleId);
 }
 
@@ -467,7 +579,11 @@ export async function canAccessProperty(
   if (!requiredPermission) {
     // Check ownership
     const ownerships = await repo.findPropertyOwnerships(propertyId);
-    const isOwner = ownerships.some(o => o.userId === userId && o.status === 'active');
+    const isOwner = ownerships.some(o =>
+      o.userId === userId &&
+      o.status === 'active' &&
+      (o.effectiveTo == null || new Date(o.effectiveTo) > new Date())
+    );
     if (isOwner) {
       return {
         allowed: true,
@@ -480,7 +596,13 @@ export async function canAccessProperty(
 
     // Check property assignments
     const assignments = await repo.findPropertyAssignments(propertyId);
-    const hasAssignment = assignments.some(a => a.userId === userId && a.status === 'active');
+    const now = new Date();
+    const hasAssignment = assignments.some(a =>
+      a.userId === userId &&
+      a.status === 'active' &&
+      (a.effectiveFrom == null || new Date(a.effectiveFrom) <= now) &&
+      (a.effectiveTo == null || new Date(a.effectiveTo) > now)
+    );
     if (hasAssignment) {
       return {
         allowed: true,
@@ -509,15 +631,33 @@ export async function canAccessProperty(
 
     // Check if user is a member of the organization that owns/manages this property
     const memberships = await repo.getUserOrganisationMemberships(userId);
-    const orgIds = memberships.filter(m => m.status === 'active').map(m => m.organisationId);
-    if (property.organisationId && orgIds.includes(property.organisationId)) {
-      return {
-        allowed: true,
-        reason: 'Organization membership',
-        matchedRoles: [],
-        matchedPermissions: [],
-        matchedAssignments: [],
-      };
+    const activeAdminMembership = memberships.find(
+      m => m.status === 'active' &&
+        (m.role === 'owner' || m.role === 'admin') &&
+        (
+          (property.organisationId !== null && m.organisationId === property.organisationId) ||
+          ownerships.some((o: any) =>
+            o.organisationId !== null &&
+            o.organisationId === m.organisationId &&
+            o.status === 'active'
+          )
+        )
+    );
+    if (activeAdminMembership) {
+      const hasPropertyPermission = await hasPermissionInOrganization(
+        userId,
+        activeAdminMembership.organisationId,
+        'property.view',
+      );
+      if (hasPropertyPermission) {
+        return {
+          allowed: true,
+          reason: 'Organization owner/admin',
+          matchedRoles: [],
+          matchedPermissions: [],
+          matchedAssignments: [],
+        };
+      }
     }
 
     return {
@@ -967,6 +1107,25 @@ export async function canManageAnySiteVisit(
       matchedPermissions: [],
       matchedAssignments: [],
     };
+  }
+
+  // Explicitly assigned to this viewing (agent or caretaker), but only while
+  // they hold an active property assignment. Revoked/expired assignments stop
+  // granting access.
+  if (visit.assignedToUserId === userId) {
+    const assignments = await repo.findPropertyAssignments(visit.propertyId);
+    const hasActiveAssignment = assignments.some(
+      (a) => a.userId === userId && a.status === 'active',
+    );
+    if (hasActiveAssignment) {
+      return {
+        allowed: true,
+        reason: 'Viewing assignment',
+        matchedRoles: [],
+        matchedPermissions: [],
+        matchedAssignments: [],
+      };
+    }
   }
 
   // Named host on the visit row (staff explicitly assigned to host it).

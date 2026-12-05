@@ -10,6 +10,7 @@ import { validate } from '../../middleware/validate.js';
 import { createRateLimiter } from '../../middleware/rate-limit.js';
 import {
   initiatePayment,
+  initiateDepositPayment,
   mpesaCallback,
   pesapalCallback,
   pesapalIpn,
@@ -30,9 +31,25 @@ import {
 } from './payment.controller.js';
 import {
   initiateMpesaPaymentSchema,
+  initiateDepositPaymentSchema,
+  depositIdParamSchema,
   receiptQuerySchema,
+  recordReversalSchema,
   statementQuerySchema,
 } from './payments.schema.js';
+import * as depositManagement from './deposit-management.controller.js';
+import {
+  depositIdSchema as managementDepositIdSchema,
+  deductionIdSchema,
+  initiateSettlementSchema,
+  managedDepositsQuerySchema,
+  proposeDeductionSchema,
+  reviewDeductionSchema,
+  settlementEvidenceSchema,
+  settlementFailureSchema,
+  settlementIdSchema,
+  tenantDeductionResponseSchema,
+} from './deposit-management.schema.js';
 
 export function createPaymentsRouter(): Router {
   const router = Router();
@@ -52,6 +69,90 @@ export function createPaymentsRouter(): Router {
     paymentRateLimit,
     validate(initiateMpesaPaymentSchema),
     initiatePayment,
+  );
+
+  router.post(
+    '/deposits/:depositId/payments',
+    requireAuth,
+    paymentRateLimit,
+    validate(depositIdParamSchema, 'params'),
+    validate(initiateDepositPaymentSchema),
+    initiateDepositPayment,
+  );
+
+  router.get(
+    '/deposits/managed',
+    requireAuth,
+    validate(managedDepositsQuerySchema, 'query'),
+    depositManagement.listManagedDeposits,
+  );
+  router.get(
+    '/deposits/:depositId',
+    requireAuth,
+    validate(managementDepositIdSchema, 'params'),
+    depositManagement.getDepositDetail,
+  );
+  router.get(
+    '/deposits/:depositId/eligibility',
+    requireAuth,
+    validate(managementDepositIdSchema, 'params'),
+    depositManagement.checkDepositEligibility,
+  );
+  router.post(
+    '/deposits/:depositId/deductions',
+    requireAuth,
+    paymentRateLimit,
+    validate(managementDepositIdSchema, 'params'),
+    validate(proposeDeductionSchema),
+    depositManagement.proposeDepositDeduction,
+  );
+  router.post(
+    '/deposits/deductions/:deductionId/respond',
+    requireAuth,
+    validate(deductionIdSchema, 'params'),
+    validate(tenantDeductionResponseSchema),
+    depositManagement.respondToDepositDeduction,
+  );
+  router.post(
+    '/deposits/deductions/:deductionId/review',
+    requireAuth,
+    validate(deductionIdSchema, 'params'),
+    validate(reviewDeductionSchema),
+    depositManagement.reviewDepositDeduction,
+  );
+  router.post(
+    '/deposits/:depositId/settlements',
+    requireAuth,
+    paymentRateLimit,
+    validate(managementDepositIdSchema, 'params'),
+    validate(initiateSettlementSchema),
+    depositManagement.initiateDepositSettlement,
+  );
+  router.post(
+    '/deposits/settlements/:settlementId/evidence',
+    requireAuth,
+    validate(settlementIdSchema, 'params'),
+    validate(settlementEvidenceSchema),
+    depositManagement.submitDepositSettlementEvidence,
+  );
+  router.post(
+    '/deposits/settlements/:settlementId/confirm',
+    requireAuth,
+    validate(settlementIdSchema, 'params'),
+    depositManagement.confirmDepositSettlement,
+  );
+  router.post(
+    '/deposits/settlements/:settlementId/fail',
+    requireAuth,
+    validate(settlementIdSchema, 'params'),
+    validate(settlementFailureSchema),
+    depositManagement.failDepositSettlement,
+  );
+  router.get(
+    '/deposits/managed/:depositId/reconciliation',
+    requireAuth,
+    validate(managementDepositIdSchema, 'params'),
+    depositManagement.reconcileDeposit,
   );
 
   // Backward-compatible alias for M-Pesa STK Push initiation.
@@ -142,7 +243,7 @@ export function createPaymentsRouter(): Router {
   );
 
   // ---- Reversals/refunds ----
-  router.post('/reversals', requireAuth, recordReversal);
+  router.post('/reversals', requireAuth, validate(recordReversalSchema), recordReversal);
 
   // ---- Landlord financial dashboard ----
   router.get(

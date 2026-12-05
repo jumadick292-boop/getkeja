@@ -10,9 +10,45 @@ plugins {
 
 val keystorePropertiesFile = rootProject.file("key.properties")
 val keystoreProperties = Properties()
-val hasReleaseKeystore = keystorePropertiesFile.exists()
-if (hasReleaseKeystore) {
+if (keystorePropertiesFile.isFile) {
     keystoreProperties.load(FileInputStream(keystorePropertiesFile))
+}
+val releaseStorePath = keystoreProperties.getProperty("storeFile")?.trim().orEmpty()
+val releaseStoreFile = if (releaseStorePath.isEmpty()) null else rootProject.file(releaseStorePath)
+val releaseSigningRequiredProperties = listOf(
+    "storeFile" to releaseStorePath,
+    "storePassword" to keystoreProperties.getProperty("storePassword")?.trim().orEmpty(),
+    "keyAlias" to keystoreProperties.getProperty("keyAlias")?.trim().orEmpty(),
+    "keyPassword" to keystoreProperties.getProperty("keyPassword")?.trim().orEmpty(),
+)
+
+val validateReleaseSigning = tasks.register("validateReleaseSigning") {
+    group = "verification"
+    description = "Checks that release signing uses a configured, existing keystore."
+    doLast {
+        val missing = releaseSigningRequiredProperties
+            .filter { (_, value) -> value.isEmpty() }
+            .map { (name, _) -> name }
+        if (missing.isNotEmpty()) {
+            throw GradleException(
+                "Release signing is not configured. Missing required key.properties values: ${missing.joinToString()}. " +
+                    "See Mobile/android/key.properties.example."
+            )
+        }
+        if (releaseStoreFile == null || !releaseStoreFile.isFile) {
+            throw GradleException(
+                "Release signing keystore file does not exist or is not a file. Check the storeFile path in key.properties."
+            )
+        }
+    }
+}
+
+tasks.configureEach {
+    val releaseBuildTask = name.contains("Release") &&
+        (name.startsWith("assemble") || name.startsWith("bundle") ||
+            name.startsWith("package") || name.startsWith("sign") ||
+            name.startsWith("validateSigning"))
+    if (releaseBuildTask) dependsOn(validateReleaseSigning)
 }
 val mapsPropertiesFile = rootProject.file("local.properties")
 val mapsProperties = Properties()
@@ -49,23 +85,16 @@ android {
 
     signingConfigs {
         create("release") {
-            if (hasReleaseKeystore) {
-                storeFile = file(keystoreProperties["storeFile"] as String)
-                storePassword = keystoreProperties["storePassword"] as String
-                keyAlias = keystoreProperties["keyAlias"] as String
-                keyPassword = keystoreProperties["keyPassword"] as String
-            }
+            if (releaseStoreFile != null) storeFile = releaseStoreFile
+            keystoreProperties.getProperty("storePassword")?.takeIf { it.isNotBlank() }?.let { storePassword = it }
+            keystoreProperties.getProperty("keyAlias")?.takeIf { it.isNotBlank() }?.let { keyAlias = it }
+            keystoreProperties.getProperty("keyPassword")?.takeIf { it.isNotBlank() }?.let { keyPassword = it }
         }
     }
 
     buildTypes {
         release {
-            // Falls back to the debug key for local release builds without a keystore.
-            signingConfig = if (hasReleaseKeystore) {
-                signingConfigs.getByName("release")
-            } else {
-                signingConfigs.getByName("debug")
-            }
+            signingConfig = signingConfigs.getByName("release")
             isMinifyEnabled = true
             isShrinkResources = true
             proguardFiles(

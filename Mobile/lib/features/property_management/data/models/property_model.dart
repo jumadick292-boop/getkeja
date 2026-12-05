@@ -49,6 +49,15 @@ class PropertyModel extends Property {
     super.archivedAt,
     super.createdAt,
     super.updatedAt,
+    super.residentialDetails,
+    super.commercialDetails,
+    super.studentDetails,
+    super.shortStayDetails,
+    super.landDetails,
+    super.listingIntent,
+    super.marketCategory,
+    super.propertyTypeKey,
+    super.intendedAudience,
   });
 
   factory PropertyModel.fromJson(Map<String, dynamic> json) {
@@ -74,6 +83,15 @@ class PropertyModel extends Property {
       archivedAt: _asDate(json['archivedAt']),
       createdAt: _asDate(json['createdAt']),
       updatedAt: _asDate(json['updatedAt']),
+      residentialDetails: _asMap(json['residentialDetails']),
+      commercialDetails: _asMap(json['commercialDetails']),
+      studentDetails: _asMap(json['studentDetails']),
+      shortStayDetails: _asMap(json['shortStayDetails']),
+      landDetails: _asMap(json['landDetails']),
+      listingIntent: json['listingIntent'] as String?,
+      marketCategory: json['marketCategory'] as String?,
+      propertyTypeKey: json['propertyTypeKey'] as String?,
+      intendedAudience: json['intendedAudience'] as String?,
     );
   }
 
@@ -178,6 +196,8 @@ class PropertyListingModel extends PropertyListing {
     required super.title,
     required super.status,
     super.unitId,
+    super.studentRoomId,
+    super.studentBedId,
     super.description,
     super.rentAmount,
     super.depositAmount = 0,
@@ -197,6 +217,8 @@ class PropertyListingModel extends PropertyListing {
       id: json['id'] as String,
       propertyId: json['propertyId'] as String,
       unitId: json['unitId'] as String?,
+      studentRoomId: json['studentRoomId'] as String?,
+      studentBedId: json['studentBedId'] as String?,
       title: json['title'] as String,
       description: json['description'] as String?,
       status: json['status'] as String,
@@ -219,6 +241,8 @@ class PropertyListingModel extends PropertyListing {
       'id': id,
       'propertyId': propertyId,
       'unitId': unitId,
+      'studentRoomId': studentRoomId,
+      'studentBedId': studentBedId,
       'title': title,
       'description': description,
       'status': status,
@@ -230,6 +254,77 @@ class PropertyListingModel extends PropertyListing {
       'petPolicy': petPolicy,
       'smokingAllowed': smokingAllowed,
     };
+  }
+}
+
+class StudentRoomOptionModel extends StudentRoomOption {
+  const StudentRoomOptionModel({
+    required super.id,
+    required super.propertyId,
+    super.unitId,
+    super.roomNumber,
+    super.block,
+    super.floor,
+    super.occupancyType,
+    super.maxOccupancy,
+    super.totalBeds,
+    super.availableBeds,
+    super.pricePerRoom,
+    super.pricePerBed,
+    super.priceUnit,
+    super.priceFrequency,
+    super.status,
+  });
+
+  factory StudentRoomOptionModel.fromJson(Map<String, dynamic> json) {
+    return StudentRoomOptionModel(
+      id: json['id'] as String,
+      propertyId: json['propertyId'] as String,
+      unitId: json['unitId'] as String?,
+      roomNumber: json['roomNumber'] as String?,
+      block: json['block'] as String?,
+      floor: json['floor'] == null ? null : _asInt(json['floor']),
+      occupancyType: json['occupancyType'] as String?,
+      maxOccupancy: json['maxOccupancy'] == null
+          ? null
+          : _asInt(json['maxOccupancy']),
+      totalBeds:
+          json['totalBeds'] == null ? null : _asInt(json['totalBeds']),
+      availableBeds: json['availableBeds'] == null
+          ? null
+          : _asInt(json['availableBeds']),
+      pricePerRoom: _asDouble(json['pricePerRoom']),
+      pricePerBed: _asDouble(json['pricePerBed']),
+      priceUnit: json['priceUnit'] as String?,
+      priceFrequency: json['priceFrequency'] as String?,
+      status: json['status'] as String?,
+    );
+  }
+}
+
+class StudentBedOptionModel extends StudentBedOption {
+  const StudentBedOptionModel({
+    required super.id,
+    required super.roomId,
+    required super.propertyId,
+    super.label,
+    super.bedType,
+    super.status,
+    super.price,
+    super.priceUnit,
+  });
+
+  factory StudentBedOptionModel.fromJson(Map<String, dynamic> json) {
+    return StudentBedOptionModel(
+      id: json['id'] as String,
+      roomId: json['roomId'] as String,
+      propertyId: json['propertyId'] as String,
+      label: json['label'] as String?,
+      bedType: json['bedType'] as String?,
+      status: json['status'] as String?,
+      price: _asDouble(json['price']),
+      priceUnit: json['priceUnit'] as String?,
+    );
   }
 }
 
@@ -250,6 +345,7 @@ class PropertyEnquiryModel extends PropertyEnquiry {
     super.lastContactAt,
     super.createdAt,
     super.updatedAt,
+    super.assignedToUserId,
   });
 
   factory PropertyEnquiryModel.fromJson(Map<String, dynamic> json) {
@@ -269,6 +365,7 @@ class PropertyEnquiryModel extends PropertyEnquiry {
       lastContactAt: _asDate(json['lastContactAt']),
       createdAt: _asDate(json['createdAt']),
       updatedAt: _asDate(json['updatedAt']),
+      assignedToUserId: json['assignedToUserId'] as String?,
     );
   }
 
@@ -287,6 +384,7 @@ class PropertyEnquiryModel extends PropertyEnquiry {
       'status': status,
       'followUpDate': followUpDate?.toIso8601String(),
       'lastContactAt': lastContactAt?.toIso8601String(),
+      'assignedToUserId': assignedToUserId,
     };
   }
 }
@@ -353,6 +451,122 @@ class SiteVisitModel extends SiteVisit {
       'assignedToUserId': assignedToUserId,
       'createdAt': createdAt,
       'updatedAt': updatedAt,
+    };
+  }
+}
+
+class PropertyAssignmentModel extends PropertyAssignment {
+  const PropertyAssignmentModel({
+    required super.userId,
+    required super.assignmentType,
+    required super.status,
+    super.effectiveTo,
+  });
+
+  factory PropertyAssignmentModel.fromJson(Map<String, dynamic> json) {
+    return PropertyAssignmentModel(
+      userId: json['userId'] as String,
+      assignmentType: json['assignmentType'] as String,
+      status: json['status'] as String,
+      effectiveTo: _asDate(json['effectiveTo']),
+    );
+  }
+
+  Map<String, dynamic> toJson() {
+    return <String, dynamic>{
+      'userId': userId,
+      'assignmentType': assignmentType,
+      'status': status,
+      'effectiveTo': effectiveTo?.toIso8601String(),
+    };
+  }
+}
+
+class LeasingDashboardModel extends LeasingDashboard {
+  const LeasingDashboardModel({
+    super.enquiries,
+    super.siteVisits,
+    super.assignments,
+  });
+
+  factory LeasingDashboardModel.fromJson(Map<String, dynamic> json) {
+    return LeasingDashboardModel(
+      enquiries: (json['enquiries'] as List<dynamic>?)
+          ?.whereType<Map<String, dynamic>>()
+          .map(PropertyEnquiryModel.fromJson)
+          .toList(growable: false) ?? const [],
+      siteVisits: (json['siteVisits'] as List<dynamic>?)
+          ?.whereType<Map<String, dynamic>>()
+          .map(SiteVisitModel.fromJson)
+          .toList(growable: false) ?? const [],
+      assignments: (json['assignments'] as List<dynamic>?)
+          ?.whereType<Map<String, dynamic>>()
+          .map(PropertyAssignmentModel.fromJson)
+          .toList(growable: false) ?? const [],
+    );
+  }
+}
+
+class PropertyMediaModel extends PropertyMedia {
+  const PropertyMediaModel({
+    required super.id,
+    required super.propertyId,
+    required super.type,
+    required super.url,
+    required super.publicId,
+    super.mimeType,
+    super.fileSizeBytes,
+    super.durationSeconds,
+    super.width,
+    super.height,
+    super.cover = false,
+    required super.sortOrder,
+    super.uploadedBy,
+    super.createdAt,
+    super.updatedAt,
+  });
+
+  factory PropertyMediaModel.fromJson(Map<String, dynamic> json) {
+    return PropertyMediaModel(
+      id: json['id'] as String,
+      propertyId: json['propertyId'] as String,
+      type: json['type'] as String,
+      url: json['url'] as String,
+      publicId: json['publicId'] as String,
+      mimeType: json['mimeType'] as String?,
+      fileSizeBytes: json['fileSizeBytes'] == null
+          ? null
+          : (json['fileSizeBytes'] as num).toInt(),
+      durationSeconds: json['durationSeconds'] == null
+          ? null
+          : (json['durationSeconds'] as num).toInt(),
+      width: json['width'] == null ? null : (json['width'] as num).toInt(),
+      height: json['height'] == null ? null : (json['height'] as num).toInt(),
+      cover: json['cover'] as bool? ?? false,
+      sortOrder: (json['sortOrder'] as num).toInt(),
+      uploadedBy: json['uploadedBy'] as String?,
+      createdAt: _asDate(json['createdAt']),
+      updatedAt: _asDate(json['updatedAt']),
+    );
+  }
+
+  Map<String, dynamic> toJson() {
+    return <String, dynamic>{
+      'id': id,
+      'propertyId': propertyId,
+      'type': type,
+      'url': url,
+      'publicId': publicId,
+      'mimeType': mimeType,
+      'fileSizeBytes': fileSizeBytes,
+      'durationSeconds': durationSeconds,
+      'width': width,
+      'height': height,
+      'cover': cover,
+      'sortOrder': sortOrder,
+      'uploadedBy': uploadedBy,
+      'createdAt': createdAt?.toIso8601String(),
+      'updatedAt': updatedAt?.toIso8601String(),
     };
   }
 }

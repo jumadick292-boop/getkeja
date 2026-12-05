@@ -16,6 +16,7 @@ import type {
   UpdateSpecializedProfileInput,
 } from '../profile/profile.schema.js';
 import * as service from './provider.service.js';
+import type { ProviderDiscoveryQuery } from '../location/provider-discovery.schema.js';
 
 interface AuthenticatedRequest extends Request {
   user?: AuthUser;
@@ -24,6 +25,38 @@ interface AuthenticatedRequest extends Request {
 function assertAuth(req: AuthenticatedRequest): string {
   if (!req.user) throw new ForbiddenError('Authentication required');
   return req.user.id;
+}
+
+function mapProviderProfile(value: unknown): Record<string, unknown> | null {
+  if (!value || typeof value !== 'object') return null;
+  const row = value as Record<string, unknown>;
+  const field = (camel: string, snake: string = camel.replace(/[A-Z]/g, (c) => `_${c.toLowerCase()}`)) =>
+    row[camel] ?? row[snake] ?? null;
+  return {
+    id: field('id'),
+    profileCategory: field('profileCategory'),
+    fullName: field('fullName'),
+    displayName: field('displayName'),
+    profilePhotoUrl: field('profilePhotoUrl'),
+    businessName: field('businessName'),
+    businessLogoUrl: field('businessLogoUrl'),
+    description: field('description'),
+    contactEmail: field('contactEmail'),
+    contactPhone: field('contactPhone'),
+    publicCallPhone: field('publicCallPhone'),
+    publicCallEnabled: field('publicCallEnabled') === true,
+    websiteUrl: field('websiteUrl'),
+    organisationId: field('organisationId'),
+    verificationStatus: field('verificationStatus'),
+    completionPercentage: field('completionPercentage'),
+    missingFields: field('missingFields'),
+    completion: field('completion'),
+    submittedAt: field('submittedAt'),
+    reviewedAt: field('reviewedAt'),
+    rejectionReason: field('rejectionReason'),
+    createdAt: field('createdAt'),
+    updatedAt: field('updatedAt'),
+  };
 }
 
 /**
@@ -98,23 +131,17 @@ export async function respondToProviderRequest(req: AuthenticatedRequest, res: R
  */
 export async function discoverProviders(req: AuthenticatedRequest, res: Response) {
   assertAuth(req);
-  const q = req.query as {
-    category?: 'moving_service_provider' | 'garbage_collection_provider' | 'laundry_service_provider';
-    latitude?: number;
-    longitude?: number;
-    county?: string;
-    city?: string;
-    limit?: number;
-  };
-  const providers = await service.discoverProviders({
-    category: q.category,
-    latitude: q.latitude,
-    longitude: q.longitude,
-    county: q.county,
-    city: q.city,
-    limit: q.limit ?? 20,
+  const query = req.query as unknown as ProviderDiscoveryQuery;
+  const page = await service.discoverProviders(query);
+  res.json({
+    success: true,
+    data: page.rows,
+    pagination: {
+      limit: query.limit,
+      offset: query.offset,
+      hasMore: page.hasMore,
+    },
   });
-  res.json({ success: true, data: providers });
 }
 // ---------------------------------------------------------------------------
 // Provider profiles (delegate to the profile module; provider-scoped surface)
@@ -123,36 +150,36 @@ export async function discoverProviders(req: AuthenticatedRequest, res: Response
 export async function listMyProviderProfiles(req: AuthenticatedRequest, res: Response) {
   const userId = assertAuth(req);
   const profiles = await profileService.specialized.list(userId);
-  res.json({ success: true, data: profiles });
+  res.json({ success: true, data: profiles.map(mapProviderProfile) });
 }
 
 export async function createMyProviderProfile(req: AuthenticatedRequest, res: Response) {
   const userId = assertAuth(req);
   const input = req.body as CreateSpecializedProfileInput;
   const profile = await profileService.specialized.create(userId, input);
-  res.status(201).json({ success: true, data: profile });
+  res.status(201).json({ success: true, data: mapProviderProfile(profile) });
 }
 
 export async function getMyProviderProfile(req: AuthenticatedRequest, res: Response) {
   const userId = assertAuth(req);
-  const profile = await profileService.specialized.get(req.params.profileId as string, userId);
-  res.json({ success: true, data: profile });
+  const profile = await profileService.specialized.get(req.params.id as string, userId);
+  res.json({ success: true, data: mapProviderProfile(profile) });
 }
 
 export async function updateMyProviderProfile(req: AuthenticatedRequest, res: Response) {
   const userId = assertAuth(req);
   const profile = await profileService.specialized.update(
-    req.params.profileId as string,
+    req.params.id as string,
     userId,
     req.body as UpdateSpecializedProfileInput,
   );
-  res.json({ success: true, data: profile });
+  res.json({ success: true, data: mapProviderProfile(profile) });
 }
 
 export async function submitMyProviderProfile(req: AuthenticatedRequest, res: Response) {
   const userId = assertAuth(req);
-  const profile = await profileService.specialized.submit(req.params.profileId as string, userId);
-  res.json({ success: true, data: profile });
+  const profile = await profileService.specialized.submit(req.params.id as string, userId);
+  res.json({ success: true, data: mapProviderProfile(profile) });
 }
 
 // ---------------------------------------------------------------------------

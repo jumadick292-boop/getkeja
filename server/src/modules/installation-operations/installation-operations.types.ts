@@ -37,6 +37,8 @@ export interface InstallationJob {
   unitId: string | null;
   tenancyId: string | null;
   serviceAddress: string | null;
+  serviceLatitude: string | null;
+  serviceLongitude: string | null;
   agreedPrice: string;
   currency: string;
   scope: Record<string, unknown>;

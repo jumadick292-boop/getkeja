@@ -1,4 +1,5 @@
-import { createCipheriv, createDecipheriv, randomBytes, createHash } from 'node:crypto';
+import { createCipheriv, createDecipheriv, randomBytes, randomInt, createHash, timingSafeEqual } from 'node:crypto';
+import argon2 from 'argon2';
 import { loadEnv } from '../../config/env.js';
 
 const ALGORITHM = 'aes-256-gcm';
@@ -49,24 +50,56 @@ export function decryptSecret(encryptedData: Buffer): string {
   return decrypted.toString('utf8');
 }
 
-export function hashRecoveryCode(code: string): string {
-  const normalized = code.toUpperCase().replace(/-/g, '');
-  return createHash('sha256').update(normalized).digest('hex');
+const RECOVERY_CODE_HASH_OPTIONS = {
+  type: argon2.argon2id,
+  memoryCost: 19_456,
+  timeCost: 2,
+  parallelism: 1,
+  hashLength: 32,
+} as const;
+
+export function normalizeRecoveryCode(code: string): string {
+  return code.toUpperCase().replace(/[-\s]/g, '');
 }
 
-export function generateRecoveryCode(): string {
+export async function hashRecoveryCode(code: string): Promise<string> {
+  return argon2.hash(normalizeRecoveryCode(code), RECOVERY_CODE_HASH_OPTIONS);
+}
+
+export async function verifyRecoveryCodeHash(code: string, storedHash: string): Promise<boolean> {
+  const normalized = normalizeRecoveryCode(code);
+  if (storedHash.startsWith('$argon2id$')) {
+    return argon2.verify(storedHash, normalized);
+  }
+
+  // Compatibility for recovery codes issued before the Argon2id transition.
+  // Legacy SHA-256 records remain usable and are consumed atomically, but cannot
+  // be safely upgraded without invalidating or reissuing the user's code set.
+  if (/^[a-f0-9]{64}$/i.test(storedHash)) {
+    const candidate = createHash('sha256').update(normalized).digest();
+    const expected = Buffer.from(storedHash, 'hex');
+    return expected.length === candidate.length && timingSafeEqual(expected, candidate);
+  }
+  return false;
+}
+
+export function generateRecoveryCode(length = 16): string {
+  if (!Number.isInteger(length) || length < 16 || length > 64) {
+    throw new Error('Recovery code length must be between 16 and 64 characters.');
+  }
   const chars = 'ABCDEFGHIJKLMNOPQRSTUVWXYZ234567';
   let code = '';
-  for (let i = 0; i < 10; i++) {
-    code += chars[Math.floor(Math.random() * chars.length)];
+  for (let i = 0; i < length; i++) {
+    code += chars[randomInt(chars.length)];
   }
-  return `${code.slice(0, 5)}-${code.slice(5)}`;
+  const groupSize = Math.ceil(length / 2);
+  return `${code.slice(0, groupSize)}-${code.slice(groupSize)}`;
 }
 
-export function generateRecoveryCodes(count: number): string[] {
+export function generateRecoveryCodes(count: number, length = 16): string[] {
   const codes = new Set<string>();
   while (codes.size < count) {
-    codes.add(generateRecoveryCode());
+    codes.add(generateRecoveryCode(length));
   }
   return Array.from(codes);
 }

@@ -2,7 +2,6 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:get_keja_mobile/core/errors/app_exceptions.dart';
-import 'package:get_keja_mobile/features/movers/domain/entities/moving_service_model.dart';
 import 'package:get_keja_mobile/features/movers/presentation/pages/moving_request_form_page.dart';
 import 'package:get_keja_mobile/features/movers/presentation/state/moving_state.dart';
 

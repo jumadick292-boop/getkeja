@@ -107,7 +107,7 @@ export async function createJobFromQuotation(
     throw new ForbiddenError('You may not create a job for this quotation');
   }
   const existing = await repo.findJobByRequestId(requestId);
-  if (existing) throw new ConflictError('A garbage collection already exists for this request');
+  if (existing) return (await repo.getJobDetail(existing.id))!;
 
   const requestRow = await pool.query<{ details: Record<string, unknown>; customer_user_id: string }>(
     `SELECT details, customer_user_id AS "customer_user_id" FROM service_requests WHERE id = $1`,
@@ -115,6 +115,21 @@ export async function createJobFromQuotation(
   );
   if (!requestRow.rows[0]) throw new NotFoundError('Service request not found');
   const requestDetails = requestRow.rows[0].details ?? {};
+
+  let collectionLocationId = input.location?.locationId ?? null;
+  let collectionAddress = input.location?.address ?? null;
+  if (collectionLocationId) {
+    const location = await pool.query<{ formattedAddress: string | null }>(
+      `SELECT formatted_address AS "formattedAddress"
+         FROM saved_locations
+        WHERE id = $1 AND user_id = $2`,
+      [collectionLocationId, requestRow.rows[0].customer_user_id],
+    );
+    if (!location.rows[0]) {
+      throw new ForbiddenError('The collection location is not owned by this customer');
+    }
+    collectionAddress = location.rows[0].formattedAddress ?? collectionAddress;
+  }
 
   const scope: GarbageJobScope = {
     wasteCategory: input.scope?.wasteCategory ?? input.wasteCategory ?? (requestDetails.wasteCategory as string | undefined),
@@ -126,6 +141,9 @@ export async function createJobFromQuotation(
   };
 
   const jobId = await transaction(async (client) => {
+    await client.query(`SELECT id FROM service_requests WHERE id = $1 FOR UPDATE`, [requestId]);
+    const duplicate = await repo.findJobByRequestId(requestId);
+    if (duplicate) return duplicate.id;
     const created = await repo.insertJob(client, {
       serviceRequestId: requestId,
       recurringOccurrenceId: null,
@@ -135,8 +153,8 @@ export async function createJobFromQuotation(
       customerUserId: requestRow.rows[0]!.customer_user_id,
       providerProfileId: accepted.providerProfileId,
       providerOrganisationId: context.activeOrganizationId,
-      collectionLocationId: input.location?.locationId ?? null,
-      collectionAddress: input.location?.address ?? null,
+      collectionLocationId,
+      collectionAddress,
       propertyId: input.propertyId ?? null,
       unitId: input.unitId ?? null,
       tenancyId: input.tenancyId ?? null,
@@ -191,13 +209,13 @@ export async function getCustomerJob(userId: string, jobId: string): Promise<Gar
   return (await repo.getJobDetail(jobId))!;
 }
 
-export async function cancelJob(userId: string, jobId: string, reason: string): Promise<GarbageJobDetail> {
+export async function cancelJob(userId: string, jobId: string, reason: string, organizationId?: string | null): Promise<GarbageJobDetail> {
   const job = await repo.findJobById(jobId);
   if (!job) throw new NotFoundError('Garbage collection not found');
   const actor = actorFor(userId, job);
   if (actor === 'provider') {
-    const context = await loadProviderContext(userId);
-    await assertProviderAccess(context, job);
+    const context = await loadProviderContext(userId, organizationId);
+    await assertProviderAccess(context, job, 'provider.garbage.update_progress');
   }
   assertGarbageTransition(job.status, 'cancelled', actor);
   await transaction(async (client) => {
@@ -528,6 +546,15 @@ export async function proposeAgreement(userId: string, input: CreateGarbageAgree
   }
   if (input.frequency === 'weekly' && input.daysOfWeek.length === 0) {
     throw new ValidationError('weekly agreements require at least one day of week');
+  }
+  const existingAgreement = await repo.findActiveAgreementForSource(
+    providerProfileId,
+    customerUserId,
+    quotationId,
+    input.serviceRequestId ?? null,
+  );
+  if (existingAgreement) {
+    throw new ConflictError('A proposed or active garbage agreement already exists for this source');
   }
 
   const agreementId = await transaction(async (client) => {

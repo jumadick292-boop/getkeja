@@ -14,6 +14,7 @@ import request from 'supertest';
 import { createApp } from '../../app.js';
 import { pool } from '../../db/pool.js';
 import { canAccessPropertyDocument, computeDocumentVisibilityAccess } from './authorization.service.js';
+import { createMfaAuthenticatedAccount } from '../../test-fixtures/mfa-authenticated-account.js';
 
 const app = createApp({ nodeEnv: 'test' });
 
@@ -31,33 +32,11 @@ let unitId: string;
 let orgId: string;
 
 async function registerAndLogin(role: string): Promise<{ id: string; token: string }> {
-  const email = `test${Date.now()}${Math.floor(Math.random() * 100000)}@example.com`;
-  const reg = await request(app).post('/api/auth/register/email').send({
-    firstName: 'Test',
-    lastName: role,
-    email,
-    password: 'password123',
-    role,
-    termsAccepted: true,
+  const account = await createMfaAuthenticatedAccount(app, {
+    legacyRole: role,
+    provisionedRoles: role === 'house_seeker' ? [] : [role],
   });
-  expect(reg.status).toBe(201);
-  await pool.query(
-    `UPDATE user_login_identities SET verified_at = NOW() WHERE identifier = $1 AND provider = 'email'`,
-    [email],
-  );
-  await pool.query(
-    `UPDATE users SET email_verified = TRUE, account_status = 'active', mfa_enrollment_required = FALSE WHERE email = $1`,
-    [email],
-  );
-  const user = await pool.query('SELECT id FROM users WHERE email = $1', [email]);
-  const userId = user.rows[0].id;
-  await pool.query(
-    `INSERT INTO user_roles (user_id, role_id) VALUES ($1, $2) ON CONFLICT DO NOTHING`,
-    [userId, role],
-  );
-  const login = await request(app).post('/api/auth/login/email').send({ email, password: 'password123' });
-  expect(login.status).toBe(200);
-  return { id: userId, token: login.headers['x-access-token'] as string };
+  return { id: account.id, token: account.accessToken };
 }
 
 function authHeaders(token: string) {

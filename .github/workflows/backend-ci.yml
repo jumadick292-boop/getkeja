@@ -28,6 +28,29 @@ jobs:
     defaults:
       run:
         working-directory: server
+    services:
+      postgres:
+        image: postgres:16-alpine
+        env:
+          POSTGRES_USER: getkeja_ci
+          POSTGRES_PASSWORD: getkeja_ci_test_only
+          POSTGRES_DB: getkeja_ci
+        ports:
+          - 5432
+        options: >-
+          --health-cmd "pg_isready -U getkeja_ci -d getkeja_ci"
+          --health-interval 10s
+          --health-timeout 5s
+          --health-retries 5
+      redis:
+        image: redis:7-alpine
+        ports:
+          - 6379
+        options: >-
+          --health-cmd "redis-cli ping"
+          --health-interval 10s
+          --health-timeout 5s
+          --health-retries 5
 
     steps:
       - name: Check out repository
@@ -44,7 +67,27 @@ jobs:
         run: npm ci
 
       - name: Typecheck
+        env:
+          NODE_OPTIONS: --max-old-space-size=4096
         run: npm run typecheck
+
+      - name: Configure isolated test services
+        env:
+          POSTGRES_PORT: ${{ job.services.postgres.ports[5432] }}
+          REDIS_PORT: ${{ job.services.redis.ports[6379] }}
+        run: |
+          {
+            echo "DATABASE_URL=postgresql://getkeja_ci:getkeja_ci_test_only@127.0.0.1:${POSTGRES_PORT}/getkeja_ci"
+            echo "TEST_DATABASE_URL=postgresql://getkeja_ci:getkeja_ci_test_only@127.0.0.1:${POSTGRES_PORT}/getkeja_ci"
+            echo "TEST_DATABASE_ISOLATED=true"
+            echo "MIGRATION_TARGET_KIND=disposable-test"
+            echo "MIGRATION_TARGET_CONFIRM=127.0.0.1:${POSTGRES_PORT}/getkeja_ci"
+            echo "TEST_REDIS_URL=redis://127.0.0.1:${REDIS_PORT}/0"
+            echo "TEST_REDIS_ISOLATED=true"
+          } >> "$GITHUB_ENV"
+
+      - name: Apply migrations to disposable test database
+        run: npm run migrate
 
       - name: Test
         run: npm test

@@ -14,6 +14,9 @@ class SchedulingRepository {
 
   Future<Map<String, dynamic>> getActivity(String activityId) => _remote.getActivity(activityId);
 
+  Future<Map<String, dynamic>> createActivity(Map<String, dynamic> body) =>
+      _remote.createActivity(body);
+
   Future<Map<String, dynamic>> requestReschedule(String activityId, {required String requestedStartAt, required String requestedEndAt, String? reason}) =>
       _remote.requestReschedule(activityId, requestedStartAt: requestedStartAt, requestedEndAt: requestedEndAt, reason: reason);
 

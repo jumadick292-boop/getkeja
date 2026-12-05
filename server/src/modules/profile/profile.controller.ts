@@ -4,6 +4,7 @@ import type { AuthUser } from '../auth/auth.types.js';
 import * as svc from './profile.service.js';
 import * as places from './google-places.service.js';
 import * as verificationDocuments from './verification-document.service.js';
+import type { MediaFile } from '../landlord/property-media.validation.js';
 
 function currentUser(req: Request): AuthUser {
   const user = req.user as AuthUser | undefined;
@@ -47,6 +48,138 @@ export async function uploadImage(req: Request, res: Response, next: NextFunctio
   } catch (error) {
     next(error);
   }
+}
+
+export async function listProfileMedia(req: Request, res: Response, next: NextFunction) {
+  try { return sendResult(res, await svc.media.listProfile(param(req, 'id'), currentUser(req).id)); }
+  catch (error) { next(error); }
+}
+
+export async function listOrganizationMedia(req: Request, res: Response, next: NextFunction) {
+  try { return sendResult(res, await svc.media.listOrganization(param(req, 'organizationId'), currentUser(req).id)); }
+  catch (error) { next(error); }
+}
+
+function firstImage(req: Request): MediaFile {
+  const file = req.file as MediaFile | undefined;
+  if (file) return file;
+  const files = (req.files as MediaFile[] | undefined) ?? [];
+  if (!files.length) throw new ValidationError('An image file is required');
+  return files[0]!;
+}
+
+export async function uploadProfileCover(req: Request, res: Response, next: NextFunction) {
+  try {
+    const data = await svc.media.uploadProfileCover(param(req, 'id'), currentUser(req).id, firstImage(req));
+    res.status(201).json({ success: true, data });
+  } catch (error) { next(error); }
+}
+
+export async function uploadOrganizationCover(req: Request, res: Response, next: NextFunction) {
+  try {
+    const data = await svc.media.uploadOrganizationCover(param(req, 'organizationId'), currentUser(req).id, firstImage(req));
+    res.status(201).json({ success: true, data });
+  } catch (error) { next(error); }
+}
+
+export async function uploadProfilePhotos(req: Request, res: Response, next: NextFunction) {
+  try {
+    const files = (req.files as MediaFile[] | undefined) ?? [];
+    const data = await svc.media.uploadProfilePhotos(
+      param(req, 'id'), currentUser(req).id, files,
+      typeof req.body.caption === 'string' ? req.body.caption : undefined,
+      typeof req.body.categoryId === 'string' ? req.body.categoryId : undefined,
+    );
+    res.status(201).json({ success: true, data });
+  } catch (error) { next(error); }
+}
+
+export async function uploadOrganizationPhotos(req: Request, res: Response, next: NextFunction) {
+  try {
+    const files = (req.files as MediaFile[] | undefined) ?? [];
+    const data = await svc.media.uploadOrganizationPhotos(
+      param(req, 'organizationId'), currentUser(req).id, files,
+      typeof req.body.caption === 'string' ? req.body.caption : undefined,
+      typeof req.body.categoryId === 'string' ? req.body.categoryId : undefined,
+    );
+    res.status(201).json({ success: true, data });
+  } catch (error) { next(error); }
+}
+
+export async function uploadProfileVideo(req: Request, res: Response, next: NextFunction) {
+  try {
+    const file = req.file as MediaFile | undefined;
+    if (!file) throw new ValidationError('A video file is required');
+    const data = await svc.media.uploadProfileVideo(
+      param(req, 'id'), currentUser(req).id, file,
+      typeof req.body.caption === 'string' ? req.body.caption : undefined,
+      typeof req.body.categoryId === 'string' ? req.body.categoryId : undefined,
+    );
+    res.status(201).json({ success: true, data });
+  } catch (error) { next(error); }
+}
+
+export async function uploadOrganizationVideo(req: Request, res: Response, next: NextFunction) {
+  try {
+    const file = req.file as MediaFile | undefined;
+    if (!file) throw new ValidationError('A video file is required');
+    const data = await svc.media.uploadOrganizationVideo(
+      param(req, 'organizationId'), currentUser(req).id, file,
+      typeof req.body.caption === 'string' ? req.body.caption : undefined,
+      typeof req.body.categoryId === 'string' ? req.body.categoryId : undefined,
+    );
+    res.status(201).json({ success: true, data });
+  } catch (error) { next(error); }
+}
+
+export async function updateProfileMedia(req: Request, res: Response, next: NextFunction) {
+  try {
+    return sendResult(res, await svc.media.updateProfile(
+      param(req, 'id'), currentUser(req).id, param(req, 'mediaId'), req.body,
+    ));
+  } catch (error) { next(error); }
+}
+
+export async function updateOrganizationMedia(req: Request, res: Response, next: NextFunction) {
+  try {
+    return sendResult(res, await svc.media.updateOrganization(
+      param(req, 'organizationId'), currentUser(req).id, param(req, 'mediaId'), req.body,
+    ));
+  } catch (error) { next(error); }
+}
+
+export async function deleteProfileMedia(req: Request, res: Response, next: NextFunction) {
+  try {
+    return sendResult(res, await svc.media.deleteProfile(
+      param(req, 'id'), currentUser(req).id, param(req, 'mediaId'),
+    ));
+  } catch (error) { next(error); }
+}
+
+export async function deleteOrganizationMedia(req: Request, res: Response, next: NextFunction) {
+  try {
+    return sendResult(res, await svc.media.deleteOrganization(
+      param(req, 'organizationId'), currentUser(req).id, param(req, 'mediaId'),
+    ));
+  } catch (error) { next(error); }
+}
+
+export async function reorderProfileMedia(req: Request, res: Response, next: NextFunction) {
+  try {
+    return sendResult(res, await svc.media.reorderProfile(
+      param(req, 'id'), currentUser(req).id,
+      Array.isArray(req.body.mediaIds) ? req.body.mediaIds : [],
+    ));
+  } catch (error) { next(error); }
+}
+
+export async function reorderOrganizationMedia(req: Request, res: Response, next: NextFunction) {
+  try {
+    return sendResult(res, await svc.media.reorderOrganization(
+      param(req, 'organizationId'), currentUser(req).id,
+      Array.isArray(req.body.mediaIds) ? req.body.mediaIds : [],
+    ));
+  } catch (error) { next(error); }
 }
 
 export async function listSpecialized(req: Request, res: Response, next: NextFunction) {
@@ -353,21 +486,43 @@ export async function organizationVerificationRecords(
   }
 }
 
-export async function profileReviewQueue(_req: Request, res: Response, next: NextFunction) {
+export async function profileReviewQueue(req: Request, res: Response, next: NextFunction) {
   try {
-    res.json({ success: true, data: await svc.verification.queue() });
+    const q = req.query as { search?: string; status?: string; limit?: number; offset?: number };
+    const result = await svc.verification.queue({
+      search: q.search,
+      status: q.status,
+      limit: q.limit ?? 20,
+      offset: q.offset ?? 0,
+    });
+    res.json({
+      success: true,
+      data: result.rows,
+      pagination: { total: result.total, limit: q.limit ?? 20, offset: q.offset ?? 0 },
+    });
   } catch (error) {
     next(error);
   }
 }
 
 export async function organizationReviewQueue(
-  _req: Request,
+  req: Request,
   res: Response,
   next: NextFunction,
 ) {
   try {
-    res.json({ success: true, data: await svc.organizations.verificationQueue() });
+    const q = req.query as { search?: string; status?: string; limit?: number; offset?: number };
+    const result = await svc.organizations.verificationQueue({
+      search: q.search,
+      status: q.status,
+      limit: q.limit ?? 20,
+      offset: q.offset ?? 0,
+    });
+    res.json({
+      success: true,
+      data: result.rows,
+      pagination: { total: result.total, limit: q.limit ?? 20, offset: q.offset ?? 0 },
+    });
   } catch (error) {
     next(error);
   }

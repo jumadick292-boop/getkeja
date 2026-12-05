@@ -21,6 +21,7 @@ import {
   updateDeliveryAttempt,
   findDeliveryAttemptById,
   findPendingDeliveryAttempts,
+  claimDeliveryAttempt,
   findDeliveryAttemptsByNotification,
   createDeadLetter,
   findDeadLetters,
@@ -114,6 +115,19 @@ export function buildDeepLink(event: {
       return `getkeja://scheduling/calendar`;
     case 'service_request':
       return `getkeja://marketplace/requests/${resourceId}`;
+    case 'invoice':
+      return `getkeja://tenant/payments/invoices/${resourceId}`;
+    case 'payment':
+    case 'receipt':
+      return `getkeja://tenant/payments/receipts`;
+    case 'maintenance_request':
+      return `getkeja://tenant/maintenance/${resourceId}`;
+    case 'property_document':
+      return `getkeja://tenant/documents`;
+    case 'tenancy':
+      return `getkeja://tenant/tenancies/${resourceId}`;
+    case 'tenancy_lifecycle_request':
+      return `getkeja://tenant/lifecycle-requests`;
     default:
       return null;
   }
@@ -325,7 +339,22 @@ export class NotificationDeliveryService {
     const recipientData = await this.getRecipientData(attempt.recipientId);
     const rendered = renderTemplate(template, { ...notification.metadata, title: notification.title, body: notification.body });
 
-    await updateDeliveryAttempt(attemptId, { status: 'sent', sentAt: new Date() });
+    const claimedAttemptNumber = await claimDeliveryAttempt(attemptId);
+    if (claimedAttemptNumber === null) return;
+    if (claimedAttemptNumber < 0) {
+      await createDeadLetter({
+        deliveryAttemptId: attempt.id,
+        notificationId: attempt.notificationId,
+        recipientId: attempt.recipientId,
+        channel: attempt.channel,
+        provider: attempt.provider,
+        failureReason: 'Delivery claim expired after the maximum attempts',
+        payload: { attemptNumber: attempt.attemptNumber },
+        retryCount: attempt.attemptNumber,
+      });
+      return;
+    }
+    attempt.attemptNumber = claimedAttemptNumber;
 
     const result = await this.send(attempt, recipientData, rendered);
 
@@ -338,8 +367,13 @@ export class NotificationDeliveryService {
 
       if (attempt.recipientId) {
         await pool.query(
-          `UPDATE notification_recipients SET delivered_channels = array_append(delivered_channels, $1) WHERE id = $2`,
-          [attempt.channel, attempt.recipientId],
+          `UPDATE notification_recipients
+           SET delivered_channels = CASE
+             WHEN delivered_channels @> jsonb_build_array($1::text) THEN delivered_channels
+             ELSE delivered_channels || jsonb_build_array($1::text)
+           END
+           WHERE user_id = $2 AND notification_id = $3`,
+          [attempt.channel, attempt.recipientId, attempt.notificationId],
         );
       }
     } else {
@@ -350,11 +384,14 @@ export class NotificationDeliveryService {
   private async getRecipientData(recipientId: string | null): Promise<{ email?: string; phone?: string; pushToken?: string }> {
     if (!recipientId) return {};
     const result = await pool.query(
-      `SELECT u.email, u.phone, d.push_token_encrypted
-       FROM notification_recipients nr
-       JOIN users u ON u.id = nr.user_id
-       LEFT JOIN devices d ON d.user_id = u.id AND d.push_token_encrypted IS NOT NULL AND d.is_active = TRUE
-       WHERE nr.id = $1
+      `SELECT CASE WHEN u.email_verified THEN u.email ELSE NULL END AS email,
+              (SELECT li.identifier FROM user_login_identities li
+                WHERE li.user_id = u.id AND li.provider = 'phone' AND li.verified_at IS NOT NULL
+                ORDER BY li.is_primary DESC LIMIT 1) AS phone,
+              d.push_token_encrypted
+       FROM users u
+       LEFT JOIN devices d ON d.user_id = u.id AND d.push_token_encrypted IS NOT NULL AND d.status = 'active'
+       WHERE u.id = $1
        LIMIT 1`,
       [recipientId],
     );
@@ -402,7 +439,7 @@ export class NotificationDeliveryService {
       return;
     }
 
-    const delayIndex = Math.min(nextAttempt - 1, RETRY_DELAYS.length - 1);
+    const delayIndex = Math.min(attempt.attemptNumber - 1, RETRY_DELAYS.length - 1);
     const delay = RETRY_DELAYS[delayIndex]!;
     const nextRetryAt = new Date(Date.now() + delay);
 
@@ -423,6 +460,13 @@ export class NotificationService {
   constructor() {
     this.deliveryService = new NotificationDeliveryService();
     this.preferenceService = new NotificationPreferenceService();
+  }
+
+  async processPendingDeliveryAttempts(limit = 100): Promise<void> {
+    const attempts = await findPendingDeliveryAttempts(limit);
+    for (const attempt of attempts) {
+      await this.deliveryService.processAttempt(attempt.id);
+    }
   }
 
   /**
@@ -493,7 +537,7 @@ export class NotificationService {
 
         const attempt = await createDeliveryAttempt({
           notificationId: notification.id,
-          recipientId: recipient.id,
+          recipientId: recipient.userId,
           channel,
           provider: this.getProviderForChannel(channel),
         });
@@ -592,6 +636,7 @@ export class NotificationService {
             : fallbackBody,
           metadata: {
             ...(event.payload as Record<string, unknown>),
+            outboxEventId: event.id,
             resourceType: event.resourceType,
             resourceId: event.resourceId,
             ...(deepLink ? { deepLink } : {}),
@@ -599,16 +644,21 @@ export class NotificationService {
           priority: event.priority,
           expiresAt: null,
         });
+        const notificationRecipient = await createNotificationRecipient({
+          notificationId: notification.id,
+          userId,
+        });
 
         for (const channel of event.channels) {
           if (!shouldSendViaChannel(prefs, event.category as NotificationCategory, channel, profile.verified)) continue;
 
-          await createDeliveryAttempt({
+          const attempt = await createDeliveryAttempt({
             notificationId: notification.id,
-            recipientId: null,
+            recipientId: userId,
             channel,
             provider: this.getProviderForChannel(channel),
           });
+          await this.deliveryService.processAttempt(attempt.id);
         }
       }
 

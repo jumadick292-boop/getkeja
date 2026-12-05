@@ -358,6 +358,303 @@ export async function findMaintenanceRequestById(
 }
 
 // ============================================================================
+// Maintenance completion: detail, comments, status timeline, feedback
+// ============================================================================
+
+export type IssueCommentRecord = {
+  id: string;
+  issueId: string;
+  authorId: string;
+  authorRole: string;
+  commentType: string;
+  content: string;
+  createdAt: Date;
+};
+
+export type IssueStatusHistoryRecord = {
+  id: string;
+  issueId: string;
+  action: string;
+  previousStatus: string | null;
+  newStatus: string;
+  changedBy: string | null;
+  changeReason: string | null;
+  createdAt: Date;
+};
+
+export async function findIssueComments(issueId: string): Promise<IssueCommentRecord[]> {
+  const result = await pool.query<IssueCommentRecord>(
+    `SELECT id, issue_id AS "issueId", author_id AS "authorId",
+            author_role AS "authorRole", comment_type AS "commentType",
+            content, created_at AS "createdAt"
+       FROM property_issue_comments
+      WHERE issue_id = $1
+      ORDER BY created_at ASC`,
+    [issueId],
+  );
+  return result.rows;
+}
+
+export async function findIssueStatusHistory(issueId: string): Promise<IssueStatusHistoryRecord[]> {
+  const result = await pool.query<IssueStatusHistoryRecord>(
+    `SELECT id, issue_id AS "issueId", action,
+            previous_status AS "previousStatus", new_status AS "newStatus",
+            changed_by AS "changedBy", change_reason AS "changeReason",
+            created_at AS "createdAt"
+       FROM property_issue_status_history
+      WHERE issue_id = $1
+      ORDER BY created_at ASC`,
+    [issueId],
+  );
+  return result.rows;
+}
+
+export async function addIssueComment(data: {
+  issueId: string;
+  authorId: string;
+  authorRole: string;
+  commentType: string;
+  content: string;
+}): Promise<IssueCommentRecord> {
+  const result = await pool.query<IssueCommentRecord>(
+    `INSERT INTO property_issue_comments
+       (issue_id, author_id, author_role, comment_type, content)
+     VALUES ($1, $2, $3, $4, $5)
+     RETURNING id, issue_id AS "issueId", author_id AS "authorId",
+               author_role AS "authorRole", comment_type AS "commentType",
+               content, created_at AS "createdAt"`,
+    [data.issueId, data.authorId, data.authorRole, data.commentType, data.content],
+  );
+  return result.rows[0]!;
+}
+
+// ============================================================================
+// Participants (read-only, privacy-respecting)
+// ============================================================================
+
+export type ParticipantSummary = {
+  id: string;
+  role: string;
+  isPrimary: boolean;
+  canAccessDocuments: boolean;
+  canReceiveNotices: boolean;
+  canAuthorizeRepairs: boolean;
+  displayName: string | null;
+  maskedEmail: string | null;
+  joinedAt: Date;
+  isSelf: boolean;
+};
+
+function maskEmail(email: string | null): string | null {
+  if (!email || !email.includes('@')) return null;
+  const parts = email.split('@');
+  const local = parts[0];
+  const domain = parts[1];
+  if (!local || !domain) return null;
+  const visible = local.slice(0, 2);
+  return `${visible}${'*'.repeat(Math.max(local.length - 2, 1))}@${domain}`;
+}
+
+export async function listTenancyParticipants(
+  tenancyId: string,
+  requestingUserId: string,
+): Promise<ParticipantSummary[]> {
+  const result = await pool.query<{
+    id: string;
+    role: string;
+    is_primary: boolean;
+    can_access_documents: boolean;
+    can_receive_notices: boolean;
+    can_authorize_repairs: boolean;
+    full_name: string | null;
+    email: string | null;
+    user_id: string | null;
+    joined_at: Date;
+  }>(
+    `SELECT id, role, is_primary, can_access_documents, can_receive_notices,
+            can_authorize_repairs, full_name, email, user_id, joined_at
+       FROM tenancy_participants
+      WHERE tenancy_id = $1 AND status = 'active'
+      ORDER BY is_primary DESC, joined_at ASC`,
+    [tenancyId],
+  );
+  return result.rows.map((row) => ({
+    id: row.id,
+    role: row.role,
+    isPrimary: row.is_primary,
+    canAccessDocuments: row.can_access_documents,
+    canReceiveNotices: row.can_receive_notices,
+    canAuthorizeRepairs: row.can_authorize_repairs,
+    displayName: row.full_name,
+    maskedEmail: maskEmail(row.email),
+    joinedAt: row.joined_at,
+    isSelf: row.user_id === requestingUserId,
+  }));
+}
+
+// ============================================================================
+// Utilities (read-only, authoritative records only — no Flutter-side calc)
+// ============================================================================
+
+export type UtilityChargeRecord = {
+  id: string;
+  invoiceId: string;
+  invoiceNumber: string;
+  description: string;
+  amount: number;
+  currency: string;
+  billingPeriodStart: string | null;
+  billingPeriodEnd: string | null;
+  invoiceStatus: string;
+  amountPaid: number;
+  amountOutstanding: number;
+  dueDate: string;
+};
+
+export type UtilityMeterRecord = {
+  id: string;
+  meterReference: string;
+  utilityType: string;
+  unitOfMeasure: string;
+  status: string;
+};
+
+export type UtilityCreditRecord = {
+  id: string;
+  adjustmentId: string;
+  amount: string;
+  amountApplied: string;
+  amountAvailable: string;
+  currency: string;
+  createdAt: string;
+};
+
+// Authoritative utility charges are invoice_items with charge_type
+// 'utility_charge' on the tenant's invoices. No independent calculation.
+export async function listUtilityCharges(tenancyId: string): Promise<UtilityChargeRecord[]> {
+  const result = await pool.query<UtilityChargeRecord>(
+    `SELECT ii.id, i.id AS "invoiceId", i.invoice_number AS "invoiceNumber",
+            ii.description, ii.amount, ii.currency,
+            ii.billing_period_start AS "billingPeriodStart",
+            ii.billing_period_end AS "billingPeriodEnd",
+            i.status AS "invoiceStatus",
+            i.amount_paid AS "amountPaid",
+            i.amount_outstanding AS "amountOutstanding",
+            i.due_date AS "dueDate"
+       FROM invoice_items ii
+       JOIN invoices i ON i.id = ii.invoice_id
+      WHERE i.tenancy_id = $1 AND ii.charge_type = 'utility_charge'
+        AND i.status NOT IN ('cancelled', 'void')
+      ORDER BY ii.billing_period_end DESC NULLS LAST, ii.created_at DESC`,
+    [tenancyId],
+  );
+  return result.rows;
+}
+
+export async function listUtilityCredits(
+  tenantId: string,
+  propertyId: string,
+): Promise<UtilityCreditRecord[]> {
+  const result = await pool.query<UtilityCreditRecord>(
+    `SELECT c.id, l.adjustment_id AS "adjustmentId",
+            c.amount::text AS amount,
+            COALESCE(SUM(a.amount), 0)::text AS "amountApplied",
+            (c.amount - COALESCE(SUM(a.amount), 0))::text AS "amountAvailable",
+            c.currency, c.created_at::text AS "createdAt"
+       FROM utility_customer_credits c
+       JOIN utility_billing_adjustment_lines l ON l.id = c.adjustment_line_id
+       LEFT JOIN utility_credit_applications a ON a.credit_id = c.id
+      WHERE c.tenant_id = $1 AND c.property_id = $2
+      GROUP BY c.id, l.adjustment_id
+      ORDER BY c.created_at DESC, c.id`,
+    [tenantId, propertyId],
+  );
+  return result.rows;
+}
+
+export async function listUtilityMeters(unitId: string | null): Promise<UtilityMeterRecord[]> {
+  if (!unitId) return [];
+  const result = await pool.query<UtilityMeterRecord>(
+    `SELECT id, meter_reference AS "meterReference",
+            utility_type AS "utilityType",
+            unit_of_measure AS "unitOfMeasure", status
+       FROM utility_meters
+      WHERE unit_id = $1 AND status = 'active'
+      ORDER BY utility_type`,
+    [unitId],
+  );
+  return result.rows;
+}
+
+// ============================================================================
+// Tenant document upload (multipart) — reuses property_documents + private S3
+// ============================================================================
+
+// Categories a tenant is permitted to upload. Landlord-private categories
+// (ownership, title_deed, insurance, valuation, compliance_certificate, ...) are
+// deliberately excluded and can never be set by a tenant.
+export const TENANT_UPLOAD_CATEGORIES = [
+  'tenant_id',
+  'tenant_passport',
+  'inspection_report',
+  'correspondence',
+  'other',
+] as const;
+
+export type TenantUploadCategory = (typeof TENANT_UPLOAD_CATEGORIES)[number];
+
+export type PropertyDocumentRecord = {
+  id: string;
+  propertyId: string;
+  unitId: string | null;
+  tenancyId: string | null;
+  title: string;
+  category: string;
+  visibility: string;
+  fileName: string;
+  fileSize: number;
+  mimeType: string;
+  status: string;
+  uploadedBy: string;
+  uploadedAt: Date;
+};
+
+export async function createTenantDocument(data: {
+  propertyId: string;
+  unitId: string | null;
+  tenancyId: string;
+  title: string;
+  category: TenantUploadCategory;
+  filePath: string;
+  fileName: string;
+  fileSize: number;
+  mimeType: string;
+  fileHash: string;
+  uploadedBy: string;
+}): Promise<PropertyDocumentRecord> {
+  const result = await pool.query<PropertyDocumentRecord>(
+    `INSERT INTO property_documents (
+       property_id, unit_id, tenancy_id, title, category, visibility,
+       file_path, file_name, file_size, mime_type, file_hash,
+       status, uploaded_by
+     ) VALUES (
+       $1, $2, $3, $4, $5, 'tenant', $6, $7, $8, $9, $10, 'active', $11
+     )
+     RETURNING id, property_id AS "propertyId", unit_id AS "unitId",
+               tenancy_id AS "tenancyId", title, category, visibility,
+               file_name AS "fileName", file_size AS "fileSize",
+               mime_type AS "mimeType", status,
+               uploaded_by AS "uploadedBy", uploaded_at AS "uploadedAt"`,
+    [
+      data.propertyId, data.unitId, data.tenancyId, data.title,
+      data.category, data.filePath, data.fileName, data.fileSize,
+      data.mimeType, data.fileHash, data.uploadedBy,
+    ],
+  );
+  return result.rows[0]!;
+}
+
+// ============================================================================
 // Garbage request creation (reuses garbage_collection_requests table)
 // ============================================================================
 

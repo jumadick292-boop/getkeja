@@ -1,17 +1,31 @@
 import { resetPool } from './db/pool.js';
 import { beforeEach } from 'vitest';
 import { Redis } from 'ioredis';
+import { randomUUID } from 'node:crypto';
+import { clearTestRunRedisKeys } from './test-redis-isolation.js';
+import { generateKeyPairSync } from 'node:crypto';
+import {
+  resolveIsolatedTestDatabaseUrl,
+  resolveIsolatedTestRedisUrl,
+} from './test-infrastructure-safety.js';
+
+// Resolve targets before creating clients or installing hooks. Missing or
+// unsafe targets must make the test process fail without connecting.
+const testRedisUrl = resolveIsolatedTestRedisUrl(process.env);
+const testDatabaseUrl = resolveIsolatedTestDatabaseUrl(process.env);
+
+const testJwtKeyPair = generateKeyPairSync('rsa', { modulusLength: 2048 });
 
 const testEnv = {
   NODE_ENV: 'test',
   PORT: '3000',
-  DATABASE_URL: 'postgresql://getkeja:Juma%402002@localhost:5433/getkeja',
+  DATABASE_URL: testDatabaseUrl,
+  REDIS_URL: testRedisUrl,
   DB_POOL_MAX: '20',
   COOKIE_SECRET: 'test-cookie-secret-that-is-at-least-32-characters-long',
   CSRF_SECRET: 'test-csrf-secret-that-is-at-least-32-characters-long',
-  // PEM-format placeholder (64+ chars) so document signed-URL signing works in tests.
-  JWT_PRIVATE_KEY:
-    'test-jwt-private-key-placeholder-value-that-is-at-least-sixty-four-characters-long-0000',
+  JWT_PRIVATE_KEY: testJwtKeyPair.privateKey.export({ type: 'pkcs8', format: 'pem' }).toString(),
+  JWT_PUBLIC_KEY: testJwtKeyPair.publicKey.export({ type: 'spki', format: 'pem' }).toString(),
   LOG_LEVEL: 'debug',
   TRUST_PROXY: 'false',
   EMAIL_PROVIDER: 'development',
@@ -65,11 +79,11 @@ for (const [key, value] of Object.entries(testEnv)) {
 
 resetPool();
 
-// Flush Redis rate-limit counters before each test to ensure test isolation
-// across files when running multiple suites together. This does not weaken
-// production rate limiting — it only clears test-state counters.
-const redis = new Redis('redis://localhost:6379', { lazyConnect: false });
+// Clear only the explicitly selected database on the disposable test instance.
+const redis = new Redis(testRedisUrl, { lazyConnect: false });
+const testRunNamespace = `test-run:${randomUUID()}`;
+process.env.TEST_REDIS_NAMESPACE = testRunNamespace;
 
 beforeEach(async () => {
-  await redis.flushall();
+  await clearTestRunRedisKeys(redis, testRunNamespace);
 });

@@ -83,9 +83,9 @@ abstract final class Validators {
       return 'Recovery code is required';
     }
     final code = value.trim().toUpperCase().replaceAll(RegExp(r'[-\s]'), '');
-    if (code.length < 8 ||
-        code.length > 32 ||
-        !RegExp(r'^[A-Z0-9]+$').hasMatch(code)) {
+    if (code.length < 10 ||
+        code.length > 64 ||
+        !RegExp(r'^[A-Z2-7]+$').hasMatch(code)) {
       return 'Enter a valid recovery code';
     }
     return null;

@@ -7,6 +7,7 @@ import { describe, expect, it, afterAll } from 'vitest';
 import request from 'supertest';
 import { createApp } from '../../app.js';
 import { pool } from '../../db/pool.js';
+import { createMfaAuthenticatedAccount } from '../../test-fixtures/mfa-authenticated-account.js';
 
 const app = createApp({ nodeEnv: 'test' });
 const future = new Date(Date.now() + 7 * 24 * 60 * 60 * 1000).toISOString();
@@ -14,24 +15,11 @@ const future = new Date(Date.now() + 7 * 24 * 60 * 60 * 1000).toISOString();
 interface Session { id: string; token: string }
 
 async function registerUser(role: string): Promise<Session> {
-  const email = `hm_${role}_${Date.now()}_${Math.random().toString(36).slice(2)}@example.com`;
-  const password = 'password123';
-  const reg = await request(app).post('/api/auth/register/email').send({
-    firstName: 'Hm', lastName: 'Tester', email, password, role, termsAccepted: true,
+  const account = await createMfaAuthenticatedAccount(app, {
+    legacyRole: role,
+    provisionedRoles: [role],
   });
-  expect(reg.status, `role=${role} ${JSON.stringify(reg.body)}`).toBe(201);
-  await pool.query(`UPDATE user_login_identities SET verified_at = NOW() WHERE identifier = $1 AND provider = 'email'`, [email]);
-  await pool.query(`UPDATE users SET email_verified = TRUE, account_status = 'active', mfa_enrollment_required = FALSE WHERE email = $1`, [email]);
-  const user = await pool.query<{ id: string }>('SELECT id FROM users WHERE email = $1', [email]);
-  const userId = user.rows[0]!.id;
-  await pool.query(`INSERT INTO user_roles (user_id, role_id) VALUES ($1, $2) ON CONFLICT DO NOTHING`, [userId, role]);
-  await pool.query(
-    `INSERT INTO role_assignments (user_id, role_id, scope) VALUES ($1, $2, 'global') ON CONFLICT DO NOTHING`,
-    [userId, role],
-  );
-  const login = await request(app).post('/api/auth/login/email').send({ email, password });
-  expect(login.status).toBe(200);
-  return { id: userId, token: login.headers['x-access-token'] as string };
+  return { id: account.id, token: account.accessToken };
 }
 
 const auth = (token: string) => ({ Authorization: `Bearer ${token}` });
@@ -215,5 +203,55 @@ describe('Task 13.12 home maintenance operations', () => {
     // Invalid: confirmed -> completed (must go through completion flow).
     const bad = await request(app).post(`/api/v1/home-maintenance/provider/jobs/${jobId}/progress`).set(auth(provider.token)).send({ to: 'completed' });
     expect(bad.status).toBe(409);
+  });
+
+  it('7. saved maintenance locations are owner-scoped', async () => {
+    const customer = await newCustomer();
+    const other = await newCustomer();
+    const provider = await newProvider();
+    const foreignLocation = await pool.query<{ id: string }>(
+      `INSERT INTO saved_locations
+         (user_id, location_type, latitude, longitude, formatted_address, county, city, location_source)
+       VALUES ($1, 'personal_residential', -1.2, 36.8, 'Foreign Maintenance Road', 'Nairobi', 'Nairobi', 'text_entry')
+       RETURNING id`,
+      [other.id],
+    );
+    const forbidden = await request(app).post('/api/v1/marketplace/requests').set(auth(customer.token)).send({
+      categoryId: 'plumbing_general',
+      description: 'Fix a leaking kitchen pipe',
+      details: { problemType: 'leak', fixture: 'kitchen sink', urgency: 'standard' },
+      savedLocationId: foreignLocation.rows[0]!.id,
+      serviceCounty: 'Nairobi',
+    });
+    expect(forbidden.status).toBe(403);
+  });
+
+  it('8. work plans and pending parts/amendments are operational', async () => {
+    const customer = await newCustomer();
+    const provider = await newProvider();
+    const { quotationId } = await acceptedQuotation(customer, provider);
+    const job = await request(app).post('/api/v1/home-maintenance/provider/jobs').set(auth(provider.token)).send({ quotationId });
+    expect(job.status).toBe(201);
+    const jobId = job.body.data.id as string;
+
+    const plan = await request(app).post(`/api/v1/home-maintenance/provider/jobs/${jobId}/work-plans`).set(auth(provider.token)).send({
+      summary: 'Replace the damaged pipe section',
+      steps: ['Inspect', 'Replace pipe', 'Test'],
+    });
+    expect(plan.status).toBe(200);
+
+    const part = await request(app).post(`/api/v1/home-maintenance/provider/jobs/${jobId}/parts`).set(auth(provider.token)).send({
+      description: 'Replacement pipe',
+      quantity: 1,
+      unit: 'piece',
+      proposedCost: 500,
+    });
+    expect(part.status).toBe(200);
+    const partId = part.body.data.parts[part.body.data.parts.length - 1].id as string;
+
+    const approved = await request(app).post(`/api/v1/home-maintenance/jobs/${jobId}/parts/${partId}/decide`).set(auth(customer.token)).send({ decision: 'approve' });
+    expect(approved.status).toBe(200);
+    const repeated = await request(app).post(`/api/v1/home-maintenance/jobs/${jobId}/parts/${partId}/decide`).set(auth(customer.token)).send({ decision: 'reject' });
+    expect(repeated.status).toBe(409);
   });
 });

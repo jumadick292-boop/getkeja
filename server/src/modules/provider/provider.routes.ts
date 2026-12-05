@@ -34,6 +34,7 @@ import {
 import {
   getCatalogue,
   getCatalogueByDomain,
+  getEligibleCatalogue,
   listOfferings,
   createOffering,
   getOffering,
@@ -137,9 +138,9 @@ export function createProviderRouter(): Router {
   router.get('/profile', listMyProviderProfiles);
   router.post('/profile', validate(createSpecializedProfileSchema, 'body'), createMyProviderProfile);
   router.get('/profiles', listMyProviderProfiles);
-  router.get('/profiles/:profileId', validate(profileIdParamsSchema, 'params'), getMyProviderProfile);
-  router.patch('/profiles/:profileId', validate(profileIdParamsSchema, 'params'), validate(updateSpecializedProfileSchema, 'body'), updateMyProviderProfile);
-  router.post('/profiles/:profileId/submit', validate(profileIdParamsSchema, 'params'), submitMyProviderProfile);
+  router.get('/profiles/:id', validate(profileIdParamsSchema, 'params'), getMyProviderProfile);
+  router.patch('/profiles/:id', validate(profileIdParamsSchema, 'params'), validate(updateSpecializedProfileSchema, 'body'), updateMyProviderProfile);
+  router.post('/profiles/:id/submit', validate(profileIdParamsSchema, 'params'), submitMyProviderProfile);
 
   // Provider organizations.
   router.get('/organizations', listMyOrganizations);
@@ -161,6 +162,7 @@ export function createProviderRouter(): Router {
 
   // ---- Service catalogue (Task 13.4) ----
   router.get('/services/catalogue', validate(catalogueQuerySchema, 'query'), getCatalogue);
+  router.get('/services/eligible-catalogue', validate(catalogueQuerySchema, 'query'), getEligibleCatalogue);
   router.get('/services/catalogue/:serviceType', validate(catalogueDomainParamsSchema, 'params'), getCatalogueByDomain);
 
   router.get('/services', validate(offeringListQuerySchema, 'query'), listOfferings);

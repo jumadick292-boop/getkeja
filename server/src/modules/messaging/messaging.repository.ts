@@ -16,6 +16,7 @@ export type ConversationContextType =
   | 'garbage_job'
   | 'laundry_order'
   | 'scheduling_activity'
+  | 'provider_profile'
   | 'general';
 
 export interface ConversationRow {
@@ -34,6 +35,7 @@ export interface ConversationRow {
   garbageJobId: string | null;
   laundryOrderId: string | null;
   schedulingActivityId: string | null;
+  providerProfileId?: string | null;
   createdBy: string;
   status: string;
   archivedAt: Date | null;
@@ -87,7 +89,8 @@ const CONVERSATION_COLUMNS = `
   tenancy_id AS "tenancyId", site_visit_id AS "siteVisitId",
   moving_job_id AS "movingJobId", marketplace_request_id AS "marketplaceRequestId",
   garbage_job_id AS "garbageJobId", laundry_order_id AS "laundryOrderId",
-  scheduling_activity_id AS "schedulingActivityId", created_by AS "createdBy",
+  scheduling_activity_id AS "schedulingActivityId",
+  provider_profile_id AS "providerProfileId", created_by AS "createdBy",
   status, archived_at AS "archivedAt", last_message_at AS "lastMessageAt",
   created_at AS "createdAt", updated_at AS "updatedAt"`;
 
@@ -424,7 +427,8 @@ export async function findActiveConversationForContext(
       | 'marketplace_request_id'
       | 'garbage_job_id'
       | 'laundry_order_id'
-      | 'scheduling_activity_id';
+      | 'scheduling_activity_id'
+      | 'provider_profile_id';
     id: string;
   },
 ): Promise<ConversationRow | undefined> {
@@ -488,6 +492,7 @@ export interface CreateConversationInput {
   garbageJobId?: string | null;
   laundryOrderId?: string | null;
   schedulingActivityId?: string | null;
+  providerProfileId?: string | null;
   participantUserIds: string[];
   createdBy: string;
   firstMessage?: string | null;
@@ -501,8 +506,9 @@ export async function insertConversationWithMessage(
     const result = await client.query<ConversationRow>(
       `INSERT INTO conversations
          (id, type, subject, property_id, unit_id, enquiry_id, rental_application_id, rental_proposal_id, site_visit_id, tenancy_id,
-          moving_job_id, marketplace_request_id, garbage_job_id, laundry_order_id, scheduling_activity_id, created_by)
-       VALUES ($1, $2::conversation_type, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16)
+          moving_job_id, marketplace_request_id, garbage_job_id, laundry_order_id,
+          scheduling_activity_id, provider_profile_id, created_by)
+       VALUES ($1, $2::conversation_type, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17)
        RETURNING ${CONVERSATION_COLUMNS}`,
       [
         conversationId,
@@ -520,6 +526,7 @@ export async function insertConversationWithMessage(
         input.garbageJobId ?? null,
         input.laundryOrderId ?? null,
         input.schedulingActivityId ?? null,
+        input.providerProfileId ?? null,
         input.createdBy,
       ],
     );
@@ -657,17 +664,36 @@ export async function insertMessage(data: {
   content: string;
   type?: string;
   replyToId?: string | null;
+  clientMessageId?: string | null;
   client?: PoolClient;
 }): Promise<MessageRow> {
   const executor = data.client ?? pool;
   const result = await executor.query<MessageRow>(
-    `INSERT INTO messages (conversation_id, sender_id, type, content, reply_to_id)
-     VALUES ($1, $2, $3, $4, $5)
+    `INSERT INTO messages (conversation_id, sender_id, type, content, reply_to_id, client_message_id)
+     VALUES ($1, $2, $3, $4, $5, $6)
      RETURNING ${MESSAGE_COLUMNS}`,
-    [data.conversationId, data.senderId, data.type ?? 'text', data.content, data.replyToId ?? null],
+    [data.conversationId, data.senderId, data.type ?? 'text', data.content, data.replyToId ?? null, data.clientMessageId ?? null],
   );
   await executor.query(`UPDATE conversations SET last_message_at = NOW() WHERE id = $1`, [data.conversationId]);
   return result.rows[0]!;
+}
+
+export async function findMessageByClientId(
+  executor: PoolClient | typeof pool,
+  conversationId: string,
+  senderId: string,
+  clientMessageId: string,
+): Promise<MessageRow | undefined> {
+  const result = await executor.query<MessageRow>(
+    `SELECT ${MESSAGE_COLUMNS}
+       FROM messages
+      WHERE conversation_id = $1
+        AND sender_id = $2
+        AND client_message_id = $3
+      LIMIT 1`,
+    [conversationId, senderId, clientMessageId],
+  );
+  return result.rows[0];
 }
 
 // ---------------------------------------------------------------------------
@@ -802,3 +828,32 @@ export async function dbTransaction<T>(fn: (client: PoolClient) => Promise<T>): 
 }
 
 export { NotFoundError };
+// Revoke a user's participant access to the conversation(s) for a moving job
+// (used when a driver loses assignment, is suspended or is revoked). Idempotent.
+export async function deactivateMovingJobParticipant(jobId: string, userId: string): Promise<void> {
+  await pool.query(
+    `UPDATE conversation_participants cp
+        SET left_at = NOW(), is_muted = TRUE
+       FROM conversations c
+      WHERE cp.conversation_id = c.id
+        AND c.moving_job_id = $1
+        AND cp.user_id = $2
+        AND cp.left_at IS NULL`,
+    [jobId, userId],
+  );
+}
+
+// Deactivate a user's participant access across ALL moving-job conversations
+// (used on driver suspension / revocation).
+export async function deactivateMovingJobParticipantForUser(userId: string): Promise<void> {
+  await pool.query(
+    `UPDATE conversation_participants cp
+        SET left_at = NOW(), is_muted = TRUE
+       FROM conversations c
+      WHERE cp.conversation_id = c.id
+        AND c.moving_job_id IS NOT NULL
+        AND cp.user_id = $1
+        AND cp.left_at IS NULL`,
+    [userId],
+  );
+}

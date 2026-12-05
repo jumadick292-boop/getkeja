@@ -22,6 +22,7 @@ export function createCorsAndCsrfMiddleware(allowedOrigins: string[]): RequestHa
       }
       res.setHeader('Access-Control-Allow-Origin', normalizedOrigin);
       res.setHeader('Access-Control-Allow-Credentials', 'true');
+      res.setHeader('Access-Control-Expose-Headers', 'X-Access-Token');
       res.setHeader('Vary', 'Origin');
     }
 

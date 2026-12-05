@@ -1,14 +1,149 @@
-import { z } from 'zod';
+import { z } from "zod";
+import { allowedAudiencesFor } from "../property/classification.js";
 
 const latitude = z.coerce.number().finite().min(-90).max(90);
 const longitude = z.coerce.number().finite().min(-180).max(180);
 
 export const sortEnum = z.enum([
-  'relevance',
-  'newest',
-  'price_asc',
-  'price_desc',
+  "relevance",
+  "newest",
+  "price_asc",
+  "price_desc",
 ]);
+
+// Task 15.9 — unified discovery facets. Intent and market category are kept
+// distinct from the free-text property type so all categories (rent/sale/
+// short-stay across residential/commercial/student/short_stay/land) are
+// discoverable through one endpoint without conflating their characteristics.
+export const listingIntentEnum = z.enum(["rent", "sale", "short_stay"]);
+export const marketCategoryEnum = z.enum([
+  "residential",
+  "commercial",
+  "student",
+  "short_stay",
+  "land",
+]);
+
+// Task 16.7 — intended-audience discovery facet. Mirrors the
+// `property_audience` enum (migration 159). A single audience per search; the
+// stored property value is never inferred.
+export const intendedAudienceEnum = z.enum([
+  "general",
+  "students",
+  "professionals",
+  "families",
+  "tourists",
+]);
+const intendedAudience = intendedAudienceEnum.optional();
+
+// Task 16.1 — category-specific filter primitives. Only fields backed by real
+// persisted columns/JSONB are exposed; nothing is inferred.
+export const priceBasisEnum = z.enum([
+  "per_property",
+  "per_unit",
+  "per_room",
+  "per_bed",
+  "per_person",
+  "per_sqm",
+  "per_acre",
+  "per_hectare",
+  "custom",
+]);
+
+const floorAreaMin = z.coerce
+  .number()
+  .finite()
+  .min(0)
+  .max(10_000_000)
+  .optional();
+const floorAreaMax = z.coerce
+  .number()
+  .finite()
+  .min(0)
+  .max(10_000_000)
+  .optional();
+const maxGuestsMin = z.coerce.number().int().min(0).max(1000).optional();
+const maxGuestsMax = z.coerce.number().int().min(0).max(1000).optional();
+const minAvailableBeds = z.coerce.number().int().min(0).max(100000).optional();
+const studentPriceBasis = priceBasisEnum.optional();
+const shortStayPriceBasis = priceBasisEnum.optional();
+const facilities = z.string().trim().max(300).optional();
+
+// Task 16.10 — land area facet. Bounds are normalized to square metres using the
+// caller-supplied unit (default sqm); see land.ts for the conversion factors.
+export const landAreaUnitEnum = z.enum(["acres", "hectares", "sqm", "sqft"]);
+const landAreaMin = z.coerce
+  .number()
+  .finite()
+  .min(0)
+  .max(1_000_000_000)
+  .optional();
+const landAreaMax = z.coerce
+  .number()
+  .finite()
+  .min(0)
+  .max(1_000_000_000)
+  .optional();
+const landAreaUnit = landAreaUnitEnum.optional();
+
+function validateCategoryCriteria(
+  value: {
+    marketCategory?: z.infer<typeof marketCategoryEnum>;
+    intendedAudience?: z.infer<typeof intendedAudienceEnum>;
+    floorAreaMin?: number;
+    floorAreaMax?: number;
+    maxGuestsMin?: number;
+    maxGuestsMax?: number;
+    minAvailableBeds?: number;
+    studentPriceBasis?: z.infer<typeof priceBasisEnum>;
+    shortStayPriceBasis?: z.infer<typeof priceBasisEnum>;
+    facilities?: string;
+    landAreaMin?: number;
+    landAreaMax?: number;
+    landAreaUnit?: z.infer<typeof landAreaUnitEnum>;
+  },
+  ctx: z.RefinementCtx,
+): void {
+  const requireCategory = (
+    fields: (keyof typeof value)[],
+    allowed: z.infer<typeof marketCategoryEnum>[],
+  ) => {
+    if (
+      fields.some((field) => value[field] !== undefined) &&
+      (!value.marketCategory || !allowed.includes(value.marketCategory))
+    ) {
+      ctx.addIssue({
+        code: "custom",
+        path: ["marketCategory"],
+        message: `These criteria require marketCategory ${allowed.join(" or ")}`,
+      });
+    }
+  };
+  requireCategory(["floorAreaMin", "floorAreaMax"], ["commercial"]);
+  requireCategory(
+    ["maxGuestsMin", "maxGuestsMax", "shortStayPriceBasis"],
+    ["short_stay"],
+  );
+  requireCategory(["minAvailableBeds", "studentPriceBasis"], ["student"]);
+  requireCategory(["landAreaMin", "landAreaMax", "landAreaUnit"], ["land"]);
+  requireCategory(["facilities"], ["commercial", "student", "short_stay"]);
+  if (
+    value.marketCategory &&
+    value.intendedAudience &&
+    !allowedAudiencesFor(value.marketCategory).includes(value.intendedAudience)
+  ) {
+    ctx.addIssue({
+      code: "custom",
+      path: ["intendedAudience"],
+      message: `Audience ${value.intendedAudience} is not compatible with ${value.marketCategory}`,
+    });
+  }
+}
+
+// Task 16.2 — inventory-aware discovery scope + inventory category.
+export const listingScopeEnum = z.enum(["property", "unit", "room", "bed"]);
+const scope = listingScopeEnum.optional();
+const inventoryCategory = marketCategoryEnum.optional();
 
 const locationPreferenceSchema = z
   .object({
@@ -30,22 +165,80 @@ export const searchQuerySchema = z
     city: z.string().trim().max(100).optional(),
     county: z.string().trim().max(100).optional(),
     neighbourhood: z.string().trim().max(120).optional(),
+    intent: listingIntentEnum.optional(),
+    marketCategory: marketCategoryEnum.optional(),
+    intendedAudience,
     propertyType: z.string().trim().max(50).optional(),
     rentMin: z.coerce.number().finite().min(0).max(10_000_000).optional(),
     rentMax: z.coerce.number().finite().min(0).max(10_000_000).optional(),
     bedrooms: z.coerce.number().int().min(0).max(20).optional(),
     bathrooms: z.coerce.number().int().min(0).max(20).optional(),
-    furnished: z.enum(['true', 'false']).optional(),
+    furnished: z.enum(["true", "false"]).optional(),
     amenities: z.string().trim().max(300).optional(),
-    sort: sortEnum.default('relevance'),
+    floorAreaMin,
+    floorAreaMax,
+    maxGuestsMin,
+    maxGuestsMax,
+    minAvailableBeds,
+    studentPriceBasis,
+    shortStayPriceBasis,
+    facilities,
+    landAreaMin,
+    landAreaMax,
+    landAreaUnit,
+    scope,
+    inventoryCategory,
+    sort: sortEnum.default("relevance"),
     limit: z.coerce.number().int().min(1).max(50).default(20),
     offset: z.coerce.number().int().min(0).max(10_000).default(0),
   })
   .strict()
   .superRefine((value, ctx) => {
-    if (value.rentMin !== undefined && value.rentMax !== undefined && value.rentMin > value.rentMax) {
-      ctx.addIssue({ code: 'custom', path: ['rentMax'], message: 'rentMax must be >= rentMin' });
+    if (
+      value.rentMin !== undefined &&
+      value.rentMax !== undefined &&
+      value.rentMin > value.rentMax
+    ) {
+      ctx.addIssue({
+        code: "custom",
+        path: ["rentMax"],
+        message: "rentMax must be >= rentMin",
+      });
     }
+    if (
+      value.floorAreaMin !== undefined &&
+      value.floorAreaMax !== undefined &&
+      value.floorAreaMin > value.floorAreaMax
+    ) {
+      ctx.addIssue({
+        code: "custom",
+        path: ["floorAreaMax"],
+        message: "floorAreaMax must be >= floorAreaMin",
+      });
+    }
+    if (
+      value.maxGuestsMin !== undefined &&
+      value.maxGuestsMax !== undefined &&
+      value.maxGuestsMin > value.maxGuestsMax
+    ) {
+      ctx.addIssue({
+        code: "custom",
+        path: ["maxGuestsMax"],
+        message: "maxGuestsMax must be >= maxGuestsMin",
+      });
+    }
+    if (
+      value.landAreaMin !== undefined &&
+      value.landAreaMax !== undefined &&
+      value.landAreaMin > value.landAreaMax
+    ) {
+      ctx.addIssue({
+        code: "custom",
+        path: ["landAreaMax"],
+        message: "landAreaMax must be >= landAreaMin",
+      });
+    }
+    validateCategoryCriteria(value, ctx);
   });
 
 export type SearchQuery = z.infer<typeof searchQuerySchema>;
@@ -57,7 +250,24 @@ export const mapBoundsQuerySchema = z
     east: longitude,
     west: longitude,
     q: z.string().trim().max(120).optional(),
+    intent: listingIntentEnum.optional(),
+    marketCategory: marketCategoryEnum.optional(),
+    intendedAudience,
     propertyType: z.string().trim().max(50).optional(),
+    furnished: z.enum(["true", "false"]).optional(),
+    floorAreaMin,
+    floorAreaMax,
+    maxGuestsMin,
+    maxGuestsMax,
+    minAvailableBeds,
+    studentPriceBasis,
+    shortStayPriceBasis,
+    facilities,
+    landAreaMin,
+    landAreaMax,
+    landAreaUnit,
+    scope,
+    inventoryCategory,
     rentMin: z.coerce.number().finite().min(0).max(10_000_000).optional(),
     rentMax: z.coerce.number().finite().min(0).max(10_000_000).optional(),
     bedrooms: z.coerce.number().int().min(0).max(20).optional(),
@@ -66,7 +276,44 @@ export const mapBoundsQuerySchema = z
   .strict()
   .superRefine((value, ctx) => {
     if (value.north <= value.south) {
-      ctx.addIssue({ code: 'custom', path: ['north'], message: 'north must be greater than south' });
+      ctx.addIssue({
+        code: "custom",
+        path: ["north"],
+        message: "north must be greater than south",
+      });
+    }
+    if (
+      value.floorAreaMin !== undefined &&
+      value.floorAreaMax !== undefined &&
+      value.floorAreaMin > value.floorAreaMax
+    ) {
+      ctx.addIssue({
+        code: "custom",
+        path: ["floorAreaMax"],
+        message: "floorAreaMax must be >= floorAreaMin",
+      });
+    }
+    if (
+      value.maxGuestsMin !== undefined &&
+      value.maxGuestsMax !== undefined &&
+      value.maxGuestsMin > value.maxGuestsMax
+    ) {
+      ctx.addIssue({
+        code: "custom",
+        path: ["maxGuestsMax"],
+        message: "maxGuestsMax must be >= maxGuestsMin",
+      });
+    }
+    if (
+      value.landAreaMin !== undefined &&
+      value.landAreaMax !== undefined &&
+      value.landAreaMin > value.landAreaMax
+    ) {
+      ctx.addIssue({
+        code: "custom",
+        path: ["landAreaMax"],
+        message: "landAreaMax must be >= landAreaMin",
+      });
     }
   });
 
@@ -108,24 +355,92 @@ export const savedListingsQuerySchema = z
 // ---------------------------------------------------------------------------
 // Saved searches
 // ---------------------------------------------------------------------------
+const savedNumber = (min: number, max: number) =>
+  z.number().finite().min(min).max(max).optional();
+const savedInteger = (min: number, max: number) =>
+  z.number().int().min(min).max(max).optional();
+
 const searchCriteriaSchema = z
   .object({
     q: z.string().trim().max(120).optional(),
     city: z.string().trim().max(100).optional(),
     county: z.string().trim().max(100).optional(),
     neighbourhood: z.string().trim().max(120).optional(),
+    intent: listingIntentEnum.optional(),
+    marketCategory: marketCategoryEnum.optional(),
     propertyType: z.string().trim().max(50).optional(),
-    rentMin: z.coerce.number().finite().min(0).max(10_000_000).optional(),
-    rentMax: z.coerce.number().finite().min(0).max(10_000_000).optional(),
-    bedrooms: z.coerce.number().int().min(0).max(20).optional(),
-    bathrooms: z.coerce.number().int().min(0).max(20).optional(),
-    furnished: z.enum(['true', 'false']).optional(),
+    intendedAudience,
+    rentMin: savedNumber(0, 10_000_000),
+    rentMax: savedNumber(0, 10_000_000),
+    bedrooms: savedInteger(0, 20),
+    bathrooms: savedInteger(0, 20),
+    furnished: z.enum(["true", "false"]).optional(),
     amenities: z.string().trim().max(300).optional(),
+    floorAreaMin: savedNumber(0, 10_000_000),
+    floorAreaMax: savedNumber(0, 10_000_000),
+    maxGuestsMin: savedInteger(0, 1000),
+    maxGuestsMax: savedInteger(0, 1000),
+    minAvailableBeds: savedInteger(0, 100000),
+    studentPriceBasis,
+    shortStayPriceBasis,
+    facilities,
+    landAreaMin: savedNumber(0, 1_000_000_000),
+    landAreaMax: savedNumber(0, 1_000_000_000),
+    landAreaUnit,
     sort: sortEnum.optional(),
   })
-  .strict();
+  .strict()
+  .superRefine((value, ctx) => {
+    if (
+      value.rentMin !== undefined &&
+      value.rentMax !== undefined &&
+      value.rentMin > value.rentMax
+    ) {
+      ctx.addIssue({
+        code: "custom",
+        path: ["rentMax"],
+        message: "rentMax must be >= rentMin",
+      });
+    }
+    if (
+      value.floorAreaMin !== undefined &&
+      value.floorAreaMax !== undefined &&
+      value.floorAreaMin > value.floorAreaMax
+    ) {
+      ctx.addIssue({
+        code: "custom",
+        path: ["floorAreaMax"],
+        message: "floorAreaMax must be >= floorAreaMin",
+      });
+    }
+    if (
+      value.maxGuestsMin !== undefined &&
+      value.maxGuestsMax !== undefined &&
+      value.maxGuestsMin > value.maxGuestsMax
+    ) {
+      ctx.addIssue({
+        code: "custom",
+        path: ["maxGuestsMax"],
+        message: "maxGuestsMax must be >= maxGuestsMin",
+      });
+    }
+    if (
+      value.landAreaMin !== undefined &&
+      value.landAreaMax !== undefined &&
+      value.landAreaMin > value.landAreaMax
+    ) {
+      ctx.addIssue({
+        code: "custom",
+        path: ["landAreaMax"],
+        message: "landAreaMax must be >= landAreaMin",
+      });
+    }
+    validateCategoryCriteria(value, ctx);
+  });
 
-const alertFrequencySchema = z.enum(['immediate', 'daily', 'weekly']).default('immediate');
+const alertFrequencySchema = z
+  .enum(["immediate", "daily", "weekly"])
+  .default("immediate");
 
 export type AlertFrequency = z.infer<typeof alertFrequencySchema>;
 
@@ -151,7 +466,9 @@ export const updateSavedSearchSchema = z
 
 export type UpdateSavedSearch = z.infer<typeof updateSavedSearchSchema>;
 
-export const savedSearchIdParamSchema = z.object({ searchId: z.string().uuid() });
+export const savedSearchIdParamSchema = z.object({
+  searchId: z.string().uuid(),
+});
 
 export const runSavedSearchQuerySchema = z
   .object({
@@ -176,7 +493,9 @@ export const comparisonAddSchema = z
 
 export type ComparisonAdd = z.infer<typeof comparisonAddSchema>;
 
-export const comparisonItemParamSchema = z.object({ listingId: z.string().uuid() });
+export const comparisonItemParamSchema = z.object({
+  listingId: z.string().uuid(),
+});
 
 export type ComparisonItemParam = z.infer<typeof comparisonItemParamSchema>;
 
@@ -220,13 +539,13 @@ export const seekerEnquiryQuerySchema = z
 // Listing reports
 // ---------------------------------------------------------------------------
 export const listingReportReason = z.enum([
-  'suspicious',
-  'incorrect_info',
-  'misleading_photos',
-  'unavailable',
-  'fraud',
-  'inappropriate',
-  'other',
+  "suspicious",
+  "incorrect_info",
+  "misleading_photos",
+  "unavailable",
+  "fraud",
+  "inappropriate",
+  "other",
 ]);
 
 export const createListingReportSchema = z
@@ -247,7 +566,10 @@ export const updatePreferencesSchema = z
   .object({
     minBudget: z.coerce.number().finite().min(0).max(10_000_000).optional(),
     maxBudget: z.coerce.number().finite().min(0).max(10_000_000).optional(),
-    preferredPropertyTypes: z.array(z.string().trim().max(50)).max(20).optional(),
+    preferredPropertyTypes: z
+      .array(z.string().trim().max(50))
+      .max(20)
+      .optional(),
     preferredBedrooms: z.coerce.number().int().min(0).max(20).optional(),
     preferredBathrooms: z.coerce.number().int().min(0).max(20).optional(),
     preferredAmenities: z.array(z.string().trim().max(50)).max(50).optional(),
@@ -257,8 +579,16 @@ export const updatePreferencesSchema = z
   })
   .strict()
   .superRefine((value, ctx) => {
-    if (value.minBudget !== undefined && value.maxBudget !== undefined && value.minBudget > value.maxBudget) {
-      ctx.addIssue({ code: 'custom', path: ['maxBudget'], message: 'maxBudget must be >= minBudget' });
+    if (
+      value.minBudget !== undefined &&
+      value.maxBudget !== undefined &&
+      value.minBudget > value.maxBudget
+    ) {
+      ctx.addIssue({
+        code: "custom",
+        path: ["maxBudget"],
+        message: "maxBudget must be >= minBudget",
+      });
     }
   });
 
@@ -296,11 +626,13 @@ export const cancelVisitSchema = z
   })
   .strict();
 
-export const propertyIdParamSchema = z.object({ propertyId: z.string().uuid() });
+export const propertyIdParamSchema = z.object({
+  propertyId: z.string().uuid(),
+});
 
 export const availabilityQuerySchema = z
   .object({
-    date: z.string().regex(/^\d{4}-\d{2}-\d{2}$/, 'date must be YYYY-MM-DD'),
+    date: z.string().regex(/^\d{4}-\d{2}-\d{2}$/, "date must be YYYY-MM-DD"),
   })
   .strict();
 
@@ -308,7 +640,16 @@ export type AvailabilityQuery = z.infer<typeof availabilityQuerySchema>;
 
 export const seekerSiteVisitQuerySchema = z
   .object({
-    status: z.enum(['scheduled', 'confirmed', 'completed', 'cancelled', 'no_show', 'rescheduled']).optional(),
+    status: z
+      .enum([
+        "scheduled",
+        "confirmed",
+        "completed",
+        "cancelled",
+        "no_show",
+        "rescheduled",
+      ])
+      .optional(),
     limit: z.coerce.number().int().min(1).max(50).default(20),
     offset: z.coerce.number().int().min(0).max(10_000).default(0),
   })
@@ -324,14 +665,15 @@ export const startConversationSchema = z
     propertyId: z.string().uuid(),
     unitId: z.string().uuid().optional(),
     subject: z.string().trim().max(255).optional(),
-    landlordUserId: z.string().uuid(),
     message: z.string().trim().min(1).max(4000),
   })
   .strict();
 
 export type StartConversation = z.infer<typeof startConversationSchema>;
 
-export const conversationIdParamSchema = z.object({ conversationId: z.string().uuid() });
+export const conversationIdParamSchema = z.object({
+  conversationId: z.string().uuid(),
+});
 
 export const seekerMessagesQuerySchema = z
   .object({
@@ -359,10 +701,20 @@ export const createSeekerApplicationSchema = z
     unitId: z.string().uuid().optional(),
     preferredStartDate: z.string().trim().max(10).optional(),
     preferredEndDate: z.string().trim().max(10).optional(),
-    proposedRentAmount: z.coerce.number().finite().min(0).max(10_000_000).optional(),
+    proposedRentAmount: z.coerce
+      .number()
+      .finite()
+      .min(0)
+      .max(10_000_000)
+      .optional(),
     employerName: z.string().trim().max(255).optional(),
     employerContact: z.string().trim().max(255).optional(),
-    monthlyIncome: z.coerce.number().finite().min(0).max(1_000_000_000).optional(),
+    monthlyIncome: z.coerce
+      .number()
+      .finite()
+      .min(0)
+      .max(1_000_000_000)
+      .optional(),
     previousLandlordName: z.string().trim().max(255).optional(),
     previousLandlordContact: z.string().trim().max(255).optional(),
     guarantorName: z.string().trim().max(255).optional(),
@@ -372,9 +724,13 @@ export const createSeekerApplicationSchema = z
   })
   .strict();
 
-export type CreateSeekerApplication = z.infer<typeof createSeekerApplicationSchema>;
+export type CreateSeekerApplication = z.infer<
+  typeof createSeekerApplicationSchema
+>;
 
-export const applicationIdParamSchema = z.object({ applicationId: z.string().uuid() });
+export const applicationIdParamSchema = z.object({
+  applicationId: z.string().uuid(),
+});
 
 export const seekerApplicationQuerySchema = z
   .object({
@@ -387,17 +743,29 @@ export const seekerApplicationQuerySchema = z
 // ---------------------------------------------------------------------------
 // Rental proposals (house seeker responses)
 // ---------------------------------------------------------------------------
-export const proposalIdParamSchema = z.object({ proposalId: z.string().uuid() });
+export const proposalIdParamSchema = z.object({
+  proposalId: z.string().uuid(),
+});
 
 export const respondToProposalSchema = z
   .object({
-    action: z.enum(['accept', 'decline', 'request_changes', 'counter']),
+    action: z.enum(["accept", "decline", "request_changes", "counter"]),
     version: z.coerce.number().int().positive().optional(),
     reason: z.string().trim().max(2000).optional(),
     counter: z
       .object({
-        rentAmount: z.coerce.number().finite().min(0).max(10_000_000).optional(),
-        depositAmount: z.coerce.number().finite().min(0).max(10_000_000).optional(),
+        rentAmount: z.coerce
+          .number()
+          .finite()
+          .min(0)
+          .max(10_000_000)
+          .optional(),
+        depositAmount: z.coerce
+          .number()
+          .finite()
+          .min(0)
+          .max(10_000_000)
+          .optional(),
         startDate: z.string().trim().max(10).optional(),
         endDate: z.string().trim().max(10).optional(),
       })

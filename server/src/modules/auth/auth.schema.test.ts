@@ -6,23 +6,33 @@ import {
 } from './auth.schema.js';
 
 describe('Google registration schema', () => {
-  it('accepts a selected account role', () => {
+  it('accepts either initial account type', () => {
     expect(googleRegistrationSchema.safeParse({
       idToken: 'google-id-token',
-      role: 'landlord',
+      accountType: 'service_provider',
+    }).success).toBe(true);
+    expect(googleRegistrationSchema.safeParse({
+      idToken: 'google-id-token',
+      accountType: 'house_seeker',
     }).success).toBe(true);
   });
 
-  it('defaults the role to house seeker for older clients', () => {
+  it('leaves older clients without a choice for the controller default', () => {
     expect(googleRegistrationSchema.parse({
       idToken: 'google-id-token',
-    }).role).toBe('house_seeker');
+    }).accountType).toBeUndefined();
   });
 
-  it('rejects roles not permitted in registration', () => {
+  it('rejects permission-bearing roles as an account type', () => {
     expect(googleRegistrationSchema.safeParse({
       idToken: 'google-id-token',
-      role: 'platform_admin',
+      accountType: 'landlord',
+    }).success).toBe(false);
+  });
+
+  it('rejects inconsistent legacy role and account type values', () => {
+    expect(googleRegistrationSchema.safeParse({
+      idToken: 'google-id-token', accountType: 'house_seeker', role: 'landlord',
     }).success).toBe(false);
   });
 });

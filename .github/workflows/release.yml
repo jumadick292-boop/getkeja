@@ -64,6 +64,10 @@ jobs:
   android:
     name: Build signed Android release
     runs-on: ubuntu-latest
+    env:
+      # Set this repository variable to the production API origin/path.
+      # Validation runs before either artifact build starts.
+      API_BASE_URL: ${{ vars.PRODUCTION_API_BASE_URL }}
 
     steps:
       - name: Check out repository
@@ -86,6 +90,10 @@ jobs:
         working-directory: Mobile
         run: flutter pub get
 
+      - name: Validate production API URL
+        working-directory: Mobile
+        run: node tool/android_release_build.mjs --validate-only
+
       - name: Configure release signing
         working-directory: Mobile
         env:
@@ -99,6 +107,18 @@ jobs:
             echo "::error::ANDROID_KEYSTORE_BASE64 secret is not configured"
             exit 1
           fi
+          if [ -z "$KEYSTORE_PASSWORD" ]; then
+            echo "::error::ANDROID_KEYSTORE_PASSWORD secret is not configured"
+            exit 1
+          fi
+          if [ -z "$KEY_PASSWORD" ]; then
+            echo "::error::ANDROID_KEY_PASSWORD secret is not configured"
+            exit 1
+          fi
+          if [ -z "$KEY_ALIAS" ]; then
+            echo "::error::ANDROID_KEY_ALIAS secret is not configured"
+            exit 1
+          fi
           echo "$KEYSTORE_BASE64" | base64 --decode > "$RUNNER_TEMP/upload-keystore.jks"
           cat > android/key.properties <<EOF
           storePassword=$KEYSTORE_PASSWORD
@@ -107,11 +127,13 @@ jobs:
           storeFile=$RUNNER_TEMP/upload-keystore.jks
           EOF
 
-      - name: Build release APK and bundle
+      - name: Test Android release API URL validation and argument propagation
         working-directory: Mobile
-        run: |
-          flutter build apk --release
-          flutter build appbundle --release
+        run: node --test tool/android_release_build.test.mjs
+
+      - name: Validate production API URL and build release APK and bundle
+        working-directory: Mobile
+        run: node tool/android_release_build.mjs
 
       - name: Upload release artifacts
         uses: actions/upload-artifact@v4

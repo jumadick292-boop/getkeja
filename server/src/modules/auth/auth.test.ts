@@ -1,7 +1,7 @@
 import { describe, expect, it, vi, beforeEach, afterEach } from 'vitest';
 import request from 'supertest';
 import express from 'express';
-import { createHmac } from 'node:crypto';
+import { createHash, createHmac } from 'node:crypto';
 import { createApp } from '../../app.js';
 import * as authService from './auth.service.js';
 import * as authRepository from './auth.repository.js';
@@ -46,6 +46,11 @@ const TEST_ROLE = 'house_seeker';
 let createdUserId: string | null = null;
 let emailVerificationToken: string | null = null;
 let phoneOtp: string | null = null;
+
+async function deleteTestUsers(): Promise<void> {
+  await pool.query('DELETE FROM tenancy_participants');
+  await pool.query('DELETE FROM users');
+}
 
 async function createVerifiedEmailUser(email: string): Promise<{ id: string; identityId: string }> {
   const registration = await request(app)
@@ -93,6 +98,28 @@ async function enableTestTotp(userId: string): Promise<void> {
   );
 }
 
+async function authenticateGoogleLinkUser(email: string): Promise<string> {
+  const user = await authRepository.findUserByEmail(email);
+  expect(user).toBeDefined();
+  await enableTestTotp(user!.id);
+  const login = await request(app)
+    .post('/api/v1/auth/login/email')
+    .send({ email, password: TEST_PASSWORD });
+  expect(login.body.data.challengeId).toBeDefined();
+  const { generate } = await import('otplib');
+  const totpCode = await generate({
+    secret: 'JBSWY3DPEHPK3PXPJBSWY3DPEHPK3PXP',
+    period: 30,
+    digits: 6,
+    algorithm: 'sha1',
+  });
+  const verification = await request(app)
+    .post('/api/v1/auth/mfa/verify')
+    .send({ challengeId: login.body.data.challengeId, totpCode });
+  expect(verification.status).toBe(200);
+  return verification.headers['x-access-token'] || verification.body.data.accessToken;
+}
+
 function hashLoginOtp(otp: string): string {
   return createHmac('sha256', loadEnv().COOKIE_SECRET).update(otp).digest('hex');
 }
@@ -104,7 +131,7 @@ describe('Auth Registration', () => {
     await pool.query('DELETE FROM user_roles');
     await pool.query('DELETE FROM user_login_identities');
     await pool.query('DELETE FROM google_identities');
-    await pool.query('DELETE FROM users');
+    await deleteTestUsers();
   });
 
   describe('POST /api/auth/register/email', () => {
@@ -375,7 +402,7 @@ describe('Email Verification', () => {
     await pool.query('DELETE FROM phone_verification_tokens');
     await pool.query('DELETE FROM user_roles');
     await pool.query('DELETE FROM user_login_identities');
-    await pool.query('DELETE FROM users');
+    await deleteTestUsers();
   });
 
   describe('POST /api/auth/verify-email/request', () => {
@@ -435,7 +462,7 @@ describe('Phone Verification', () => {
     await pool.query('DELETE FROM phone_verification_tokens');
     await pool.query('DELETE FROM user_roles');
     await pool.query('DELETE FROM user_login_identities');
-    await pool.query('DELETE FROM users');
+    await deleteTestUsers();
   });
 
   describe('POST /api/auth/verify-phone/request', () => {
@@ -472,6 +499,43 @@ describe('Phone Verification', () => {
   });
 
   describe('POST /api/auth/verify-phone/confirm', () => {
+    it('authenticates a new account after phone verification through the MFA handoff', async () => {
+      const phone = `+2547${String(Date.now()).slice(-8)}`;
+      const registration = await request(app)
+        .post('/api/auth/register/phone')
+        .send({
+          firstName: TEST_FIRST_NAME,
+          lastName: TEST_LAST_NAME,
+          phone,
+          password: TEST_PASSWORD,
+          role: TEST_ROLE,
+          termsAccepted: true,
+        });
+      expect(registration.status).toBe(201);
+
+      const identity = await authRepository.findLoginIdentity('phone', phone);
+      const user = await authRepository.findUserByPhone(phone);
+      expect(identity).toBeDefined();
+      expect(user).toBeDefined();
+
+      const otp = '410527';
+      await authRepository.createPhoneVerificationToken(
+        user!.id,
+        identity!.id,
+        createHash('sha256').update(otp).digest('hex'),
+        new Date(Date.now() + 60_000),
+      );
+
+      const response = await request(app)
+        .post('/api/auth/verify-phone/confirm')
+        .send({ phone, otp });
+
+      expect(response.status).toBe(200);
+      expect(response.body.data.authenticationStatus).toBe('mfa_enrollment_required');
+      expect(response.body.data.enrollmentToken).toBeDefined();
+      expect(response.headers['set-cookie']).toBeUndefined();
+    });
+
     it('should reject invalid OTP', async () => {
       const response = await request(app)
         .post('/api/auth/verify-phone/confirm')
@@ -499,7 +563,7 @@ describe('Login', () => {
     await pool.query('DELETE FROM phone_verification_tokens');
     await pool.query('DELETE FROM user_roles');
     await pool.query('DELETE FROM user_login_identities');
-    await pool.query('DELETE FROM users');
+    await deleteTestUsers();
     await pool.query('DELETE FROM auth_sessions');
   });
 
@@ -623,7 +687,7 @@ describe('Google OAuth', () => {
     await pool.query('DELETE FROM user_roles');
     await pool.query('DELETE FROM user_login_identities');
     await pool.query('DELETE FROM google_identities');
-    await pool.query('DELETE FROM users');
+    await deleteTestUsers();
   });
 
   describe('GET /api/auth/google', () => {
@@ -649,6 +713,19 @@ describe('Google OAuth', () => {
     const user = await authRepository.findUserByEmail(email);
     expect(user?.account_status).toBe('active');
     expect(user?.email_verified).toBe(true);
+    const created = await authRepository.findUserWithRolesById(user!.id);
+    expect(created?.roles).toContain(TEST_ROLE);
+  });
+
+  it('does not register or link Google by matching an existing account email', async () => {
+    const email = `google-collision-${Date.now()}@example.com`;
+    const existing = await createVerifiedEmailUser(email);
+    const response = await request(app)
+      .post('/api/v1/auth/register/google')
+      .send({ idToken: `test:collision-subject-${Date.now()}:verified:${email}` });
+
+    expect(response.status).toBe(409);
+    expect(await authRepository.findGoogleIdentityByUserId(existing.id)).toBeUndefined();
   });
 
   it('activates an existing pending Google account after verified Google sign-in', async () => {
@@ -697,6 +774,50 @@ describe('Google OAuth', () => {
 
       expect(response.status).toBe(401);
       expect(response.body.success).toBe(false);
+    });
+
+    it('links only after an authenticated MFA session and preserves the user role', async () => {
+      const email = `google-link-${Date.now()}@example.com`;
+      const user = await createVerifiedEmailUser(email);
+      const accessToken = await authenticateGoogleLinkUser(email);
+
+      const response = await request(app)
+        .post('/api/v1/auth/google/link')
+        .set('Authorization', `Bearer ${accessToken}`)
+        .send({ idToken: `test:link-subject-${Date.now()}:verified:${email}` });
+
+      expect(response.status).toBe(200);
+      expect(await authRepository.findGoogleIdentityByUserId(user.id)).toMatchObject({
+        userId: user.id,
+        email,
+        emailVerified: true,
+      });
+      const roles = await authRepository.findUserWithRolesById(user.id);
+      expect(roles?.roles).toContain(TEST_ROLE);
+    });
+
+    it('rejects linking a Google subject already owned by another user', async () => {
+      const firstEmail = `google-owner-${Date.now()}@example.com`;
+      const secondEmail = `google-contender-${Date.now()}@example.com`;
+      const first = await createVerifiedEmailUser(firstEmail);
+      const second = await createVerifiedEmailUser(secondEmail);
+      const subject = `shared-subject-${Date.now()}`;
+      const firstToken = await authenticateGoogleLinkUser(firstEmail);
+      const initialLink = await request(app)
+        .post('/api/v1/auth/google/link')
+        .set('Authorization', `Bearer ${firstToken}`)
+        .send({ idToken: `test:${subject}:verified:${firstEmail}` });
+      expect(initialLink.status).toBe(200);
+
+      const secondToken = await authenticateGoogleLinkUser(secondEmail);
+      const duplicateLink = await request(app)
+        .post('/api/v1/auth/google/link')
+        .set('Authorization', `Bearer ${secondToken}`)
+        .send({ idToken: `test:${subject}:verified:${secondEmail}` });
+
+      expect(duplicateLink.status).toBe(409);
+      expect((await authRepository.findGoogleIdentityBySubject(subject))?.userId).toBe(first.id);
+      expect(await authRepository.findGoogleIdentityByUserId(second.id)).toBeUndefined();
     });
   });
 
@@ -818,7 +939,7 @@ describe('Password Reset', () => {
     await pool.query('DELETE FROM password_reset_tokens');
     await pool.query('DELETE FROM user_roles');
     await pool.query('DELETE FROM user_login_identities');
-    await pool.query('DELETE FROM users');
+    await deleteTestUsers();
   });
 
   describe('POST /api/auth/forgot-password', () => {
@@ -906,7 +1027,7 @@ describe('Session Management', () => {
     await pool.query('DELETE FROM phone_verification_tokens');
     await pool.query('DELETE FROM user_roles');
     await pool.query('DELETE FROM user_login_identities');
-    await pool.query('DELETE FROM users');
+    await deleteTestUsers();
   });
 
   describe('GET /api/auth/me', () => {
@@ -988,10 +1109,10 @@ describe('Role Assignment', () => {
   beforeEach(async () => {
     await pool.query('DELETE FROM user_roles');
     await pool.query('DELETE FROM user_login_identities');
-    await pool.query('DELETE FROM users');
+    await deleteTestUsers();
   });
 
-  it('should assign requested role on registration', async () => {
+  it('maps legacy provider role input to account type without granting its role', async () => {
     const response = await request(app)
       .post('/api/auth/register/email')
       .send({
@@ -1004,7 +1125,14 @@ describe('Role Assignment', () => {
       });
 
     expect(response.status).toBe(201);
-    expect(response.body.data.user.roles).toContain('landlord');
+    expect(response.body.data.user.registrationType).toBe('service_provider');
+    expect(response.body.data.user.roles).toContain('house_seeker');
+    expect(response.body.data.user.roles).not.toContain('landlord');
+    const assigned = await pool.query(
+      `SELECT 1 FROM role_assignments WHERE user_id = $1 AND role_id = 'landlord' AND revoked_at IS NULL`,
+      [response.body.data.user.id],
+    );
+    expect(assigned.rowCount).toBe(0);
   });
 
   it('should not allow admin role on public registration', async () => {
@@ -1034,7 +1162,7 @@ describe('Authentication hardening', () => {
     await pool.query('DELETE FROM user_roles');
     await pool.query('DELETE FROM user_login_identities');
     await pool.query('DELETE FROM google_identities');
-    await pool.query('DELETE FROM users');
+    await deleteTestUsers();
   });
 
   afterEach(() => {
@@ -1259,6 +1387,28 @@ describe('Authentication hardening', () => {
     expect(otpRows.rows[0]!.otp_hash).not.toContain('000000');
   });
 
+  it('does not report email OTP delivery success when the provider rejects it', async () => {
+    const email = `email-failure-${Date.now()}@example.com`;
+    const user = await createVerifiedEmailUser(email);
+    vi.stubEnv('EMAIL_PROVIDER', 'sendgrid');
+    vi.stubEnv('SENDGRID_API_KEY', 'test-key');
+    vi.stubGlobal('fetch', vi.fn(async () => new Response('secret provider body OTP=123456', { status: 500 })));
+
+    const response = await request(app)
+      .post('/api/v1/auth/login/email-otp/request')
+      .send({ email });
+
+    expect(response.status).toBe(503);
+    expect(response.body.success).toBe(false);
+    expect(response.body.message).toBe('Internal server error');
+    expect(response.body.message).not.toContain('secret provider body');
+    const rows = await pool.query<{ consumed_at: Date | null }>(
+      'SELECT consumed_at FROM email_login_otp WHERE user_id = $1 ORDER BY created_at DESC LIMIT 1',
+      [user.id],
+    );
+    expect(rows.rows[0]?.consumed_at).not.toBeNull();
+  });
+
   it('requires a linked Google subject and does not auto-link by matching email', async () => {
     const email = `google-${Date.now()}@example.com`;
     await createVerifiedEmailUser(email);
@@ -1383,7 +1533,7 @@ describe('Authentication hardening', () => {
     const smsFetch = vi.fn(async (_url: string | URL | Request, init?: RequestInit) => {
       const body = new URLSearchParams(String(init?.body));
       expect(body.get('Body')).toMatch(/verification code is: \d{6}/);
-      return new Response(null, { status: 201 });
+      return Response.json({ sid: 'SM-test-message-id' }, { status: 201 });
     });
     vi.stubEnv('SMS_PROVIDER', 'twilio');
     vi.stubEnv('TWILIO_ACCOUNT_SID', 'test-account');
@@ -1406,6 +1556,42 @@ describe('Authentication hardening', () => {
     expect(throttled.status).toBe(200);
     expect(absent.body.message).toBe(requested.body.message);
     expect(smsFetch).toHaveBeenCalledTimes(1);
+  });
+
+  it('does not report phone OTP delivery success when the SMS provider rejects it', async () => {
+    const phone = `+2547${String(Date.now()).slice(-8)}`;
+    const registration = await request(app).post('/api/auth/register/phone').send({
+      firstName: TEST_FIRST_NAME,
+      lastName: TEST_LAST_NAME,
+      phone,
+      password: TEST_PASSWORD,
+      role: TEST_ROLE,
+      termsAccepted: true,
+    });
+    expect(registration.status).toBe(201);
+    const user = await authRepository.findUserByPhone(phone);
+    const identity = await authRepository.findLoginIdentity('phone', phone);
+    await authRepository.updateLoginIdentityVerified(identity!.id);
+    await authRepository.updateUserPhoneVerified(user!.id, true);
+
+    vi.stubEnv('SMS_PROVIDER', 'twilio');
+    vi.stubEnv('TWILIO_ACCOUNT_SID', 'test-account');
+    vi.stubEnv('TWILIO_AUTH_TOKEN', 'test-auth-token');
+    vi.stubEnv('TWILIO_FROM_NUMBER', '+15005550006');
+    vi.stubGlobal('fetch', vi.fn(async () => new Response('private provider response OTP=123456', { status: 400 })));
+
+    const response = await request(app)
+      .post('/api/v1/auth/login/phone-otp/request')
+      .send({ phone });
+
+    expect(response.status).toBe(503);
+    expect(response.body.success).toBe(false);
+    expect(response.body.message).toBe('Internal server error');
+    const rows = await pool.query<{ consumed_at: Date | null }>(
+      'SELECT consumed_at FROM phone_login_otp WHERE user_id = $1 ORDER BY created_at DESC LIMIT 1',
+      [user!.id],
+    );
+    expect(rows.rows[0]?.consumed_at).not.toBeNull();
   });
 
   it('enforces Redis-backed rate limits across requests', async () => {
@@ -1433,7 +1619,7 @@ describe('Concurrent Registration', () => {
   beforeEach(async () => {
     await pool.query('DELETE FROM user_roles');
     await pool.query('DELETE FROM user_login_identities');
-    await pool.query('DELETE FROM users');
+    await deleteTestUsers();
   });
 
   it('should handle concurrent email registration attempts', async () => {
@@ -1482,7 +1668,7 @@ describe('OTP Rate Limiting', () => {
     await pool.query('DELETE FROM phone_verification_tokens');
     await pool.query('DELETE FROM user_roles');
     await pool.query('DELETE FROM user_login_identities');
-    await pool.query('DELETE FROM users');
+    await deleteTestUsers();
   });
 
   it('should limit OTP requests per phone number', async () => {

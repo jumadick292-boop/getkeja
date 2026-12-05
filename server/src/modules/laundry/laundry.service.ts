@@ -111,7 +111,7 @@ export async function createOrderFromQuotation(
     throw new ForbiddenError('You may not create an order for this quotation');
   }
   const existing = await repo.findOrderByRequestId(requestId);
-  if (existing) throw new ConflictError('A laundry order already exists for this request');
+  if (existing) return (await repo.getOrderDetail(existing.id))!;
 
   const requestRow = await pool.query<{ details: Record<string, unknown>; customer_user_id: string }>(
     `SELECT details, customer_user_id AS "customer_user_id" FROM service_requests WHERE id = $1`,
@@ -119,6 +119,27 @@ export async function createOrderFromQuotation(
   );
   if (!requestRow.rows[0]) throw new NotFoundError('Service request not found');
   const requestDetails = requestRow.rows[0].details ?? {};
+
+  let collectionAddress = input.collection?.address ?? null;
+  let returnAddress = input.returnLocation?.address ?? null;
+  if (input.collection?.locationId) {
+    const location = await pool.query<{ formattedAddress: string | null }>(
+      `SELECT formatted_address AS "formattedAddress" FROM saved_locations
+        WHERE id = $1 AND user_id = $2`,
+      [input.collection.locationId, requestRow.rows[0].customer_user_id],
+    );
+    if (!location.rows[0]) throw new ForbiddenError('The collection location is not owned by this customer');
+    collectionAddress = location.rows[0].formattedAddress ?? collectionAddress;
+  }
+  if (input.returnLocation?.locationId) {
+    const location = await pool.query<{ formattedAddress: string | null }>(
+      `SELECT formatted_address AS "formattedAddress" FROM saved_locations
+        WHERE id = $1 AND user_id = $2`,
+      [input.returnLocation.locationId, requestRow.rows[0].customer_user_id],
+    );
+    if (!location.rows[0]) throw new ForbiddenError('The return location is not owned by this customer');
+    returnAddress = location.rows[0].formattedAddress ?? returnAddress;
+  }
 
   const scope: LaundryOrderScope = {
     services: input.scope?.services ?? [],
@@ -131,6 +152,9 @@ export async function createOrderFromQuotation(
   };
 
   const orderId = await transaction(async (client) => {
+    await client.query(`SELECT id FROM service_requests WHERE id = $1 FOR UPDATE`, [requestId]);
+    const duplicate = await repo.findOrderByRequestId(requestId);
+    if (duplicate) return duplicate.id;
     const created = await repo.insertOrder(client, {
       serviceRequestId: requestId,
       quotationId: accepted.id,
@@ -140,9 +164,9 @@ export async function createOrderFromQuotation(
       providerOrganisationId: context.activeOrganizationId,
       fulfilmentMode: input.fulfilmentMode,
       collectionLocationId: input.collection?.locationId ?? null,
-      collectionAddress: input.collection?.address ?? null,
+      collectionAddress,
       returnLocationId: input.returnLocation?.locationId ?? null,
-      returnAddress: input.returnLocation?.address ?? null,
+      returnAddress,
       propertyId: input.propertyId ?? null,
       unitId: input.unitId ?? null,
       tenancyId: input.tenancyId ?? null,
@@ -200,13 +224,13 @@ export async function getCustomerOrder(userId: string, orderId: string): Promise
   return (await repo.getOrderDetail(orderId))!;
 }
 
-export async function cancelOrder(userId: string, orderId: string, reason: string): Promise<LaundryOrderDetail> {
+export async function cancelOrder(userId: string, orderId: string, reason: string, organizationId?: string | null): Promise<LaundryOrderDetail> {
   const order = await repo.findOrderById(orderId);
   if (!order) throw new NotFoundError('Laundry order not found');
   const actor = actorFor(userId, order);
   if (actor === 'provider') {
-    const context = await loadProviderContext(userId);
-    await assertProviderAccess(context, order);
+    const context = await loadProviderContext(userId, organizationId);
+    await assertProviderAccess(context, order, 'provider.laundry.update_progress');
   }
   assertLaundryTransition(order.status, 'cancelled', actor);
   await transaction(async (client) => {
@@ -306,7 +330,8 @@ export async function resolveInspection(userId: string, orderId: string, inspect
   if (!inspection.requiresCustomerApproval) throw new ConflictError('Inspection does not require approval');
   if (inspection.approvalStatus !== 'pending') throw new ConflictError('Inspection already decided');
   await transaction(async (client) => {
-    await repo.resolveInspection(client, inspectionId, decision, userId);
+    const resolved = await repo.resolveInspection(client, inspectionId, decision, userId);
+    if (!resolved) throw new ConflictError('Inspection already decided');
     await repo.insertHistory(client, { orderId, action: `inspection_${decision}`, changedBy: userId, metadata: { inspectionId, notes: notes ?? null } });
   });
   return (await repo.getOrderDetail(orderId))!;
@@ -554,11 +579,24 @@ export async function scheduleHandover(userId: string, orderId: string, input: S
   const order = await repo.findOrderById(orderId);
   if (!order) throw new NotFoundError('Laundry order not found');
   await assertProviderAccess(context, order, 'provider.laundry.manage_schedule');
+  let handoverAddress = input.location?.address ?? null;
+  if (input.location?.locationId) {
+    const location = await pool.query<{ formattedAddress: string | null }>(
+      `SELECT formatted_address AS "formattedAddress"
+         FROM saved_locations
+        WHERE id = $1 AND user_id = $2`,
+      [input.location.locationId, order.customerUserId],
+    );
+    if (!location.rows[0]) {
+      throw new ForbiddenError('The handover location is not owned by this customer');
+    }
+    handoverAddress = location.rows[0].formattedAddress ?? handoverAddress;
+  }
   await transaction(async (client) => {
     const created = await repo.insertHandover(client, orderId, {
       kind: input.kind,
       locationId: input.location?.locationId ?? null,
-      address: input.location?.address ?? null,
+      address: handoverAddress,
       scheduledAt: input.scheduledAt ?? null,
       windowStart: input.windowStart ?? null,
       windowEnd: input.windowEnd ?? null,
@@ -639,7 +677,8 @@ export async function decideAmendment(userId: string, orderId: string, amendment
   if (!amendment) throw new NotFoundError('Amendment not found');
   if (amendment.status !== 'pending') throw new ConflictError('Amendment already decided');
   await transaction(async (client) => {
-    await repo.resolveAmendment(client, amendmentId, accept, userId);
+    const resolved = await repo.resolveAmendment(client, amendmentId, accept, userId);
+    if (!resolved) throw new ConflictError('Amendment already decided');
     if (accept) {
       // Apply the additional cost to the order total (quotation itself immutable).
       await client.query(`UPDATE laundry_orders SET agreed_price = agreed_price + $2 WHERE id = $1`, [orderId, amendment.additionalCost]);

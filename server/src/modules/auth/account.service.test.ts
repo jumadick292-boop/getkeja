@@ -10,11 +10,15 @@ const mocks = vi.hoisted(() => ({
   poolConnect: vi.fn(),
   poolQuery: vi.fn(),
   findUser: vi.fn(),
+  findUserById: vi.fn(),
   findIdentities: vi.fn(),
   updatePasswords: vi.fn(),
   createSecurityEvent: vi.fn(),
   revokeSessions: vi.fn(),
   hasPlatformRole: vi.fn(),
+  hasActiveGlobalPlatformAdminAssignment: vi.fn(),
+  lockPlatformAdminAssignments: vi.fn(),
+  countActivePlatformAdministrators: vi.fn(),
 }));
 
 vi.mock('../../db/pool.js', () => ({
@@ -25,10 +29,14 @@ vi.mock('../../db/pool.js', () => ({
 }));
 
 vi.mock('./auth.repository.js', () => ({
+  findUserById: mocks.findUserById,
   findUserWithRolesById: mocks.findUser,
   findLoginIdentitiesByUserId: mocks.findIdentities,
   updateAllPasswordHashes: mocks.updatePasswords,
   createSecurityEvent: mocks.createSecurityEvent,
+  hasActiveGlobalPlatformAdminAssignment: mocks.hasActiveGlobalPlatformAdminAssignment,
+  lockPlatformAdminAssignments: mocks.lockPlatformAdminAssignments,
+  countActivePlatformAdministrators: mocks.countActivePlatformAdministrators,
 }));
 
 vi.mock('./session.service.js', () => ({
@@ -47,6 +55,7 @@ import {
   updatePrivacyPreferences,
   updateAccountPreferences,
   updateUserStatus,
+  getUserForAdmin,
 } from './account.service.js';
 
 function makeUser(overrides: Partial<AuthUser> = {}): AuthUser {
@@ -79,16 +88,61 @@ describe('account administration', () => {
   beforeEach(() => {
     vi.clearAllMocks();
     mocks.poolQuery.mockReset();
-    mocks.clientQuery.mockResolvedValue({ rowCount: 1, rows: [] });
+    mocks.clientQuery.mockImplementation(async (sql: string) => {
+      if (sql.includes('SELECT account_status, email_verified, phone_verified')) {
+        return {
+          rowCount: 1,
+          rows: [{
+            account_status: 'active',
+            email_verified: true,
+            phone_verified: false,
+          }],
+        };
+      }
+      return { rowCount: 1, rows: [] };
+    });
     mocks.poolConnect.mockResolvedValue({
       query: mocks.clientQuery,
       release: mocks.clientRelease,
     });
     mocks.findUser.mockResolvedValue(makeUser());
+    mocks.findUserById.mockResolvedValue(makeUser());
     mocks.hasPlatformRole.mockResolvedValue(false);
+    mocks.hasActiveGlobalPlatformAdminAssignment.mockResolvedValue(false);
+    mocks.countActivePlatformAdministrators.mockResolvedValue(1);
     mocks.revokeSessions.mockResolvedValue(1);
     mocks.updatePasswords.mockResolvedValue(undefined);
     mocks.createSecurityEvent.mockResolvedValue(undefined);
+  });
+
+  it('does not expose login identifiers in the Admin user response', async () => {
+    mocks.findUser.mockResolvedValue(
+      makeUser({
+        id: 'target-user',
+        email: 'target@example.com',
+        roles: ['house_seeker'],
+      }),
+    );
+    mocks.findIdentities.mockResolvedValue([
+      {
+        provider: 'email',
+        identifier: 'target@example.com',
+        verifiedAt: new Date('2026-01-01T00:00:00.000Z'),
+      },
+      {
+        provider: 'phone',
+        identifier: '+254700000000',
+        verifiedAt: new Date('2026-01-01T00:00:00.000Z'),
+      },
+    ]);
+
+    const result = await getUserForAdmin('target-user');
+
+    expect(result.loginMethods).toEqual([
+      { provider: 'email', verified: true },
+      { provider: 'phone', verified: true },
+    ]);
+    expect(JSON.stringify(result)).not.toContain('+254700000000');
   });
 
   it('suspends a user, writes an audit event, and revokes their sessions', async () => {
@@ -102,7 +156,11 @@ describe('account administration', () => {
     expect(result).toEqual({ accountStatus: 'suspended' });
     expect(mocks.clientQuery).toHaveBeenCalledWith(
       expect.stringContaining('UPDATE users'),
-      ['target-user', 'suspended', false, true, false, false],
+      ['target-user', 'suspended', false, true, false, false, 'active'],
+    );
+    expect(mocks.clientQuery).toHaveBeenCalledWith(
+      expect.stringContaining('FOR UPDATE'),
+      ['target-user'],
     );
     expect(mocks.clientQuery).toHaveBeenCalledWith(
       expect.stringContaining('INSERT INTO security_events'),
@@ -145,6 +203,30 @@ describe('account administration', () => {
     expect(mocks.poolConnect).not.toHaveBeenCalled();
   });
 
+  it('prevents suspending the final active Platform Administrator', async () => {
+    mocks.findUser.mockResolvedValue(makeUser({ roles: ['super_admin'] }));
+    mocks.hasPlatformRole.mockResolvedValue(true);
+    mocks.hasActiveGlobalPlatformAdminAssignment.mockResolvedValue(true);
+    mocks.countActivePlatformAdministrators.mockResolvedValue(0);
+
+    await expect(
+      updateUserStatus(
+        { id: 'admin-user' },
+        'target-user',
+        'suspend',
+        'Policy review',
+      ),
+    ).rejects.toThrow('Cannot deactivate the final active Platform Administrator');
+
+    expect(mocks.lockPlatformAdminAssignments).toHaveBeenCalled();
+    expect(mocks.clientQuery).toHaveBeenCalledWith('ROLLBACK');
+    expect(
+      mocks.clientQuery.mock.calls.some(([sql]) =>
+        String(sql).includes('UPDATE users'),
+      ),
+    ).toBe(false);
+  });
+
   it('does not reinstate a user who is not suspended', async () => {
     await expect(
       updateUserStatus(
@@ -154,6 +236,38 @@ describe('account administration', () => {
         'Review completed',
       ),
     ).rejects.toThrow('User is not suspended');
+  });
+
+  it('rejects a stale action using the account status read under the row lock', async () => {
+    mocks.clientQuery.mockImplementation(async (sql: string) => {
+      if (sql.includes('SELECT account_status, email_verified, phone_verified')) {
+        return {
+          rowCount: 1,
+          rows: [{
+            account_status: 'suspended',
+            email_verified: true,
+            phone_verified: false,
+          }],
+        };
+      }
+      return { rowCount: 1, rows: [] };
+    });
+
+    await expect(
+      updateUserStatus(
+        { id: 'admin-user' },
+        'target-user',
+        'suspend',
+        'Policy review',
+      ),
+    ).rejects.toThrow('Only active or pending accounts can be suspended');
+
+    expect(mocks.clientQuery).toHaveBeenCalledWith('ROLLBACK');
+    expect(
+      mocks.clientQuery.mock.calls.some(([sql]) =>
+        String(sql).includes('UPDATE users'),
+      ),
+    ).toBe(false);
   });
 
   it('changes the password only after verifying the current password', async () => {

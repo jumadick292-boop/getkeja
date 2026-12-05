@@ -10,6 +10,8 @@ import '../../../../core/errors/app_exceptions.dart';
 import '../../../../core/validators/validators.dart';
 import '../state/auth_state.dart';
 import '../state/auth_navigation.dart';
+import '../state/google_sign_in_policy.dart';
+import '../../../../l10n/generated/app_localizations.dart';
 
 class SignInPage extends ConsumerStatefulWidget {
   const SignInPage({this.initialEmail, this.initialPhone, super.key});
@@ -461,12 +463,13 @@ class _SignInPageState extends ConsumerState<SignInPage> {
       navigateForAuthState(context, ref.read(authNotifierProvider));
     } on AppException catch (error) {
       if (!mounted) return;
+      final l10n = AppLocalizations.of(context)!;
       ScaffoldMessenger.of(context).showSnackBar(
         SnackBar(
           content: Text(
             error.code == 'INVALID_CREDENTIALS'
                 ? 'No linked Google sign-in was found. If you already use email and password for GetKeja, sign in that way first, then link Google under Account > Password & login. Otherwise, create an account with Google.'
-                : error.message,
+                : localizeGoogleSignInError(l10n, error),
           ),
         ),
       );

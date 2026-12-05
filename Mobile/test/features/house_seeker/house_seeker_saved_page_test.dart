@@ -10,7 +10,6 @@ import 'package:get_keja_mobile/features/house_seeker/domain/entities/house_seek
 import 'package:get_keja_mobile/features/house_seeker/domain/repositories/house_seeker_repository.dart';
 import 'package:get_keja_mobile/features/house_seeker/presentation/pages/house_seeker_saved_page.dart';
 import 'package:get_keja_mobile/features/house_seeker/presentation/state/house_seeker_state.dart';
-import 'package:get_keja_mobile/l10n/generated/app_localizations.dart';
 
 import 'house_seeker_saved_test_utils.dart';
 

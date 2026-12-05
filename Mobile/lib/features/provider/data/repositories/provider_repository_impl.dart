@@ -30,7 +30,10 @@ class ProviderRepositoryImpl implements ProviderRepository {
     } on AppException {
       rethrow;
     } catch (error) {
-      throw ServerException(message: 'Failed to load profiles.', originalError: error);
+      throw ServerException(
+        message: 'Failed to load profiles.',
+        originalError: error,
+      );
     }
   }
 
@@ -41,9 +44,26 @@ class ProviderRepositoryImpl implements ProviderRepository {
     } on AppException {
       rethrow;
     } catch (error) {
-      throw ServerException(message: 'Failed to create profile.', originalError: error);
+      throw ServerException(
+        message: 'Failed to create profile.',
+        originalError: error,
+      );
     }
   }
+
+  @override
+  Future<Map<String, dynamic>> getProfile(String profileId) async =>
+      _remote.getProfile(profileId);
+
+  @override
+  Future<Map<String, dynamic>> updateProfile(
+    String profileId,
+    Map<String, dynamic> body,
+  ) async => _remote.updateProfile(profileId, body);
+
+  @override
+  Future<Map<String, dynamic>> submitProfile(String profileId) async =>
+      _remote.submitProfile(profileId);
 
   @override
   Future<List<Map<String, dynamic>>> listOrganizations() async {
@@ -52,18 +72,26 @@ class ProviderRepositoryImpl implements ProviderRepository {
     } on AppException {
       rethrow;
     } catch (error) {
-      throw ServerException(message: 'Failed to load organizations.', originalError: error);
+      throw ServerException(
+        message: 'Failed to load organizations.',
+        originalError: error,
+      );
     }
   }
 
   @override
-  Future<Map<String, dynamic>> createOrganization(Map<String, dynamic> body) async {
+  Future<Map<String, dynamic>> createOrganization(
+    Map<String, dynamic> body,
+  ) async {
     try {
       return await _remote.createOrganization(body);
     } on AppException {
       rethrow;
     } catch (error) {
-      throw ServerException(message: 'Failed to create organization.', originalError: error);
+      throw ServerException(
+        message: 'Failed to create organization.',
+        originalError: error,
+      );
     }
   }
 
@@ -74,7 +102,10 @@ class ProviderRepositoryImpl implements ProviderRepository {
     } on AppException {
       rethrow;
     } catch (error) {
-      throw ServerException(message: 'Failed to load staff.', originalError: error);
+      throw ServerException(
+        message: 'Failed to load staff.',
+        originalError: error,
+      );
     }
   }
 
@@ -88,7 +119,10 @@ class ProviderRepositoryImpl implements ProviderRepository {
     } on AppException {
       rethrow;
     } catch (error) {
-      throw ServerException(message: 'Failed to invite staff.', originalError: error);
+      throw ServerException(
+        message: 'Failed to invite staff.',
+        originalError: error,
+      );
     }
   }
 
@@ -99,7 +133,26 @@ class ProviderRepositoryImpl implements ProviderRepository {
     } on AppException {
       rethrow;
     } catch (error) {
-      throw ServerException(message: 'Failed to load catalogue.', originalError: error);
+      throw ServerException(
+        message: 'Failed to load catalogue.',
+        originalError: error,
+      );
+    }
+  }
+
+  @override
+  Future<Map<String, dynamic>> getEligibleCatalogue({
+    String? organizationId,
+  }) async {
+    try {
+      return await _remote.getEligibleCatalogue(organizationId: organizationId);
+    } on AppException {
+      rethrow;
+    } catch (error) {
+      throw ServerException(
+        message: 'Failed to load eligible catalogue.',
+        originalError: error,
+      );
     }
   }
 
@@ -118,7 +171,10 @@ class ProviderRepositoryImpl implements ProviderRepository {
     } on AppException {
       rethrow;
     } catch (error) {
-      throw ServerException(message: 'Failed to load services.', originalError: error);
+      throw ServerException(
+        message: 'Failed to load services.',
+        originalError: error,
+      );
     }
   }
 
@@ -129,7 +185,10 @@ class ProviderRepositoryImpl implements ProviderRepository {
     } on AppException {
       rethrow;
     } catch (error) {
-      throw ServerException(message: 'Failed to create service.', originalError: error);
+      throw ServerException(
+        message: 'Failed to create service.',
+        originalError: error,
+      );
     }
   }
 
@@ -140,7 +199,10 @@ class ProviderRepositoryImpl implements ProviderRepository {
     } on AppException {
       rethrow;
     } catch (error) {
-      throw ServerException(message: 'Failed to load service.', originalError: error);
+      throw ServerException(
+        message: 'Failed to load service.',
+        originalError: error,
+      );
     }
   }
 
@@ -154,7 +216,10 @@ class ProviderRepositoryImpl implements ProviderRepository {
     } on AppException {
       rethrow;
     } catch (error) {
-      throw ServerException(message: 'Failed to update service.', originalError: error);
+      throw ServerException(
+        message: 'Failed to update service.',
+        originalError: error,
+      );
     }
   }
 
@@ -169,7 +234,10 @@ class ProviderRepositoryImpl implements ProviderRepository {
     } on AppException {
       rethrow;
     } catch (error) {
-      throw ServerException(message: 'Failed to change service status.', originalError: error);
+      throw ServerException(
+        message: 'Failed to change service status.',
+        originalError: error,
+      );
     }
   }
 
@@ -180,7 +248,10 @@ class ProviderRepositoryImpl implements ProviderRepository {
     } on AppException {
       rethrow;
     } catch (error) {
-      throw ServerException(message: 'Failed to load capabilities.', originalError: error);
+      throw ServerException(
+        message: 'Failed to load capabilities.',
+        originalError: error,
+      );
     }
   }
 
@@ -194,7 +265,10 @@ class ProviderRepositoryImpl implements ProviderRepository {
     } on AppException {
       rethrow;
     } catch (error) {
-      throw ServerException(message: 'Failed to update capabilities.', originalError: error);
+      throw ServerException(
+        message: 'Failed to update capabilities.',
+        originalError: error,
+      );
     }
   }
 
@@ -205,7 +279,10 @@ class ProviderRepositoryImpl implements ProviderRepository {
     } on AppException {
       rethrow;
     } catch (error) {
-      throw ServerException(message: 'Failed to load pricing.', originalError: error);
+      throw ServerException(
+        message: 'Failed to load pricing.',
+        originalError: error,
+      );
     }
   }
 
@@ -219,18 +296,26 @@ class ProviderRepositoryImpl implements ProviderRepository {
     } on AppException {
       rethrow;
     } catch (error) {
-      throw ServerException(message: 'Failed to update pricing.', originalError: error);
+      throw ServerException(
+        message: 'Failed to update pricing.',
+        originalError: error,
+      );
     }
   }
 
   @override
-  Future<List<Map<String, dynamic>>> listLocations({String? organizationId}) async {
+  Future<List<Map<String, dynamic>>> listLocations({
+    String? organizationId,
+  }) async {
     try {
       return await _remote.listLocations(organizationId: organizationId);
     } on AppException {
       rethrow;
     } catch (error) {
-      throw ServerException(message: 'Failed to load locations.', originalError: error);
+      throw ServerException(
+        message: 'Failed to load locations.',
+        originalError: error,
+      );
     }
   }
 
@@ -241,7 +326,10 @@ class ProviderRepositoryImpl implements ProviderRepository {
     } on AppException {
       rethrow;
     } catch (error) {
-      throw ServerException(message: 'Failed to create location.', originalError: error);
+      throw ServerException(
+        message: 'Failed to create location.',
+        originalError: error,
+      );
     }
   }
 
@@ -255,7 +343,10 @@ class ProviderRepositoryImpl implements ProviderRepository {
     } on AppException {
       rethrow;
     } catch (error) {
-      throw ServerException(message: 'Failed to update location.', originalError: error);
+      throw ServerException(
+        message: 'Failed to update location.',
+        originalError: error,
+      );
     }
   }
 
@@ -266,7 +357,10 @@ class ProviderRepositoryImpl implements ProviderRepository {
     } on AppException {
       rethrow;
     } catch (error) {
-      throw ServerException(message: 'Failed to delete location.', originalError: error);
+      throw ServerException(
+        message: 'Failed to delete location.',
+        originalError: error,
+      );
     }
   }
 
@@ -277,7 +371,10 @@ class ProviderRepositoryImpl implements ProviderRepository {
     } on AppException {
       rethrow;
     } catch (error) {
-      throw ServerException(message: 'Failed to set primary location.', originalError: error);
+      throw ServerException(
+        message: 'Failed to set primary location.',
+        originalError: error,
+      );
     }
   }
 
@@ -287,22 +384,33 @@ class ProviderRepositoryImpl implements ProviderRepository {
     String? offeringId,
   }) async {
     try {
-      return await _remote.listServiceAreas(profileId: profileId, offeringId: offeringId);
+      return await _remote.listServiceAreas(
+        profileId: profileId,
+        offeringId: offeringId,
+      );
     } on AppException {
       rethrow;
     } catch (error) {
-      throw ServerException(message: 'Failed to load service areas.', originalError: error);
+      throw ServerException(
+        message: 'Failed to load service areas.',
+        originalError: error,
+      );
     }
   }
 
   @override
-  Future<Map<String, dynamic>> createServiceArea(Map<String, dynamic> body) async {
+  Future<Map<String, dynamic>> createServiceArea(
+    Map<String, dynamic> body,
+  ) async {
     try {
       return await _remote.createServiceArea(body);
     } on AppException {
       rethrow;
     } catch (error) {
-      throw ServerException(message: 'Failed to create service area.', originalError: error);
+      throw ServerException(
+        message: 'Failed to create service area.',
+        originalError: error,
+      );
     }
   }
 
@@ -313,7 +421,10 @@ class ProviderRepositoryImpl implements ProviderRepository {
     } on AppException {
       rethrow;
     } catch (error) {
-      throw ServerException(message: 'Failed to delete service area.', originalError: error);
+      throw ServerException(
+        message: 'Failed to delete service area.',
+        originalError: error,
+      );
     }
   }
 
@@ -323,22 +434,33 @@ class ProviderRepositoryImpl implements ProviderRepository {
     String? offeringId,
   }) async {
     try {
-      return await _remote.getAvailability(profileId: profileId, offeringId: offeringId);
+      return await _remote.getAvailability(
+        profileId: profileId,
+        offeringId: offeringId,
+      );
     } on AppException {
       rethrow;
     } catch (error) {
-      throw ServerException(message: 'Failed to load availability.', originalError: error);
+      throw ServerException(
+        message: 'Failed to load availability.',
+        originalError: error,
+      );
     }
   }
 
   @override
-  Future<List<Map<String, dynamic>>> putAvailability(Map<String, dynamic> body) async {
+  Future<List<Map<String, dynamic>>> putAvailability(
+    Map<String, dynamic> body,
+  ) async {
     try {
       return await _remote.putAvailability(body);
     } on AppException {
       rethrow;
     } catch (error) {
-      throw ServerException(message: 'Failed to save availability.', originalError: error);
+      throw ServerException(
+        message: 'Failed to save availability.',
+        originalError: error,
+      );
     }
   }
 
@@ -352,18 +474,26 @@ class ProviderRepositoryImpl implements ProviderRepository {
     } on AppException {
       rethrow;
     } catch (error) {
-      throw ServerException(message: 'Failed to load exceptions.', originalError: error);
+      throw ServerException(
+        message: 'Failed to load exceptions.',
+        originalError: error,
+      );
     }
   }
 
   @override
-  Future<Map<String, dynamic>> createException(Map<String, dynamic> body) async {
+  Future<Map<String, dynamic>> createException(
+    Map<String, dynamic> body,
+  ) async {
     try {
       return await _remote.createException(body);
     } on AppException {
       rethrow;
     } catch (error) {
-      throw ServerException(message: 'Failed to create exception.', originalError: error);
+      throw ServerException(
+        message: 'Failed to create exception.',
+        originalError: error,
+      );
     }
   }
 
@@ -374,7 +504,10 @@ class ProviderRepositoryImpl implements ProviderRepository {
     } on AppException {
       rethrow;
     } catch (error) {
-      throw ServerException(message: 'Failed to delete exception.', originalError: error);
+      throw ServerException(
+        message: 'Failed to delete exception.',
+        originalError: error,
+      );
     }
   }
 }

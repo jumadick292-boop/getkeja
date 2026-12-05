@@ -17,7 +17,11 @@ class _FakeProviderPlatformDataSource extends ProviderPlatformRemoteDataSource {
   _FakeProviderPlatformDataSource() : super(Dio());
 
   static final Map<String, dynamic> _dashboard = <String, dynamic>{
-    'overview': <String, dynamic>{'active': 4, 'completed': 12, 'averageRating': 4.6},
+    'overview': <String, dynamic>{
+      'active': 4,
+      'completed': 12,
+      'averageRating': 4.6,
+    },
     'byDomain': <dynamic>[
       <String, dynamic>{'domain': 'moving', 'active': 2, 'completed': 5},
       <String, dynamic>{'domain': 'cleaning', 'active': 2, 'completed': 7},
@@ -37,55 +41,109 @@ class _FakeProviderPlatformDataSource extends ProviderPlatformRemoteDataSource {
   };
 
   @override
-  Future<Map<String, dynamic>> getDashboard({String? domain, String? categoryId, String? status, String? from, String? to, String? organizationId}) async => _dashboard;
+  Future<Map<String, dynamic>> getDashboard({
+    String? domain,
+    String? categoryId,
+    String? status,
+    String? from,
+    String? to,
+    String? organizationId,
+  }) async => _dashboard;
 
   @override
-  Future<List<Map<String, dynamic>>> getStaffWorkload({String? organizationId}) async => <Map<String, dynamic>>[
-        <String, dynamic>{'userId': 'u1', 'assignedJobs': 5, 'activeJobs': 2, 'completedJobs': 3},
-      ];
+  Future<List<Map<String, dynamic>>> getStaffWorkload({
+    String? organizationId,
+  }) async => <Map<String, dynamic>>[
+    <String, dynamic>{
+      'userId': 'u1',
+      'assignedJobs': 5,
+      'activeJobs': 2,
+      'completedJobs': 3,
+    },
+  ];
 
   @override
-  Future<List<Map<String, dynamic>>> getOperationalReport({String? domain, String? categoryId, String? from, String? to, String? organizationId}) async => <Map<String, dynamic>>[
-        <String, dynamic>{'period': '2026-11', 'jobsCreated': 10, 'jobsCompleted': 8, 'jobsCancelled': 1, 'quotations': 6, 'accepted': 5},
-      ];
+  Future<List<Map<String, dynamic>>> getOperationalReport({
+    String? domain,
+    String? categoryId,
+    String? from,
+    String? to,
+    String? organizationId,
+  }) async => <Map<String, dynamic>>[
+    <String, dynamic>{
+      'period': '2026-11',
+      'jobsCreated': 10,
+      'jobsCompleted': 8,
+      'jobsCancelled': 1,
+      'quotations': 6,
+      'accepted': 5,
+    },
+  ];
 
   @override
-  Future<List<Map<String, dynamic>>> getServicePerformance({String? organizationId}) async => <Map<String, dynamic>>[
-        <String, dynamic>{'domain': 'moving', 'categoryId': null, 'completed': 5, 'cancelled': 1, 'averageRating': 4.5},
-      ];
+  Future<List<Map<String, dynamic>>> getServicePerformance({
+    String? organizationId,
+  }) async => <Map<String, dynamic>>[
+    <String, dynamic>{
+      'domain': 'moving',
+      'categoryId': null,
+      'completed': 5,
+      'cancelled': 1,
+      'averageRating': 4.5,
+    },
+  ];
 
   @override
-  Future<List<Map<String, dynamic>>> listProviderReviews({String? organizationId}) async => <Map<String, dynamic>>[
-        <String, dynamic>{'id': 'r1', 'overallRating': 5, 'status': 'published', 'comment': 'Great job', 'response': ''},
-      ];
+  Future<List<Map<String, dynamic>>> listProviderReviews({
+    String? organizationId,
+  }) async => <Map<String, dynamic>>[
+    <String, dynamic>{
+      'id': 'r1',
+      'overallRating': 5,
+      'status': 'published',
+      'comment': 'Great job',
+      'response': '',
+    },
+  ];
 
   @override
-  Future<List<Map<String, dynamic>>> listMyReviews() async => <Map<String, dynamic>>[
+  Future<List<Map<String, dynamic>>> listMyReviews() async =>
+      <Map<String, dynamic>>[
         <String, dynamic>{'id': 'r1', 'overallRating': 4, 'comment': 'Good'},
       ];
 
   @override
-  Future<List<Map<String, dynamic>>> getComplaintReasons() async => <Map<String, dynamic>>[
+  Future<List<Map<String, dynamic>>> getComplaintReasons() async =>
+      <Map<String, dynamic>>[
         <String, dynamic>{'id': 'damaged_item', 'label': 'Damaged item'},
       ];
 
   @override
-  Future<List<Map<String, dynamic>>> listMyComplaints() async => <Map<String, dynamic>>[_complaint];
+  Future<List<Map<String, dynamic>>> listMyComplaints() async =>
+      <Map<String, dynamic>>[_complaint];
 
   @override
-  Future<List<Map<String, dynamic>>> listProviderComplaints({String? organizationId}) async => <Map<String, dynamic>>[_complaint];
+  Future<List<Map<String, dynamic>>> listProviderComplaints({
+    String? organizationId,
+  }) async => <Map<String, dynamic>>[_complaint];
 
   @override
-  Future<List<Map<String, dynamic>>> listAdminComplaints() async => <Map<String, dynamic>>[_complaint];
+  Future<List<Map<String, dynamic>>> listAdminComplaints() async =>
+      <Map<String, dynamic>>[_complaint];
 
   @override
-  Future<Map<String, dynamic>> getComplaint(String complaintId, {String? organizationId}) async => _complaint;
+  Future<Map<String, dynamic>> getComplaint(
+    String complaintId, {
+    String? organizationId,
+  }) async => _complaint;
 }
 
 Widget _app(Widget child) {
   return ProviderScope(
     overrides: [
-      providerPlatformRemoteDataSourceProvider.overrideWithValue(_FakeProviderPlatformDataSource()),
+      providerPlatformRemoteDataSourceProvider.overrideWithValue(
+        _FakeProviderPlatformDataSource(),
+      ),
     ],
     child: MaterialApp(
       locale: const Locale('en'),
@@ -108,23 +166,28 @@ void main() {
     expect(find.textContaining('cleaning'), findsWidgets);
   });
 
-  testWidgets('dashboard exposes setup, marketplace and operations entry points', (tester) async {
-    tester.view.physicalSize = const Size(2000, 4000);
-    tester.view.devicePixelRatio = 1.0;
-    addTearDown(tester.view.resetPhysicalSize);
-    addTearDown(tester.view.resetDevicePixelRatio);
-    await tester.pumpWidget(_app(const ProviderDashboardPage()));
-    await tester.pumpAndSettle();
-    expect(find.text('Provider setup'), findsOneWidget);
-    expect(find.text('Onboarding'), findsOneWidget);
-    expect(find.text('Service catalogue'), findsOneWidget);
-    expect(find.text('Marketplace'), findsOneWidget);
-    expect(find.text('Operations'), findsOneWidget);
-    expect(find.text('Moving'), findsOneWidget);
-    expect(find.text('Finishing'), findsOneWidget);
-  });
+  testWidgets(
+    'dashboard exposes setup, marketplace and operations entry points',
+    (tester) async {
+      tester.view.physicalSize = const Size(2000, 4000);
+      tester.view.devicePixelRatio = 1.0;
+      addTearDown(tester.view.resetPhysicalSize);
+      addTearDown(tester.view.resetDevicePixelRatio);
+      await tester.pumpWidget(_app(const ProviderDashboardPage()));
+      await tester.pumpAndSettle();
+      expect(find.text('Provider setup'), findsOneWidget);
+      expect(find.text('Onboarding'), findsOneWidget);
+      expect(find.text('Services'), findsWidgets);
+      expect(find.text('Marketplace'), findsOneWidget);
+      expect(find.text('Operations'), findsOneWidget);
+      expect(find.text('Moving'), findsOneWidget);
+      expect(find.text('Finishing'), findsOneWidget);
+    },
+  );
 
-  testWidgets('reports renders operational + performance sections', (tester) async {
+  testWidgets('reports renders operational + performance sections', (
+    tester,
+  ) async {
     tester.view.physicalSize = const Size(2000, 4000);
     tester.view.devicePixelRatio = 1.0;
     addTearDown(tester.view.resetPhysicalSize);
@@ -135,7 +198,9 @@ void main() {
     expect(find.textContaining('moving'), findsWidgets);
   });
 
-  testWidgets('provider reviews renders a review + respond action', (tester) async {
+  testWidgets('provider reviews renders a review + respond action', (
+    tester,
+  ) async {
     tester.view.physicalSize = const Size(2000, 4000);
     tester.view.devicePixelRatio = 1.0;
     addTearDown(tester.view.resetPhysicalSize);

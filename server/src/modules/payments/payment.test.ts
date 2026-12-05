@@ -2,8 +2,19 @@ import { describe, expect, it, beforeEach, afterEach } from 'vitest';
 import request from 'supertest';
 import { createApp } from '../../app.js';
 import { pool } from '../../db/pool.js';
+import { createMfaAuthenticatedAccount } from '../../test-fixtures/mfa-authenticated-account.js';
 
 const app = createApp({ nodeEnv: 'test' });
+const testFixtures = {
+  users: [] as string[],
+  properties: [] as string[],
+  invoices: [] as string[],
+  callbackIds: [] as string[],
+};
+
+function trackCallbackId(id: string): void {
+  if (!testFixtures.callbackIds.includes(id)) testFixtures.callbackIds.push(id);
+}
 
 // ---- Mock Safaricom Daraja fetch ----
 let stkCheckoutRequestId = '';
@@ -26,6 +37,7 @@ async function darajaFetch(url: string, init?: any): Promise<any> {
   // STK push initiation
   if (u.includes('/stkpush/v1/processrequest')) {
     stkCheckoutRequestId = `ws_CO_${Math.floor(Math.random() * 100000000)}`;
+    trackCallbackId(stkCheckoutRequestId);
     const stkBody = {
       MerchantRequestID: 'test_merchant_' + stkCheckoutRequestId,
       CheckoutRequestID: stkCheckoutRequestId,
@@ -78,31 +90,17 @@ afterEach(async () => {
 
 // ---- Helpers ----
 async function registerAndLogin(role: string): Promise<{ id: string; token: string }> {
-  const email = `test${Date.now()}${Math.floor(Math.random() * 1000000)}@example.com`;
-  const reg = await request(app)
-    .post('/api/auth/register/email')
-    .send({ firstName: 'Test', lastName: role, email, password: 'password123', role, termsAccepted: true });
-  expect(reg.status).toBe(201);
+  const account = await createMfaAuthenticatedAccount(app, {
+    legacyRole: role,
+    provisionedRoles: [role],
+  });
+  testFixtures.users.push(account.id);
   await pool.query(
-    `UPDATE user_login_identities SET verified_at = NOW() WHERE identifier = $1 AND provider = 'email'`,
-    [email],
-  );
-  await pool.query(
-    `UPDATE users SET email_verified = TRUE, account_status = 'active', mfa_enrollment_required = FALSE WHERE email = $1`,
-    [email],
-  );
-  await pool.query(
-    `INSERT INTO user_profiles (user_id, phone_number) VALUES ((SELECT id FROM users WHERE email = $1), $2)
+    `INSERT INTO user_profiles (user_id, phone_number) VALUES ($1, $2)
       ON CONFLICT (user_id) DO UPDATE SET phone_number = EXCLUDED.phone_number`,
-    [email, `+2547${Math.floor(Math.random() * 100000000)}`],
+    [account.id, `+2547${Math.floor(Math.random() * 100000000)}`],
   );
-  const user = await pool.query('SELECT id FROM users WHERE email = $1', [email]);
-  const userId = user.rows[0].id;
-  await pool.query(`INSERT INTO user_roles (user_id, role_id) VALUES ($1, $2) ON CONFLICT DO NOTHING`, [userId, role]);
-  const login = await request(app).post('/api/auth/login/email').send({ email, password: 'password123' });
-  expect(login.status).toBe(200);
-  const token = login.headers['x-access-token'] as string;
-  return { id: userId, token };
+  return { id: account.id, token: account.accessToken };
 }
 
 function auth(token: string) { return { Authorization: `Bearer ${token}` }; }
@@ -114,6 +112,7 @@ async function createProperty(ownerId: string) {
     [ownerId],
   );
   const propertyId = prop.rows[0].id;
+  testFixtures.properties.push(propertyId);
   await pool.query(
     `INSERT INTO property_ownerships (property_id, owner_type, user_id, ownership_share, status, created_by)
      VALUES ($1, 'individual', $2, 100.00, 'active', $2)`,
@@ -165,32 +164,52 @@ async function createInvoice(tenancyId: string, propertyId: string, unitId: stri
      RETURNING id, invoice_number as "invoiceNumber", amount_outstanding as "amountOutstanding"`,
     [`INV-TEST-${Date.now()}`, propertyId, unitId, tenantId, tenancyId, amount, landlordIdPlaceholder],
   );
+  testFixtures.invoices.push(inv.rows[0].id as string);
   return inv.rows[0];
 }
 
 let landlordIdPlaceholder: string;
 
 async function cleanup() {
-  await pool.query('DELETE FROM receipts');
-  await pool.query('DELETE FROM payment_callback_audit');
-  await pool.query('DELETE FROM payment_transactions');
-  await pool.query('DELETE FROM rent_ledger_entries');
-  await pool.query('DELETE FROM invoices');
-  await pool.query('DELETE FROM invoice_items');
-  await pool.query('DELETE FROM notification_outbox');
-  await pool.query('DELETE FROM notification_recipients');
-  await pool.query('DELETE FROM notifications');
-  await pool.query('DELETE FROM notification_delivery_attempts');
-  await pool.query('DELETE FROM tenancy_participants');
-  await pool.query('DELETE FROM tenants');
-  await pool.query('DELETE FROM tenancies');
-  await pool.query('DELETE FROM property_assignments');
-  await pool.query('DELETE FROM property_listings');
-  await pool.query('DELETE FROM units');
-  await pool.query('DELETE FROM property_ownerships');
-  await pool.query('DELETE FROM properties');
-  await pool.query(`DELETE FROM user_roles WHERE role_id IN ('landlord', 'house_seeker', 'tenant')`);
-  await pool.query(`DELETE FROM users WHERE email LIKE 'test%@example.com'`);
+  const { users, properties, invoices, callbackIds } = testFixtures;
+  await pool.query('DELETE FROM payment_callback_audit WHERE provider_transaction_id = ANY($1::text[])', [callbackIds]);
+  await pool.query('DELETE FROM unmatched_payments WHERE provider_transaction_id = ANY($1::text[])', [callbackIds]);
+  await pool.query(
+    `DELETE FROM rent_ledger_entries
+      WHERE property_id = ANY($1::uuid[]) OR created_by = ANY($2::uuid[]) OR invoice_id = ANY($3::uuid[])`,
+    [properties, users, invoices],
+  );
+  await pool.query(
+    `DELETE FROM payment_transactions
+      WHERE property_id = ANY($1::uuid[]) OR created_by = ANY($2::uuid[]) OR invoice_id = ANY($3::uuid[])`,
+    [properties, users, invoices],
+  );
+  await pool.query(
+    `DELETE FROM invoices
+      WHERE id = ANY($1::uuid[]) OR property_id = ANY($2::uuid[]) OR created_by = ANY($3::uuid[])`,
+    [invoices, properties, users],
+  );
+  await pool.query('DELETE FROM notification_outbox WHERE recipient_user_ids && $1::uuid[]', [users]);
+  await pool.query(
+    `DELETE FROM tenancy_participants
+      WHERE user_id = ANY($1::uuid[])
+         OR tenancy_id IN (SELECT id FROM tenancies WHERE property_id = ANY($2::uuid[]))`,
+    [users, properties],
+  );
+  await pool.query('DELETE FROM tenants WHERE user_id = ANY($1::uuid[]) OR property_id = ANY($2::uuid[])', [users, properties]);
+  await pool.query('DELETE FROM tenancies WHERE property_id = ANY($1::uuid[])', [properties]);
+  await pool.query('DELETE FROM property_assignments WHERE property_id = ANY($1::uuid[]) OR user_id = ANY($2::uuid[])', [properties, users]);
+  await pool.query('DELETE FROM property_listings WHERE property_id = ANY($1::uuid[])', [properties]);
+  await pool.query('DELETE FROM units WHERE property_id = ANY($1::uuid[])', [properties]);
+  await pool.query('DELETE FROM property_ownerships WHERE property_id = ANY($1::uuid[])', [properties]);
+  await pool.query('DELETE FROM properties WHERE id = ANY($1::uuid[])', [properties]);
+  await pool.query('DELETE FROM role_assignments WHERE user_id = ANY($1::uuid[])', [users]);
+  await pool.query('DELETE FROM user_roles WHERE user_id = ANY($1::uuid[])', [users]);
+  await pool.query('DELETE FROM users WHERE id = ANY($1::uuid[])', [users]);
+  users.length = 0;
+  properties.length = 0;
+  invoices.length = 0;
+  callbackIds.length = 0;
 }
 
 beforeEach(async () => {

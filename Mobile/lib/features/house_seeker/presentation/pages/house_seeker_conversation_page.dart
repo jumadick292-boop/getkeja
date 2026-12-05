@@ -1,5 +1,6 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:uuid/uuid.dart';
 import 'package:get_keja_mobile/app/theme/design_system.dart';
 import 'package:get_keja_mobile/core/widgets/design_widgets.dart';
 import 'package:get_keja_mobile/features/authentication/presentation/state/auth_state.dart';
@@ -12,10 +13,12 @@ class HouseSeekerConversationPage extends ConsumerStatefulWidget {
   final String conversationId;
 
   @override
-  ConsumerState<HouseSeekerConversationPage> createState() => _HouseSeekerConversationPageState();
+  ConsumerState<HouseSeekerConversationPage> createState() =>
+      _HouseSeekerConversationPageState();
 }
 
-class _HouseSeekerConversationPageState extends ConsumerState<HouseSeekerConversationPage> {
+class _HouseSeekerConversationPageState
+    extends ConsumerState<HouseSeekerConversationPage> {
   final TextEditingController _controller = TextEditingController();
   bool _sending = false;
   String? _myUserId;
@@ -26,7 +29,10 @@ class _HouseSeekerConversationPageState extends ConsumerState<HouseSeekerConvers
     _myUserId = ref.read(authNotifierProvider).user?.id;
     // Mark as read on open.
     WidgetsBinding.instance.addPostFrameCallback((_) {
-      ref.read(houseSeekerRepositoryProvider).markConversationRead(widget.conversationId).catchError((_) {});
+      ref
+          .read(houseSeekerRepositoryProvider)
+          .markConversationRead(widget.conversationId)
+          .catchError((_) {});
     });
   }
 
@@ -41,9 +47,12 @@ class _HouseSeekerConversationPageState extends ConsumerState<HouseSeekerConvers
     if (text.isEmpty || _sending) return;
     setState(() => _sending = true);
     try {
-      await ref.read(houseSeekerRepositoryProvider).sendMessage(
+      await ref
+          .read(houseSeekerRepositoryProvider)
+          .sendMessage(
             conversationId: widget.conversationId,
             content: text,
+            clientMessageId: const Uuid().v4(),
           );
       _controller.clear();
       ref.invalidate(houseSeekerMessagesProvider(widget.conversationId));
@@ -51,7 +60,9 @@ class _HouseSeekerConversationPageState extends ConsumerState<HouseSeekerConvers
     } catch (_) {
       if (mounted) {
         ScaffoldMessenger.of(context).showSnackBar(
-          const SnackBar(content: Text('Could not send your message. Please try again.')),
+          const SnackBar(
+            content: Text('Could not send your message. Please try again.'),
+          ),
         );
       }
     } finally {
@@ -61,7 +72,9 @@ class _HouseSeekerConversationPageState extends ConsumerState<HouseSeekerConvers
 
   @override
   Widget build(BuildContext context) {
-    final messagesAsync = ref.watch(houseSeekerMessagesProvider(widget.conversationId));
+    final messagesAsync = ref.watch(
+      houseSeekerMessagesProvider(widget.conversationId),
+    );
     return Scaffold(
       backgroundColor: AppColors.pageBackground,
       appBar: AppBar(title: const Text('Conversation')),
@@ -79,7 +92,9 @@ class _HouseSeekerConversationPageState extends ConsumerState<HouseSeekerConvers
                         final message = messages[index];
                         return _MessageBubble(
                           message: message,
-                          isMine: _myUserId != null && message.senderId == _myUserId,
+                          isMine:
+                              _myUserId != null &&
+                              message.senderId == _myUserId,
                         );
                       },
                     ),
@@ -88,17 +103,24 @@ class _HouseSeekerConversationPageState extends ConsumerState<HouseSeekerConvers
                 message: 'Could not load messages.',
                 type: NoticeType.error,
                 actionLabel: 'Retry',
-                onAction: () => ref.invalidate(houseSeekerMessagesProvider(widget.conversationId)),
+                onAction: () => ref.invalidate(
+                  houseSeekerMessagesProvider(widget.conversationId),
+                ),
               ),
             ),
           ),
           SafeArea(
             top: false,
             child: Container(
-              padding: const EdgeInsets.symmetric(horizontal: AppSpacing.md, vertical: AppSpacing.sm),
+              padding: const EdgeInsets.symmetric(
+                horizontal: AppSpacing.md,
+                vertical: AppSpacing.sm,
+              ),
               decoration: const BoxDecoration(
                 color: Colors.white,
-                border: Border(top: BorderSide(color: AppColors.inactive, width: 0.5)),
+                border: Border(
+                  top: BorderSide(color: AppColors.inactive, width: 0.5),
+                ),
               ),
               child: Row(
                 children: <Widget>[
@@ -113,12 +135,17 @@ class _HouseSeekerConversationPageState extends ConsumerState<HouseSeekerConvers
                   ),
                   const SizedBox(width: AppSpacing.sm),
                   IconButton.filled(
-                    onPressed: _sending || _controller.text.trim().isEmpty ? null : _send,
+                    onPressed: _sending || _controller.text.trim().isEmpty
+                        ? null
+                        : _send,
                     icon: _sending
                         ? const SizedBox(
                             width: 18,
                             height: 18,
-                            child: CircularProgressIndicator(strokeWidth: 2, color: Colors.white),
+                            child: CircularProgressIndicator(
+                              strokeWidth: 2,
+                              color: Colors.white,
+                            ),
                           )
                         : const Icon(Icons.send),
                   ),
@@ -147,7 +174,10 @@ class _MessageBubble extends StatelessWidget {
       alignment: alignment,
       child: Container(
         margin: const EdgeInsets.symmetric(vertical: AppSpacing.xs),
-        padding: const EdgeInsets.symmetric(horizontal: AppSpacing.md, vertical: AppSpacing.sm),
+        padding: const EdgeInsets.symmetric(
+          horizontal: AppSpacing.md,
+          vertical: AppSpacing.sm,
+        ),
         constraints: BoxConstraints(
           maxWidth: MediaQuery.of(context).size.width * 0.75,
         ),
@@ -159,12 +189,17 @@ class _MessageBubble extends StatelessWidget {
             bottomLeft: const Radius.circular(12),
             bottomRight: Radius.circular(isMine ? 4 : 12),
           ),
-          border: isMine ? null : Border.all(color: AppColors.inactive.withValues(alpha: 0.3)),
+          border: isMine
+              ? null
+              : Border.all(color: AppColors.inactive.withValues(alpha: 0.3)),
         ),
         child: Column(
           crossAxisAlignment: CrossAxisAlignment.start,
           children: <Widget>[
-            Text(message.content, style: AppTypography.bodyMedium.copyWith(color: textColor)),
+            Text(
+              message.content,
+              style: AppTypography.bodyMedium.copyWith(color: textColor),
+            ),
             if (message.createdAt != null) ...<Widget>[
               const SizedBox(height: 2),
               Text(
@@ -200,14 +235,20 @@ class _EmptyThread extends StatelessWidget {
         child: Column(
           mainAxisSize: MainAxisSize.min,
           children: <Widget>[
-            const Icon(Icons.chat_bubble_outline, size: 48, color: AppColors.inactive),
+            const Icon(
+              Icons.chat_bubble_outline,
+              size: 48,
+              color: AppColors.inactive,
+            ),
             const SizedBox(height: AppSpacing.md),
             Text('No messages yet', style: AppTypography.titleMedium),
             const SizedBox(height: AppSpacing.xs),
             Text(
               'Send the first message to start the conversation.',
               textAlign: TextAlign.center,
-              style: AppTypography.bodyMedium.copyWith(color: AppColors.mutedText),
+              style: AppTypography.bodyMedium.copyWith(
+                color: AppColors.mutedText,
+              ),
             ),
           ],
         ),

@@ -4,7 +4,9 @@ import 'package:get_keja_mobile/core/api/api_client.dart';
 import 'package:get_keja_mobile/features/laundry/data/datasources/laundry_remote_datasource.dart';
 import 'package:get_keja_mobile/features/laundry/data/repositories/laundry_repository_impl.dart';
 
-final laundryRemoteDataSourceProvider = Provider<LaundryRemoteDataSource>((ref) {
+final laundryRemoteDataSourceProvider = Provider<LaundryRemoteDataSource>((
+  ref,
+) {
   final apiClient = ref.watch(apiClientProvider);
   return LaundryRemoteDataSource(apiClient.dio);
 });
@@ -13,7 +15,8 @@ final laundryRepositoryProvider = Provider<LaundryRepository>((ref) {
   return LaundryRepository(ref.watch(laundryRemoteDataSourceProvider));
 });
 
-class CustomerLaundryOrdersNotifier extends Notifier<AsyncValue<List<Map<String, dynamic>>>> {
+class CustomerLaundryOrdersNotifier
+    extends Notifier<AsyncValue<List<Map<String, dynamic>>>> {
   @override
   AsyncValue<List<Map<String, dynamic>>> build() => const AsyncValue.loading();
 
@@ -30,11 +33,13 @@ class CustomerLaundryOrdersNotifier extends Notifier<AsyncValue<List<Map<String,
 }
 
 final customerLaundryOrdersProvider =
-    NotifierProvider<CustomerLaundryOrdersNotifier, AsyncValue<List<Map<String, dynamic>>>>(
-  CustomerLaundryOrdersNotifier.new,
-);
+    NotifierProvider<
+      CustomerLaundryOrdersNotifier,
+      AsyncValue<List<Map<String, dynamic>>>
+    >(CustomerLaundryOrdersNotifier.new);
 
-class CustomerLaundryOrderDetailNotifier extends Notifier<AsyncValue<Map<String, dynamic>>> {
+class CustomerLaundryOrderDetailNotifier
+    extends Notifier<AsyncValue<Map<String, dynamic>>> {
   CustomerLaundryOrderDetailNotifier(this.orderId);
 
   final String orderId;
@@ -53,8 +58,19 @@ class CustomerLaundryOrderDetailNotifier extends Notifier<AsyncValue<Map<String,
     }
   }
 
-  Future<void> confirmCompletion({required bool confirm, String? notes}) async {
-    state = AsyncValue.data(await _repo.confirmCompletion(orderId, confirm: confirm, notes: notes));
+  Future<void> confirmCompletion({
+    required bool confirm,
+    String? notes,
+    Map<String, dynamic>? exception,
+  }) async {
+    state = AsyncValue.data(
+      await _repo.confirmCompletion(
+        orderId,
+        confirm: confirm,
+        notes: notes,
+        exception: exception,
+      ),
+    );
   }
 
   Future<void> cancel(String reason) async {
@@ -62,12 +78,15 @@ class CustomerLaundryOrderDetailNotifier extends Notifier<AsyncValue<Map<String,
   }
 }
 
-final customerLaundryOrderDetailProvider = NotifierProvider.family<
-    CustomerLaundryOrderDetailNotifier, AsyncValue<Map<String, dynamic>>, String>(
-  CustomerLaundryOrderDetailNotifier.new,
-);
+final customerLaundryOrderDetailProvider =
+    NotifierProvider.family<
+      CustomerLaundryOrderDetailNotifier,
+      AsyncValue<Map<String, dynamic>>,
+      String
+    >(CustomerLaundryOrderDetailNotifier.new);
 
-class ProviderLaundryOrdersNotifier extends Notifier<AsyncValue<List<Map<String, dynamic>>>> {
+class ProviderLaundryOrdersNotifier
+    extends Notifier<AsyncValue<List<Map<String, dynamic>>>> {
   @override
   AsyncValue<List<Map<String, dynamic>>> build() => const AsyncValue.loading();
 
@@ -84,11 +103,13 @@ class ProviderLaundryOrdersNotifier extends Notifier<AsyncValue<List<Map<String,
 }
 
 final providerLaundryOrdersProvider =
-    NotifierProvider<ProviderLaundryOrdersNotifier, AsyncValue<List<Map<String, dynamic>>>>(
-  ProviderLaundryOrdersNotifier.new,
-);
+    NotifierProvider<
+      ProviderLaundryOrdersNotifier,
+      AsyncValue<List<Map<String, dynamic>>>
+    >(ProviderLaundryOrdersNotifier.new);
 
-class ProviderLaundryOrderDetailNotifier extends Notifier<AsyncValue<Map<String, dynamic>>> {
+class ProviderLaundryOrderDetailNotifier
+    extends Notifier<AsyncValue<Map<String, dynamic>>> {
   ProviderLaundryOrderDetailNotifier(this.orderId);
 
   final String orderId;
@@ -111,12 +132,37 @@ class ProviderLaundryOrderDetailNotifier extends Notifier<AsyncValue<Map<String,
     state = AsyncValue.data(await _repo.updateProgress(orderId, toStatus));
   }
 
-  Future<void> submitCompletion({String? notes, bool outstandingIssue = false, List<String> evidence = const []}) async {
-    state = AsyncValue.data(await _repo.submitCompletion(orderId, notes: notes, outstandingIssue: outstandingIssue, evidence: evidence));
+  Future<void> submitCompletion({
+    String? notes,
+    bool outstandingIssue = false,
+    List<String> evidence = const [],
+  }) async {
+    state = AsyncValue.data(
+      await _repo.submitCompletion(
+        orderId,
+        notes: notes,
+        outstandingIssue: outstandingIssue,
+        evidence: evidence,
+      ),
+    );
+  }
+
+  Future<void> failOrder(String reason) async {
+    state = AsyncValue.data(await _repo.failOrder(orderId, reason));
+  }
+
+  Future<void> cancelProviderOrder(String reason) async {
+    state = AsyncValue.data(await _repo.cancelProviderOrder(orderId, reason));
+  }
+
+  Future<void> scheduleHandover(Map<String, dynamic> body) async {
+    state = AsyncValue.data(await _repo.scheduleHandover(orderId, body));
   }
 }
 
-final providerLaundryOrderDetailProvider = NotifierProvider.family<
-    ProviderLaundryOrderDetailNotifier, AsyncValue<Map<String, dynamic>>, String>(
-  ProviderLaundryOrderDetailNotifier.new,
-);
+final providerLaundryOrderDetailProvider =
+    NotifierProvider.family<
+      ProviderLaundryOrderDetailNotifier,
+      AsyncValue<Map<String, dynamic>>,
+      String
+    >(ProviderLaundryOrderDetailNotifier.new);

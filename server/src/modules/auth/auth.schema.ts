@@ -2,9 +2,16 @@ import { z } from 'zod';
 
 const passwordSchema = z.string().min(8).max(72);
 const nameSchema = z.string().trim().min(1).max(100);
-const emailSchema = z.email().trim().toLowerCase().max(254, {
-  message: 'Email address must be 254 characters or fewer',
-});
+const emailSchema = z
+  .string()
+  .trim()
+  .toLowerCase()
+  .pipe(z.email())
+  .pipe(
+    z.string().max(254, {
+      message: 'Email address must be 254 characters or fewer',
+    }),
+  );
 
 const kenyanPhoneSchema = z
   .string()
@@ -36,6 +43,22 @@ const roleSchema = z.enum([
   'laundry_provider',
   'service_provider',
 ]);
+const accountTypeSchema = z.enum(['house_seeker', 'service_provider']);
+
+const registrationChoiceFields = {
+  accountType: accountTypeSchema.optional(),
+  // Compatibility for older clients. This value is mapped to an account type
+  // only and is never assigned as a permission-bearing role during signup.
+  role: roleSchema.optional(),
+};
+
+function registrationChoiceMatches(value: { accountType?: string; role?: string }): boolean {
+  if (!value.accountType || !value.role) return true;
+  const roleMapsTo = value.role === 'house_seeker' || value.role === 'tenant'
+    ? 'house_seeker'
+    : 'service_provider';
+  return roleMapsTo === value.accountType;
+}
 
 const termsAcceptedSchema = z.boolean().refine((val) => val === true, {
   message: 'You must accept the terms and privacy policy',
@@ -46,26 +69,26 @@ export const registerEmailSchema = z.object({
   lastName: nameSchema,
   email: emailSchema,
   password: passwordSchema,
-  role: roleSchema,
   termsAccepted: termsAcceptedSchema,
-});
+  ...registrationChoiceFields,
+}).refine(registrationChoiceMatches, { message: 'Choose one registration type', path: ['accountType'] });
 
 export const registerPhoneSchema = z.object({
   firstName: nameSchema,
   lastName: nameSchema,
   phone: kenyanPhoneSchema,
   password: passwordSchema,
-  role: roleSchema,
   termsAccepted: termsAcceptedSchema,
-});
+  ...registrationChoiceFields,
+}).refine(registrationChoiceMatches, { message: 'Choose one registration type', path: ['accountType'] });
 
 export const registerPhoneOtpSchema = z.object({
   firstName: nameSchema,
   lastName: nameSchema,
   phone: kenyanPhoneSchema,
-  role: roleSchema,
   termsAccepted: termsAcceptedSchema,
-});
+  ...registrationChoiceFields,
+}).refine(registrationChoiceMatches, { message: 'Choose one registration type', path: ['accountType'] });
 
 export const loginSchema = z.object({
   email: emailSchema,
@@ -115,8 +138,8 @@ export const googleAuthSchema = z.object({
 
 export const googleRegistrationSchema = z.object({
   idToken: z.string().min(1),
-  role: roleSchema.default('house_seeker'),
-});
+  ...registrationChoiceFields,
+}).refine(registrationChoiceMatches, { message: 'Choose one registration type', path: ['accountType'] });
 
 export const googleLinkSchema = z.object({
   idToken: z.string().min(1),
@@ -152,9 +175,9 @@ export const mfaChallengeSchema = z.object({
 export const verifyMfaSchema = z.object({
   challengeId: z.string().min(1),
   methodType: z.enum(['totp', 'sms', 'email', 'recovery_codes']).optional(),
-  code: z.string().min(4).max(32).optional(),
+  code: z.string().min(4).max(65).optional(),
   totpCode: z.string().length(6, 'TOTP code must be 6 digits').regex(/^\d{6}$/).optional(),
-  recoveryCode: z.string().min(8).max(32).optional(),
+  recoveryCode: z.string().min(8).max(65).optional(),
 }).refine(
   (value) => [value.code, value.totpCode, value.recoveryCode].filter(Boolean).length === 1,
   { message: 'Provide exactly one MFA verification code' },
@@ -168,7 +191,7 @@ export const verifyMfaSchema = z.object({
     if (value.methodType === 'sms' || value.methodType === 'email') {
       return /^\d{4,8}$/.test(value.code);
     }
-    return value.code.length >= 8 && value.code.length <= 32;
+    return value.code.length >= 8 && value.code.length <= 65;
   },
   { message: 'The MFA code format is invalid for this method' },
 );
@@ -196,16 +219,16 @@ export const mfaEnrollmentVerifySchema = z.object({
 
 export const mfaMethodDisableSchema = z.object({
   mfaMethodId: z.string().uuid(),
-  verificationCode: z.string().min(4).max(20),
+  verificationCode: z.string().min(4).max(65),
 });
 
 export const mfaMethodSetPrimarySchema = z.object({
   mfaMethodId: z.string().uuid(),
-  verificationCode: z.string().min(4).max(20),
+  verificationCode: z.string().min(4).max(65),
 });
 
 export const mfaRecoveryCodesRegenerateSchema = z.object({
-  verificationCode: z.string().min(4).max(20),
+  verificationCode: z.string().min(4).max(65),
 });
 
 export const accountRecoveryRequestSchema = z.object({
@@ -361,6 +384,10 @@ export const createPermissionSchema = z.object({
   isSystem: z.boolean().optional(),
 });
 
+export const selectRoleContextSchema = z.object({
+  role: z.string().min(1).max(50),
+});
+
 export const assignRoleToUserSchema = z.object({
   roleId: z.string().min(1).max(50),
   scope: z.enum(['global', 'organization', 'resource']).default('global'),
@@ -373,6 +400,7 @@ export const assignRoleToUserSchema = z.object({
 export const auditQuerySchema = z.object({
   userId: z.uuid().optional(),
   sessionId: z.uuid().optional(),
+  action: z.string().trim().min(1).max(100).optional(),
   decision: z.enum(['allow', 'deny']).optional(),
   permissionId: z.string().max(100).optional(),
   resourceType: z.string().max(50).optional(),

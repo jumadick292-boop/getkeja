@@ -8,6 +8,7 @@ import 'package:qr_flutter/qr_flutter.dart';
 import '../../../../app/theme/design_system.dart';
 import '../../../../core/widgets/design_widgets.dart';
 import '../../../../core/errors/app_exceptions.dart';
+import '../../../../l10n/generated/app_localizations.dart';
 import '../../../authentication/presentation/state/auth_state.dart';
 
 class MfaEnrollmentPage extends ConsumerStatefulWidget {
@@ -151,7 +152,7 @@ class _MfaEnrollmentPageState extends ConsumerState<MfaEnrollmentPage> {
       if (!mounted) return;
 
       if (widget.additionalMethod) {
-        context.go('/mfa/manage');
+        context.go('/account/security/mfa');
         return;
       }
 
@@ -168,25 +169,10 @@ class _MfaEnrollmentPageState extends ConsumerState<MfaEnrollmentPage> {
     }
   }
 
-  Future<void> _skipEnrollment() async {
-    final notifier = ref.read(authNotifierProvider.notifier);
-    try {
-      await notifier.handleAction(const AuthAction.skipMfaEnrollment());
-      if (!mounted) return;
-      if (ref.read(authNotifierProvider).isAuthenticated) {
-        context.go('/dashboard');
-      }
-    } on AppException catch (error) {
-      if (!mounted) return;
-      ScaffoldMessenger.of(
-        context,
-      ).showSnackBar(SnackBar(content: Text(error.message)));
-    }
-  }
-
   @override
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
+    final l10n = AppLocalizations.of(context)!;
     final authState = ref.watch(authNotifierProvider);
 
     return Scaffold(
@@ -199,7 +185,8 @@ class _MfaEnrollmentPageState extends ConsumerState<MfaEnrollmentPage> {
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
                 // Back button (only on first step)
-                if (_step == MfaEnrollmentStep.selectMethod)
+                if (widget.additionalMethod &&
+                    _step == MfaEnrollmentStep.selectMethod)
                   IconButton(
                     onPressed: () => context.pop(),
                     icon: const Icon(Icons.arrow_back_rounded),
@@ -226,7 +213,9 @@ class _MfaEnrollmentPageState extends ConsumerState<MfaEnrollmentPage> {
 
                 // Title
                 Text(
-                  'Secure your account',
+                  widget.additionalMethod
+                      ? 'Secure your account'
+                      : l10n.mfaEnrollmentRequiredTitle,
                   style: AppTypography.titleLarge.copyWith(
                     fontWeight: FontWeight.w700,
                     color: theme.colorScheme.onSurface,
@@ -236,7 +225,7 @@ class _MfaEnrollmentPageState extends ConsumerState<MfaEnrollmentPage> {
                 Text(
                   widget.additionalMethod
                       ? 'Verify this method to add it to your account.'
-                      : 'Choose an authenticator app, phone, or verified email to add a second sign-in check.',
+                      : l10n.mfaEnrollmentRequiredMessage,
                   style: AppTypography.bodyLarge.copyWith(
                     color: theme.colorScheme.onSurfaceVariant,
                   ),
@@ -258,16 +247,6 @@ class _MfaEnrollmentPageState extends ConsumerState<MfaEnrollmentPage> {
                   isLoading: authState.isLoading,
                   onPressed: _getButtonAction(),
                 ),
-                if (!widget.additionalMethod &&
-                    _step == MfaEnrollmentStep.selectMethod) ...[
-                  const SizedBox(height: 8),
-                  Center(
-                    child: TextButton(
-                      onPressed: authState.isLoading ? null : _skipEnrollment,
-                      child: const Text('Skip for now'),
-                    ),
-                  ),
-                ],
                 const SizedBox(height: 24),
               ],
             ),

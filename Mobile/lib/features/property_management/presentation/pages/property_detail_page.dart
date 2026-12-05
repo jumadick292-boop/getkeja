@@ -2,9 +2,13 @@ library features.property_management.presentation.pages.property_detail_page;
 
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:google_maps_flutter/google_maps_flutter.dart';
+import 'package:go_router/go_router.dart';
 import 'package:get_keja_mobile/app/theme/design_system.dart';
 import 'package:get_keja_mobile/core/widgets/design_widgets.dart';
 import 'package:get_keja_mobile/features/property_management/domain/entities/property.dart';
+import 'package:get_keja_mobile/features/property_management/presentation/pages/property_location_picker_page.dart';
+import 'package:get_keja_mobile/features/property_management/presentation/pages/create_property_page.dart';
 import 'package:get_keja_mobile/features/property_management/presentation/state/property_state.dart';
 import 'package:get_keja_mobile/features/property_management/presentation/widgets/unit_card.dart';
 
@@ -25,6 +29,7 @@ class _PropertyDetailPageState extends ConsumerState<PropertyDetailPage> {
     Future.microtask(() {
       notifier.loadProperty(widget.propertyId);
       notifier.loadUnits(propertyId: widget.propertyId);
+      notifier.loadPropertyMedia(widget.propertyId);
     });
   }
 
@@ -33,12 +38,33 @@ class _PropertyDetailPageState extends ConsumerState<PropertyDetailPage> {
     final state = ref.watch(propertyNotifierProvider);
     final property = state.selectedProperty;
     final units = ref.watch(unitsProvider);
+    final media = ref.watch(mediaProvider);
     final isLoading = state.isLoading;
     final error = state.error;
     final notifier = ref.read(propertyNotifierProvider.notifier);
 
     return Scaffold(
-      appBar: AppBar(title: const Text('Property')),
+      appBar: AppBar(
+        title: const Text('Property'),
+        actions: [
+          IconButton(
+            tooltip: 'Edit property',
+            icon: const Icon(Icons.edit_outlined),
+            onPressed: property == null
+                ? null
+                : () => Navigator.of(context).push(
+                      MaterialPageRoute(
+                        builder: (context) => CreatePropertyPage(property: property),
+                      ),
+                    ),
+          ),
+          IconButton(
+            tooltip: 'Update property location',
+            icon: const Icon(Icons.edit_location_alt_outlined),
+            onPressed: property == null ? null : () => _updateLocation(property),
+          ),
+        ],
+      ),
       body: SafeArea(
         child: isLoading && property == null
             ? const Center(child: CircularProgressIndicator())
@@ -139,11 +165,155 @@ class _PropertyDetailPageState extends ConsumerState<PropertyDetailPage> {
                                   child: UnitCard(unit: unit),
                                 ),
                               ),
+                            const SizedBox(height: 20),
+                            AppCard(
+                              padding: AppSpacing.compactCardPadding,
+                              child: ListTile(
+                                contentPadding: EdgeInsets.zero,
+                                leading: const Icon(
+                                  Icons.people_outline,
+                                  color: Colors.green,
+                                ),
+                                title: const Text('Tenants & Tenancies'),
+                                subtitle: const Text(
+                                  'View tenant records and operational tenancy details',
+                                ),
+                                trailing: const Icon(Icons.chevron_right),
+                                onTap: () => context.push(
+                                  '/landlord/properties/${widget.propertyId}/tenancies',
+                                ),
+                              ),
+                            ),
+                            const SizedBox(height: 20),
+                            AppCard(
+                              padding: AppSpacing.compactCardPadding,
+                              child: Column(
+                                children: [
+                                  ListTile(
+                                    contentPadding: EdgeInsets.zero,
+                                    leading: const Icon(Icons.build_outlined),
+                                    title: const Text('Maintenance'),
+                                    subtitle: const Text(
+                                      'Review and assign property maintenance',
+                                    ),
+                                    trailing: const Icon(Icons.chevron_right),
+                                    onTap: () => context.push(
+                                      '/landlord/properties/${widget.propertyId}/maintenance',
+                                    ),
+                                  ),
+                                  const Divider(),
+                                  ListTile(
+                                    contentPadding: EdgeInsets.zero,
+                                    leading: const Icon(Icons.description_outlined),
+                                    title: const Text('Documents'),
+                                    subtitle: const Text(
+                                      'View and manage authorized property documents',
+                                    ),
+                                    trailing: const Icon(Icons.chevron_right),
+                                    onTap: () => context.push(
+                                      '/landlord/properties/${widget.propertyId}/documents',
+                                    ),
+                                  ),
+                                ],
+                              ),
+                            ),
+                            const SizedBox(height: 20),
+                            if (media.isNotEmpty) ...[
+                              _SectionHeader(
+                                title: 'Media',
+                                icon: Icons.photo_library_outlined,
+                              ),
+                              const SizedBox(height: 8),
+                              Row(
+                                children: [
+                                  Expanded(
+                                    child: TextButton.icon(
+                                      onPressed: () => context.push(
+                                        '/landlord/properties/${widget.propertyId}/media',
+                                      ),
+                                      icon: const Icon(
+                                        Icons.edit,
+                                        size: 18,
+                                      ),
+                                      label: const Text('Manage media'),
+                                    ),
+                                  ),
+                                ],
+                              ),
+                              const SizedBox(height: 8),
+                              SizedBox(
+                                height: 90,
+                                child: ListView(
+                                  scrollDirection: Axis.horizontal,
+                                  children: [
+                                    ...media.take(5).map(
+                                      (m) => Padding(
+                                        padding: const EdgeInsets.only(
+                                          right: 8,
+                                        ),
+                                        child: ClipRRect(
+                                          borderRadius: AppBorderRadius.mediumRadius,
+                                          child: Image.network(
+                                            m.url,
+                                            width: 120,
+                                            height: 90,
+                                            fit: BoxFit.cover,
+                                          ),
+                                        ),
+                                      ),
+                                    ),
+                                    if (media.length > 5)
+                                      Container(
+                                        width: 120,
+                                        height: 90,
+                                        color: Theme.of(
+                                          context,
+                                        ).colorScheme.surfaceContainerHighest,
+                                        alignment: Alignment.center,
+                                        child: Text(
+                                          '+${media.length - 5}',
+                                          style: AppTypography.bodyMedium
+                                              .copyWith(
+                                            fontWeight: FontWeight.w700,
+                                          ),
+                                        ),
+                                      ),
+                                  ],
+                                ),
+                              ),
+                            ],
                             const SizedBox(height: 24),
                           ],
                         ),
                 ),
               ),
+      ),
+    );
+  }
+
+  Future<void> _updateLocation(Property property) async {
+    final selected = await Navigator.of(context).push<LatLng>(
+      MaterialPageRoute(
+        builder: (_) => PropertyLocationPickerPage(
+          initialLatitude: property.latitude,
+          initialLongitude: property.longitude,
+        ),
+      ),
+    );
+    if (selected == null || !mounted) return;
+    final saved = await ref
+        .read(propertyNotifierProvider.notifier)
+        .updatePropertyLocation(
+          propertyId: property.id,
+          latitude: selected.latitude,
+          longitude: selected.longitude,
+        );
+    if (!mounted) return;
+    ScaffoldMessenger.of(context).showSnackBar(
+      SnackBar(
+        content: Text(
+          saved ? 'Property location updated' : 'Unable to update property location',
+        ),
       ),
     );
   }

@@ -1,9 +1,8 @@
 // Provider navigation & Explore/Visits regression tests (Task 13.18).
 //
 // Proves that provider setup/onboarding and the provider dashboard are
-// reachable through normal navigation from the home dashboard, that Explore and
-// Visits open real implemented destinations (not "coming soon" dead taps), and
-// that Android back returns to the previous page.
+// reachable from the home dashboard and that primary navigation destinations
+// preserve Android back navigation.
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -29,15 +28,16 @@ class _MemoryStorage implements SecureStorageService {
   @override
   Future<void> write(String key, String value) async => _values[key] = value;
   @override
-  Future<void> writeAll(Map<String, String> entries) async => _values.addAll(entries);
+  Future<void> writeAll(Map<String, String> entries) async =>
+      _values.addAll(entries);
 }
 
 class _AuthNotifier extends AuthNotifier {
   _AuthNotifier()
-      : super(
-          ApiClient(tokenStorage: AuthTokenStorage(_MemoryStorage())),
-          AuthTokenStorage(_MemoryStorage()),
-        );
+    : super(
+        ApiClient(tokenStorage: AuthTokenStorage(_MemoryStorage())),
+        AuthTokenStorage(_MemoryStorage()),
+      );
 }
 
 Widget _app() {
@@ -46,6 +46,10 @@ Widget _app() {
     routes: [
       GoRoute(path: '/dashboard', builder: (_, __) => const DashboardPage()),
       for (final path in const [
+        '/house-seeker',
+        '/house-seeker/saved',
+        '/messages',
+        '/account',
         '/provider/onboarding',
         '/provider/dashboard',
         '/house-seeker/search',
@@ -56,7 +60,8 @@ Widget _app() {
       ])
         GoRoute(
           path: path,
-          builder: (_, state) => Scaffold(body: Text('${state.path} destination')),
+          builder: (_, state) =>
+              Scaffold(body: Text('${state.path} destination')),
         ),
     ],
   );
@@ -71,7 +76,9 @@ Widget _app() {
 }
 
 void main() {
-  testWidgets('provider onboarding is reachable from the home dashboard', (tester) async {
+  testWidgets('provider onboarding is reachable from the home dashboard', (
+    tester,
+  ) async {
     tester.view.physicalSize = const Size(2000, 4000);
     tester.view.devicePixelRatio = 1.0;
     addTearDown(tester.view.resetPhysicalSize);
@@ -83,7 +90,9 @@ void main() {
     expect(find.text('/provider/onboarding destination'), findsOneWidget);
   });
 
-  testWidgets('provider dashboard is reachable and back returns home', (tester) async {
+  testWidgets('provider dashboard is reachable and back returns home', (
+    tester,
+  ) async {
     tester.view.physicalSize = const Size(2000, 4000);
     tester.view.devicePixelRatio = 1.0;
     addTearDown(tester.view.resetPhysicalSize);
@@ -95,37 +104,44 @@ void main() {
     expect(find.text('/provider/dashboard destination'), findsOneWidget);
 
     // Android back returns to the dashboard.
-    final router = GoRouter.of(tester.element(find.text('/provider/dashboard destination')));
+    final router = GoRouter.of(
+      tester.element(find.text('/provider/dashboard destination')),
+    );
     router.pop();
     await tester.pumpAndSettle();
     expect(find.text('What do you need?'), findsOneWidget);
   });
 
-  testWidgets('Explore tab opens the real property search (no coming soon)', (tester) async {
+  testWidgets(
+    'Explore opens the real house-seeker home and back returns home',
+    (tester) async {
+      await tester.pumpWidget(_app());
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('Explore'));
+      await tester.pumpAndSettle();
+      expect(find.text('/house-seeker destination'), findsOneWidget);
+      GoRouter.of(tester.element(find.text('/house-seeker destination'))).pop();
+      await tester.pumpAndSettle();
+      expect(find.text('What do you need?'), findsOneWidget);
+    },
+  );
+
+  testWidgets('Messages opens the inbox destination and back returns home', (
+    tester,
+  ) async {
     await tester.pumpWidget(_app());
     await tester.pumpAndSettle();
-    await tester.tap(find.text('Explore'));
+    await tester.tap(find.text('Messages'));
     await tester.pumpAndSettle();
-    expect(find.text('Coming soon'), findsNothing);
-    expect(find.text('Browse homes'), findsOneWidget);
-    await tester.tap(find.text('Browse homes'));
+    expect(find.text('/messages destination'), findsOneWidget);
+    GoRouter.of(tester.element(find.text('/messages destination'))).pop();
     await tester.pumpAndSettle();
-    expect(find.text('/house-seeker/search destination'), findsOneWidget);
+    expect(find.text('What do you need?'), findsOneWidget);
   });
 
-  testWidgets('Visits tab opens the real site-visits screen (no coming soon)', (tester) async {
-    await tester.pumpWidget(_app());
-    await tester.pumpAndSettle();
-    await tester.tap(find.text('Visits'));
-    await tester.pumpAndSettle();
-    expect(find.text('Coming soon'), findsNothing);
-    expect(find.text('View site visits'), findsOneWidget);
-    await tester.tap(find.text('View site visits'));
-    await tester.pumpAndSettle();
-    expect(find.text('/house-seeker/visits destination'), findsOneWidget);
-  });
-
-  testWidgets('dashboard service tiles navigate to valid destinations', (tester) async {
+  testWidgets('dashboard service tiles navigate to valid destinations', (
+    tester,
+  ) async {
     await tester.pumpWidget(_app());
     await tester.pumpAndSettle();
     await tester.tap(find.text('Laundries'));

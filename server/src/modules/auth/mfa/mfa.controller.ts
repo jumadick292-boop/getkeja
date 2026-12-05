@@ -1,10 +1,8 @@
 import type { NextFunction, Request, Response } from 'express';
-import { UnauthorizedError, ForbiddenError, HttpError } from '../../../shared/errors.js';
+import { UnauthorizedError } from '../../../shared/errors.js';
 import * as mfaService from './index.js';
-import { requireAuth } from '../auth.middleware.js';
 import * as authLoginService from '../auth.login.service.js';
 import type { AuthUser, MfaMethodType } from '../auth.types.js';
-import { loadEnv } from '../../../config/env.js';
 
 const SESSION_COOKIE = 'getkeja_session';
 const SESSION_DURATION_MS = 7 * 24 * 60 * 60 * 1000;
@@ -16,24 +14,6 @@ function setSessionCookie(res: Response, token: string, nodeEnv: string): void {
     sameSite: 'strict',
     maxAge: SESSION_DURATION_MS,
     path: '/',
-  });
-}
-
-function setAuthCookies(
-  res: Response,
-  accessToken: string,
-  refreshToken: string,
-  nodeEnv: string,
-): void {
-  const env = loadEnv();
-  const secure = nodeEnv === 'production';
-  res.setHeader('x-access-token', accessToken);
-  res.cookie('getkeja_refresh', refreshToken, {
-    httpOnly: true,
-    secure,
-    sameSite: secure ? 'strict' : 'lax',
-    maxAge: env.REFRESH_TOKEN_EXPIRY_DAYS * 24 * 60 * 60 * 1000,
-    path: '/api/v1/auth',
   });
 }
 
@@ -72,6 +52,10 @@ export async function mfaEnrollmentStart(req: Request, res: Response, next: Next
 
     sendSuccessResponse(res, result, 'MFA enrollment started');
   } catch (error) {
+    if (error instanceof Error && error.message.startsWith('Recovery codes are already configured')) {
+      sendErrorResponse(res, error.message, 'RECOVERY_CODES_ALREADY_CONFIGURED', 409);
+      return;
+    }
     next(error);
   }
 }
@@ -158,52 +142,7 @@ export async function mfaChallengeRequestCode(req: Request, res: Response, next:
 }
 
 export async function mfaEnrollmentSkip(req: Request, res: Response, next: NextFunction): Promise<void> {
-  try {
-    const user = req.user as AuthUser;
-    const authorization = req.get('authorization');
-    const enrollmentToken = authorization?.startsWith('MFA-Enrollment ')
-      ? authorization.slice('MFA-Enrollment '.length)
-      : '';
-    if (!user || !enrollmentToken) throw new UnauthorizedError();
-
-    const result = await authLoginService.skipMfaEnrollment(
-      enrollmentToken,
-      user.id,
-      {
-        deviceId: null,
-        userAgent: req.get('user-agent') || null,
-        ipAddress: req.ip || req.socket.remoteAddress || null,
-      },
-    );
-    setAuthCookies(
-      res,
-      result.accessToken,
-      result.refreshToken,
-      req.app.locals.nodeEnv,
-    );
-    sendSuccessResponse(res, {
-      authenticationStatus: 'complete',
-      user: {
-        id: result.user.id,
-        email: result.user.email,
-        firstName: result.user.firstName,
-        lastName: result.user.lastName,
-        roles: result.user.roles,
-        emailVerified: result.user.emailVerified,
-        phoneVerified: result.user.phoneVerified,
-      },
-      sessionId: result.sessionId,
-      expiresIn: result.expiresIn,
-      ...(req.get('x-client-platform') === 'mobile'
-        ? {
-            accessToken: result.accessToken,
-            refreshToken: result.refreshToken,
-          }
-        : {}),
-    }, 'MFA enrollment skipped for this account');
-  } catch (error) {
-    next(error);
-  }
+  sendErrorResponse(res, 'MFA enrollment is required before you can continue', 'MFA_ENROLLMENT_REQUIRED', 403);
 }
 
 export async function mfaStatus(req: Request, res: Response, next: NextFunction): Promise<void> {
@@ -302,6 +241,10 @@ export async function mfaAddMethod(req: Request, res: Response, next: NextFuncti
 
     sendSuccessResponse(res, result, 'MFA method added');
   } catch (error) {
+    if (error instanceof Error && error.message.startsWith('Recovery codes are already configured')) {
+      sendErrorResponse(res, error.message, 'RECOVERY_CODES_ALREADY_CONFIGURED', 409);
+      return;
+    }
     if (error instanceof Error && error.message.includes('Recent MFA verification required')) {
       sendErrorResponse(res, error.message, 'RECENT_MFA_REQUIRED', 403);
       return;
@@ -393,6 +336,10 @@ export async function mfaRegenerateRecoveryCodes(req: Request, res: Response, ne
     }
     if (error instanceof Error && error.message.includes('Recovery codes not configured')) {
       sendErrorResponse(res, error.message, 'RECOVERY_CODES_NOT_CONFIGURED', 400);
+      return;
+    }
+    if (error instanceof Error && error.message === 'Invalid recovery code') {
+      sendErrorResponse(res, 'Invalid or already used recovery code', 'MFA_VERIFICATION_FAILED', 400);
       return;
     }
     next(error);

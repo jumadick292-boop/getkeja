@@ -1,6 +1,7 @@
 import { createHmac, randomInt, timingSafeEqual } from 'node:crypto';
 import * as authRepository from '../auth.repository.js';
 import { createSmsProvider } from '../providers/sms.js';
+import { normalizePhoneNumber } from '../phone-number.js';
 import { loadEnv } from '../../../config/env.js';
 import type { MfaMethod } from '../auth.types.js';
 
@@ -36,22 +37,13 @@ function hashOtp(otp: string): string {
   return createHmac('sha256', getEnv().COOKIE_SECRET).update(otp).digest('hex');
 }
 
-function normalizeKenyanPhone(phone: string): string {
-  const cleaned = phone.replace(/[\s\-\(\)]/g, '');
-  if (cleaned.startsWith('+254')) return cleaned;
-  if (cleaned.startsWith('254')) return `+${cleaned}`;
-  if (cleaned.startsWith('0')) return `+254${cleaned.slice(1)}`;
-  if (cleaned.startsWith('7') || cleaned.startsWith('1')) return `+254${cleaned}`;
-  return cleaned;
-}
-
 export async function createSmsMfaMethod(
   userId: string,
   phoneNumber: string,
   methodName: string | null,
   isPrimary: boolean,
 ): Promise<MfaMethod> {
-  const normalizedPhone = normalizeKenyanPhone(phoneNumber);
+  const normalizedPhone = normalizePhoneNumber(phoneNumber);
 
   const method = await authRepository.createMfaMethod(
     userId,

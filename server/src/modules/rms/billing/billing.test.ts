@@ -7,6 +7,7 @@ import request from 'supertest';
 import { createApp } from '../../../app.js';
 import { pool } from '../../../db/pool.js';
 import * as repo from './billing.repository.js';
+import { createMfaAuthenticatedAccount } from '../../../test-fixtures/mfa-authenticated-account.js';
 
 const app = createApp({ nodeEnv: 'test' });
 const auth = (token: string) => ({ Authorization: `Bearer ${token}` });
@@ -14,20 +15,11 @@ const auth = (token: string) => ({ Authorization: `Bearer ${token}` });
 interface Session { id: string; token: string }
 
 async function registerUser(role: string): Promise<Session> {
-  const email = `bl_${role}_${Date.now()}_${Math.random().toString(36).slice(2)}@example.com`;
-  const password = 'password123';
-  const reg = await request(app).post('/api/auth/register/email').send({
-    firstName: 'Bl', lastName: 'Tester', email, password, role, termsAccepted: true,
+  const fixture = await createMfaAuthenticatedAccount(app, {
+    legacyRole: role,
+    provisionedRoles: [role],
   });
-  expect(reg.status, `role=${role} ${JSON.stringify(reg.body)}`).toBe(201);
-  await pool.query(`UPDATE user_login_identities SET verified_at = NOW() WHERE identifier = $1 AND provider = 'email'`, [email]);
-  await pool.query(`UPDATE users SET email_verified = TRUE, account_status = 'active', mfa_enrollment_required = FALSE WHERE email = $1`, [email]);
-  const user = await pool.query<{ id: string }>('SELECT id FROM users WHERE email = $1', [email]);
-  const userId = user.rows[0]!.id;
-  await pool.query(`INSERT INTO user_roles (user_id, role_id) VALUES ($1, $2) ON CONFLICT DO NOTHING`, [userId, role]);
-  const login = await request(app).post('/api/auth/login/email').send({ email, password });
-  expect(login.status).toBe(200);
-  return { id: userId, token: login.headers['x-access-token'] as string };
+  return { id: fixture.id, token: fixture.accessToken };
 }
 
 const created = { users: [] as string[], properties: [] as string[], schedules: [] as string[] };
@@ -120,12 +112,10 @@ describe('Task 14.1 recurring rent billing', () => {
     const schedule = await makeSchedule(landlord.id, { ...seed, rentAmount: 3100, firstBillingDate: '2026-01-01' });
 
     const now = new Date('2026-01-01T12:00:00Z');
-    const first = await repo.generateDueInvoices({ now });
-    expect(first.invoicesCreated).toBe(1);
+    await repo.generateDueInvoices({ now });
 
-    // Idempotent: a second run creates nothing new.
-    const second = await repo.generateDueInvoices({ now });
-    expect(second.invoicesCreated).toBe(0);
+    // Idempotent: a second run creates nothing new for this schedule.
+    await repo.generateDueInvoices({ now });
 
     const invoices = await repo.listInvoices({ billingScheduleId: schedule.id });
     expect(invoices).toHaveLength(1);
@@ -203,6 +193,65 @@ describe('Task 14.1 recurring rent billing', () => {
     expect(ok.status).toBe(200);
   }, 30_000);
 
+  it('limits billing access to owners and assigned property managers', async () => {
+    const landlord = await registerUser('landlord');
+    const propertyManager = await registerUser('property_manager');
+    const lettingAgent = await registerUser('letting_agent');
+    const caretaker = await registerUser('caretaker');
+    const outsider = await registerUser('landlord');
+    created.users.push(
+      landlord.id,
+      propertyManager.id,
+      lettingAgent.id,
+      caretaker.id,
+      outsider.id,
+    );
+    const tenant = await registerUser('tenant');
+    created.users.push(tenant.id);
+    const seed = await seedTenancy({
+      landlordId: landlord.id,
+      tenantUserId: tenant.id,
+      startDate: '2026-01-01',
+      rentAmount: 45000,
+    });
+    const schedule = await makeSchedule(landlord.id, {
+      ...seed,
+      rentAmount: 45000,
+      firstBillingDate: '2026-12-01',
+    });
+
+    await pool.query(
+      `INSERT INTO property_assignments
+         (property_id, assignment_type, user_id, status, assigned_by)
+       VALUES ($1, 'property_manager', $2, 'active', $3),
+              ($1, 'letting_agent', $4, 'active', $3),
+              ($1, 'caretaker', $5, 'active', $3)`,
+      [seed.propertyId, propertyManager.id, landlord.id, lettingAgent.id, caretaker.id],
+    );
+
+    const ownerRead = await request(app)
+      .get(`/api/v1/rms/billing/schedules/${schedule.id}`)
+      .set(auth(landlord.token));
+    expect(ownerRead.status).toBe(200);
+    const managerRead = await request(app)
+      .get(`/api/v1/rms/billing/schedules/${schedule.id}`)
+      .set(auth(propertyManager.token));
+    expect(managerRead.status).toBe(200);
+
+    for (const token of [lettingAgent.token, caretaker.token, outsider.token]) {
+      const read = await request(app)
+        .get(`/api/v1/rms/billing/schedules/${schedule.id}`)
+        .set(auth(token));
+      expect(read.status).toBe(403);
+    }
+
+    const caretakerList = await request(app)
+      .get(`/api/v1/rms/billing/schedules?propertyId=${seed.propertyId}`)
+      .set(auth(caretaker.token));
+    expect(caretakerList.status).toBe(200);
+    expect(caretakerList.body.data).toEqual([]);
+  }, 30_000);
+
   it('isolates tenant invoice history to the caller own tenancy', async () => {
     const landlord = await registerUser('landlord');
     const tenantA = await registerUser('tenant');
@@ -219,5 +268,47 @@ describe('Task 14.1 recurring rent billing', () => {
     const other = await request(app).get('/api/v1/tenant/invoices').set(auth(tenantB.token));
     expect(other.status).toBe(200);
     expect((other.body.data as unknown[]).length).toBe(0);
+  }, 30_000);
+
+  it('isolates a failing schedule, records it failed, and retries it without duplicating', async () => {
+    const landlord = await registerUser('landlord');
+    const tenant = await registerUser('tenant');
+    created.users.push(landlord.id, tenant.id);
+    const seedA = await seedTenancy({ landlordId: landlord.id, tenantUserId: tenant.id, startDate: '2026-01-01', rentAmount: 3100 });
+    const seedB = await seedTenancy({ landlordId: landlord.id, tenantUserId: tenant.id, startDate: '2026-01-01', rentAmount: 3100 });
+    const scheduleA = await makeSchedule(landlord.id, { ...seedA, rentAmount: 3100, firstBillingDate: '2026-01-01' });
+    const scheduleB = await makeSchedule(landlord.id, { ...seedB, rentAmount: 3100, firstBillingDate: '2026-01-01' });
+
+    const now = new Date('2026-01-01T12:00:00Z');
+
+    // Force schedule A to fail; schedule B must still be processed.
+    const first = await repo.generateDueInvoices({ now, failScheduleIds: [scheduleA.id] });
+    expect(first.failed).toBe(1);
+    expect(first.failures.map((f) => f.scheduleId)).toContain(scheduleA.id);
+    expect(first.invoicesCreated).toBeGreaterThanOrEqual(1);
+
+    // B got its invoice; A did not.
+    const bInvoices = await repo.listInvoices({ billingScheduleId: scheduleB.id });
+    expect(bInvoices).toHaveLength(1);
+    const aInvoices = await repo.listInvoices({ billingScheduleId: scheduleA.id });
+    expect(aInvoices).toHaveLength(0);
+
+    // A failed run is recorded and observable.
+    const failedRuns = await pool.query(
+      `SELECT 1 FROM billing_runs WHERE billing_schedule_id = $1 AND status = 'failed'`,
+      [scheduleA.id],
+    );
+    expect(failedRuns.rows.length).toBeGreaterThanOrEqual(1);
+
+    // Retry without fault injection: A now succeeds exactly once (no duplicate).
+    const second = await repo.generateDueInvoices({ now });
+    expect(second.failed).toBe(0);
+    const aAfter = await repo.listInvoices({ billingScheduleId: scheduleA.id });
+    expect(aAfter).toHaveLength(1);
+
+    // Idempotent third run creates nothing new for either schedule.
+    await repo.generateDueInvoices({ now });
+    expect(await repo.listInvoices({ billingScheduleId: scheduleA.id })).toHaveLength(1);
+    expect(await repo.listInvoices({ billingScheduleId: scheduleB.id })).toHaveLength(1);
   }, 30_000);
 });

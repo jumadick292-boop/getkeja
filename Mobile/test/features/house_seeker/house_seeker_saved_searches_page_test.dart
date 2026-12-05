@@ -5,12 +5,10 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
-import 'package:get_keja_mobile/core/widgets/design_widgets.dart';
 import 'package:get_keja_mobile/features/house_seeker/domain/entities/house_seeker_models.dart';
 import 'package:get_keja_mobile/features/house_seeker/domain/repositories/house_seeker_repository.dart';
 import 'package:get_keja_mobile/features/house_seeker/presentation/pages/house_seeker_saved_searches_page.dart';
 import 'package:get_keja_mobile/features/house_seeker/presentation/state/house_seeker_state.dart';
-import 'package:get_keja_mobile/l10n/generated/app_localizations.dart';
 
 import 'house_seeker_saved_test_utils.dart';
 

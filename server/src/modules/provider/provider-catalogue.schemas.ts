@@ -5,6 +5,7 @@ const domainEnum = z.enum([
   'moving', 'garbage', 'laundry', 'cleaning', 'plumbing', 'electrical', 'hvac',
   'pest_control', 'landscaping', 'carpentry', 'painting', 'roofing', 'flooring',
   'tiling', 'appliances', 'networking', 'solar', 'general',
+  'technical_installation',
 ]);
 const offeringStatusEnum = z.enum(['draft', 'active', 'paused', 'unavailable', 'archived']);
 const pricingModelEnum = z.enum([

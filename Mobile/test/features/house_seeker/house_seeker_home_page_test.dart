@@ -1,6 +1,10 @@
+import 'package:dio/dio.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:get_keja_mobile/core/api/api_client.dart';
+import 'package:get_keja_mobile/core/storage/secure_storage.dart';
+import 'package:get_keja_mobile/features/authentication/presentation/state/auth_state.dart';
 import 'package:get_keja_mobile/features/house_seeker/domain/entities/house_seeker_models.dart';
 import 'package:get_keja_mobile/features/house_seeker/domain/repositories/house_seeker_repository.dart';
 import 'package:get_keja_mobile/features/house_seeker/presentation/pages/house_seeker_home_page.dart';
@@ -25,6 +29,7 @@ class _FakeHouseSeekerRepository implements HouseSeekerRepository {
     String? q,
     String? city,
     String? county,
+    String? neighbourhood,
     String? propertyType,
     num? rentMin,
     num? rentMax,
@@ -32,6 +37,20 @@ class _FakeHouseSeekerRepository implements HouseSeekerRepository {
     int? bathrooms,
     String? furnished,
     String? amenities,
+    String? intent,
+    String? marketCategory,
+    String? intendedAudience,
+    num? floorAreaMin,
+    num? landAreaMin,
+    num? landAreaMax,
+    String? landAreaUnit,
+    num? floorAreaMax,
+    int? maxGuestsMin,
+    int? maxGuestsMax,
+    int? minAvailableBeds,
+    String? studentPriceBasis,
+    String? shortStayPriceBasis,
+    String? facilities,
     String sort = 'relevance',
     int limit = 20,
     int offset = 0,
@@ -53,6 +72,21 @@ class _FakeHouseSeekerRepository implements HouseSeekerRepository {
     num? rentMin,
     num? rentMax,
     int? bedrooms,
+    String? intent,
+    String? marketCategory,
+    String? intendedAudience,
+    String? furnished,
+    num? floorAreaMin,
+    num? landAreaMin,
+    num? landAreaMax,
+    String? landAreaUnit,
+    num? floorAreaMax,
+    int? maxGuestsMin,
+    int? maxGuestsMax,
+    int? minAvailableBeds,
+    String? studentPriceBasis,
+    String? shortStayPriceBasis,
+    String? facilities,
     int limit = 100,
   }) async => <ListingCardModel>[];
 
@@ -111,7 +145,7 @@ class _FakeHouseSeekerRepository implements HouseSeekerRepository {
   }) async => throw UnimplementedError();
 
   @override
-  Future<SavedSearchModel> runSavedSearch(String searchId) async =>
+  Future<SearchResultModel> runSavedSearch(String searchId) async =>
       throw UnimplementedError();
 
   @override
@@ -203,6 +237,7 @@ class _FakeHouseSeekerRepository implements HouseSeekerRepository {
   Future<MessageModel> sendMessage({
     required String conversationId,
     required String content,
+    String? clientMessageId,
   }) async => throw UnimplementedError();
 
   @override
@@ -251,11 +286,11 @@ class _FakeHouseSeekerRepository implements HouseSeekerRepository {
     int limit = 20,
     int offset = 0,
   }) async => ComparisonListModel(
-        items: <ComparisonListingModel>[],
-        total: 0,
-        limit: limit,
-        offset: offset,
-      );
+    items: <ComparisonListingModel>[],
+    total: 0,
+    limit: limit,
+    offset: offset,
+  );
 
   @override
   Future<ComparisonAddResult> addToComparison(String listingId) async =>
@@ -270,9 +305,46 @@ class _FakeHouseSeekerRepository implements HouseSeekerRepository {
       ComparisonClearResult(cleared: true, removedCount: 0);
 }
 
+class _MemoryStorage implements SecureStorageService {
+  @override
+  Future<void> delete(String key) async {}
+
+  @override
+  Future<void> deleteAll() async {}
+
+  @override
+  Future<bool> containsKey(String key) async => false;
+
+  @override
+  Future<String?> read(String key) async => null;
+
+  @override
+  Future<Map<String, String>> readAll() async => const {};
+
+  @override
+  Future<void> write(String key, String value) async {}
+
+  @override
+  Future<void> writeAll(Map<String, String> entries) async {}
+}
+
+class _TestAuthNotifier extends AuthNotifier {
+  _TestAuthNotifier()
+    : super(
+        ApiClient(
+          dio: Dio(BaseOptions(baseUrl: 'http://localhost')),
+          tokenStorage: AuthTokenStorage(_MemoryStorage()),
+        ),
+        AuthTokenStorage(_MemoryStorage()),
+      );
+}
+
 Widget _app({required HouseSeekerRepository repository}) {
   return ProviderScope(
-    overrides: [houseSeekerRepositoryProvider.overrideWithValue(repository)],
+    overrides: [
+      houseSeekerRepositoryProvider.overrideWithValue(repository),
+      authNotifierProvider.overrideWith((ref) => _TestAuthNotifier()),
+    ],
     child: MaterialApp(
       home: const HouseSeekerHomePage(),
       localizationsDelegates: AppLocalizations.localizationsDelegates,
@@ -295,6 +367,31 @@ void main() {
     expect(find.byType(HouseSeekerHomePage), findsOneWidget);
   });
 
+  testWidgets('explore home shows listing and service discovery categories', (
+    tester,
+  ) async {
+    tester.view.physicalSize = const Size(400, 1600);
+    tester.view.devicePixelRatio = 1;
+    addTearDown(tester.view.resetPhysicalSize);
+    addTearDown(tester.view.resetDevicePixelRatio);
+
+    await tester.pumpWidget(_app(repository: _FakeHouseSeekerRepository()));
+    await tester.pumpAndSettle();
+
+    expect(find.text('What are you looking for?'), findsOneWidget);
+    expect(find.text('Explore homes and listings'), findsOneWidget);
+    expect(find.text('Homes for rent'), findsOneWidget);
+    expect(find.text('Homes for sale'), findsOneWidget);
+    expect(find.text('Student housing'), findsOneWidget);
+    expect(find.text('Short stays'), findsOneWidget);
+    expect(find.text('Commercial spaces'), findsOneWidget);
+    expect(find.text('Land'), findsOneWidget);
+    expect(find.text('Services near you'), findsOneWidget);
+    expect(find.text('Moving company / mover'), findsOneWidget);
+    expect(find.text('Laundry services'), findsOneWidget);
+    expect(find.text('Garbage collection'), findsOneWidget);
+  });
+
   testWidgets(
     'house seeker home renders featured listings from the repository',
     (tester) async {
@@ -312,6 +409,7 @@ void main() {
         rentAmount: 45000,
         images: const <String>[],
         amenities: const <String>[],
+        videos: const <ListingVideo>[],
         bedrooms: 1,
         bathrooms: 1,
       );
@@ -323,6 +421,16 @@ void main() {
         ),
       );
       await tester.pumpAndSettle();
+      await tester.scrollUntilVisible(
+        find.text('Cosy 1BR Riverside'),
+        400,
+        scrollable: find
+            .descendant(
+              of: find.byType(CustomScrollView),
+              matching: find.byType(Scrollable),
+            )
+            .first,
+      );
 
       expect(find.text('Cosy 1BR Riverside'), findsOneWidget);
       expect(find.textContaining('KES 45,000'), findsOneWidget);
@@ -338,8 +446,20 @@ void main() {
       addTearDown(tester.view.resetDevicePixelRatio);
       await tester.pumpWidget(_app(repository: _FakeHouseSeekerRepository()));
       await tester.pumpAndSettle();
+      for (
+        var attempt = 0;
+        attempt < 10 && find.text('Featured homes').evaluate().isEmpty;
+        attempt++
+      ) {
+        await tester.drag(find.byType(CustomScrollView), const Offset(0, -400));
+        await tester.pumpAndSettle();
+      }
 
       expect(find.text('Featured homes'), findsWidgets);
+      expect(
+        find.text('Try adjusting your search to discover more rentals.'),
+        findsOneWidget,
+      );
     },
   );
 }

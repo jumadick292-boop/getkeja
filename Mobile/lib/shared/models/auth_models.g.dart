@@ -19,9 +19,16 @@ _AuthUser _$AuthUserFromJson(Map<String, dynamic> json) => _AuthUser(
       ? null
       : DateTime.parse(json['mfaEnrolledAt'] as String),
   accountStatus: json['accountStatus'] as String? ?? 'active',
+  registrationType: json['registrationType'] as String?,
   roles:
       (json['roles'] as List<dynamic>?)?.map((e) => e as String).toList() ??
       const <String>[],
+  permissions:
+      (json['permissions'] as List<dynamic>?)
+          ?.map((e) => e as String)
+          .toList() ??
+      const <String>[],
+  activeContext: json['activeContext'] as String?,
   lastMfaVerifiedAt: json['lastMfaVerifiedAt'] == null
       ? null
       : DateTime.parse(json['lastMfaVerifiedAt'] as String),
@@ -44,7 +51,10 @@ Map<String, dynamic> _$AuthUserToJson(_AuthUser instance) => <String, dynamic>{
   'mfaEnabled': instance.mfaEnabled,
   'mfaEnrolledAt': instance.mfaEnrolledAt?.toIso8601String(),
   'accountStatus': instance.accountStatus,
+  'registrationType': instance.registrationType,
   'roles': instance.roles,
+  'permissions': instance.permissions,
+  'activeContext': instance.activeContext,
   'lastMfaVerifiedAt': instance.lastMfaVerifiedAt?.toIso8601String(),
   'createdAt': instance.createdAt?.toIso8601String(),
   'updatedAt': instance.updatedAt?.toIso8601String(),

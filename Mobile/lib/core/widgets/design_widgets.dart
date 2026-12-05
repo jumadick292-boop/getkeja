@@ -635,6 +635,264 @@ class AppListSkeleton extends StatelessWidget {
   }
 }
 
+/// Compact, consistent metric tile for role dashboards. Values must come from
+/// the caller's existing backend state; this widget intentionally has no
+/// default value that could look like a real statistic.
+class AppDashboardSummaryCard extends StatelessWidget {
+  const AppDashboardSummaryCard({
+    required this.label,
+    required this.value,
+    required this.icon,
+    this.tone = AppDashboardSummaryTone.brand,
+    this.color,
+    this.onTap,
+    super.key,
+  });
+
+  final String label;
+  final String value;
+  final IconData icon;
+  final AppDashboardSummaryTone tone;
+  final Color? color;
+  final VoidCallback? onTap;
+
+  @override
+  Widget build(BuildContext context) {
+    final accent =
+        color ??
+        switch (tone) {
+          AppDashboardSummaryTone.brand => AppColors.brand,
+          AppDashboardSummaryTone.warning => AppColors.warning,
+          AppDashboardSummaryTone.error => AppColors.error,
+          AppDashboardSummaryTone.neutral => AppColors.navy,
+        };
+    return AppCard(
+      onTap: onTap,
+      padding: AppSpacing.compactCardPadding,
+      child: ConstrainedBox(
+        constraints: const BoxConstraints(minWidth: 132),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            DecoratedBox(
+              decoration: BoxDecoration(
+                color: accent.withValues(alpha: 0.10),
+                borderRadius: AppBorderRadius.smallRadius,
+              ),
+              child: Padding(
+                padding: const EdgeInsets.all(AppSpacing.sm),
+                child: Icon(icon, size: 20, color: accent),
+              ),
+            ),
+            const SizedBox(height: AppSpacing.md),
+            Text(value, style: AppTypography.headlineSmall),
+            const SizedBox(height: AppSpacing.xs),
+            Text(label, style: AppTypography.bodySmall),
+          ],
+        ),
+      ),
+    );
+  }
+}
+
+enum AppDashboardSummaryTone { brand, warning, error, neutral }
+
+/// Intentional empty state for dashboard sections, with an optional next step.
+class AppDashboardEmptyState extends StatelessWidget {
+  const AppDashboardEmptyState({
+    required this.title,
+    required this.message,
+    this.icon = Icons.inbox_outlined,
+    this.actionLabel,
+    this.onAction,
+    super.key,
+  });
+
+  final String title;
+  final String message;
+  final IconData icon;
+  final String? actionLabel;
+  final VoidCallback? onAction;
+
+  @override
+  Widget build(BuildContext context) => AppCard(
+    padding: const EdgeInsets.all(AppSpacing.lg),
+    child: Column(
+      children: [
+        Icon(icon, size: 30, color: AppColors.mutedText),
+        const SizedBox(height: AppSpacing.sm),
+        Text(
+          title,
+          style: AppTypography.titleMedium,
+          textAlign: TextAlign.center,
+        ),
+        const SizedBox(height: AppSpacing.xs),
+        Text(
+          message,
+          style: AppTypography.bodyMedium,
+          textAlign: TextAlign.center,
+        ),
+        if (actionLabel != null && onAction != null) ...[
+          const SizedBox(height: AppSpacing.md),
+          OutlinedButton(onPressed: onAction, child: Text(actionLabel!)),
+        ],
+      ],
+    ),
+  );
+}
+
+enum AppTimelineTone { neutral, info, success, warning, error }
+
+class AppTimelineEntry {
+  const AppTimelineEntry({
+    required this.title,
+    this.subtitle,
+    this.timestamp,
+    this.tone = AppTimelineTone.neutral,
+    this.icon,
+  });
+
+  final String title;
+  final String? subtitle;
+  final String? timestamp;
+  final AppTimelineTone tone;
+  final IconData? icon;
+}
+
+/// Shared vertical timeline for real workflow history events.
+class AppTimeline extends StatelessWidget {
+  const AppTimeline({required this.entries, this.emptyMessage, super.key});
+
+  final List<AppTimelineEntry> entries;
+  final String? emptyMessage;
+
+  @override
+  Widget build(BuildContext context) {
+    if (entries.isEmpty) {
+      return emptyMessage == null
+          ? const SizedBox.shrink()
+          : Padding(
+              padding: const EdgeInsets.symmetric(vertical: AppSpacing.sm),
+              child: Text(
+                emptyMessage!,
+                style: AppTypography.bodySmall.copyWith(
+                  color: AppColors.mutedText,
+                ),
+              ),
+            );
+    }
+
+    return Column(
+      children: [
+        for (var index = 0; index < entries.length; index++)
+          _TimelineRow(
+            entry: entries[index],
+            isLast: index == entries.length - 1,
+          ),
+      ],
+    );
+  }
+}
+
+class _TimelineRow extends StatelessWidget {
+  const _TimelineRow({required this.entry, required this.isLast});
+
+  final AppTimelineEntry entry;
+  final bool isLast;
+
+  @override
+  Widget build(BuildContext context) {
+    final color = switch (entry.tone) {
+      AppTimelineTone.neutral => AppColors.inactive,
+      AppTimelineTone.info => AppColors.navy,
+      AppTimelineTone.success => AppColors.success,
+      AppTimelineTone.warning => AppColors.warning,
+      AppTimelineTone.error => AppColors.error,
+    };
+    final semanticLabel = [
+      entry.title,
+      if (entry.subtitle?.isNotEmpty == true) entry.subtitle!,
+      if (entry.timestamp?.isNotEmpty == true) entry.timestamp!,
+    ].join(', ');
+
+    return Semantics(
+      label: semanticLabel,
+      child: Row(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          SizedBox(
+            width: 28,
+            child: Column(
+              children: [
+                Container(
+                  width: 22,
+                  height: 22,
+                  decoration: BoxDecoration(
+                    color: color.withValues(alpha: .12),
+                    shape: BoxShape.circle,
+                  ),
+                  child: Icon(
+                    entry.icon ?? _timelineIcon(entry.tone),
+                    size: 13,
+                    color: color,
+                  ),
+                ),
+                if (!isLast)
+                  Container(width: 2, height: 34, color: AppColors.border),
+              ],
+            ),
+          ),
+          const SizedBox(width: AppSpacing.sm),
+          Expanded(
+            child: Padding(
+              padding: const EdgeInsets.only(bottom: AppSpacing.md),
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Text(
+                    entry.title,
+                    style: AppTypography.bodyMedium.copyWith(
+                      color: AppColors.text,
+                      fontWeight: FontWeight.w600,
+                    ),
+                  ),
+                  if (entry.subtitle?.isNotEmpty == true) ...[
+                    const SizedBox(height: 2),
+                    Text(
+                      entry.subtitle!,
+                      style: AppTypography.bodySmall.copyWith(
+                        color: AppColors.mutedText,
+                      ),
+                    ),
+                  ],
+                  if (entry.timestamp?.isNotEmpty == true) ...[
+                    const SizedBox(height: 2),
+                    Text(
+                      entry.timestamp!,
+                      style: AppTypography.labelSmall.copyWith(
+                        color: AppColors.mutedText,
+                      ),
+                    ),
+                  ],
+                ],
+              ),
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+}
+
+IconData _timelineIcon(AppTimelineTone tone) => switch (tone) {
+  AppTimelineTone.neutral => Icons.circle_outlined,
+  AppTimelineTone.info => Icons.info_outline_rounded,
+  AppTimelineTone.success => Icons.check_rounded,
+  AppTimelineTone.warning => Icons.schedule_rounded,
+  AppTimelineTone.error => Icons.close_rounded,
+};
+
 enum NoticeType { info, success, warning, error }
 
 class AppLoadingIndicator extends StatelessWidget {
@@ -866,40 +1124,56 @@ class AppSectionHeader extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
-
-    return Column(
+    final titleBlock = Column(
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
-        Row(
-          children: [
-            Expanded(
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  Text(
-                    title,
-                    style: AppTypography.titleMedium.copyWith(
-                      color: theme.colorScheme.onSurface,
-                      fontWeight: FontWeight.w700,
-                    ),
-                  ),
-                  if (subtitle != null) ...[
-                    const SizedBox(height: 2),
-                    Text(
-                      subtitle!,
-                      style: AppTypography.bodySmall.copyWith(
-                        color: theme.colorScheme.onSurfaceVariant,
-                      ),
-                    ),
-                  ],
-                ],
-              ),
-            ),
-            if (action != null && onAction != null)
-              TextButton(onPressed: onAction, child: Text(action!)),
-          ],
+        Text(
+          title,
+          style: AppTypography.titleMedium.copyWith(
+            color: theme.colorScheme.onSurface,
+            fontWeight: FontWeight.w700,
+          ),
         ),
+        if (subtitle != null) ...[
+          const SizedBox(height: 2),
+          Text(
+            subtitle!,
+            style: AppTypography.bodySmall.copyWith(
+              color: theme.colorScheme.onSurfaceVariant,
+            ),
+          ),
+        ],
       ],
+    );
+    final actionButton = action != null && onAction != null
+        ? TextButton(onPressed: onAction, child: Text(action!))
+        : null;
+
+    return LayoutBuilder(
+      builder: (context, constraints) {
+        final compact =
+            constraints.maxWidth < 360 ||
+            MediaQuery.textScalerOf(context).scale(1) > 1.2;
+        if (compact) {
+          return Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              titleBlock,
+              if (actionButton != null)
+                Align(
+                  alignment: Alignment.centerRight,
+                  child: actionButton,
+                ),
+            ],
+          );
+        }
+        return Row(
+          children: [
+            Expanded(child: titleBlock),
+            if (actionButton != null) actionButton,
+          ],
+        );
+      },
     );
   }
 }
@@ -1021,6 +1295,9 @@ class AppSearchField extends StatelessWidget {
     this.hintText,
     this.prefixIcon = Icons.search,
     this.suffixIcon,
+    this.onChanged,
+    this.onClear,
+    this.clearTooltip,
     super.key,
   });
 
@@ -1029,6 +1306,9 @@ class AppSearchField extends StatelessWidget {
   final String? hintText;
   final IconData? prefixIcon;
   final Widget? suffixIcon;
+  final ValueChanged<String>? onChanged;
+  final VoidCallback? onClear;
+  final String? clearTooltip;
 
   @override
   Widget build(BuildContext context) {
@@ -1039,6 +1319,7 @@ class AppSearchField extends StatelessWidget {
       controller: controller,
       textInputAction: TextInputAction.search,
       onSubmitted: (_) => onSubmit(),
+      onChanged: onChanged,
       style: AppTypography.bodyLarge.copyWith(
         color: theme.colorScheme.onSurface,
       ),
@@ -1049,7 +1330,11 @@ class AppSearchField extends StatelessWidget {
         ),
         prefixIcon: prefixIcon != null ? Icon(prefixIcon, size: 20) : null,
         suffixIcon: suffixIcon != null
-            ? IconButton(icon: suffixIcon!, onPressed: onSubmit)
+            ? IconButton(
+                tooltip: clearTooltip,
+                icon: suffixIcon!,
+                onPressed: onClear ?? onSubmit,
+              )
             : null,
         filled: true,
         fillColor: theme.colorScheme.surface,
@@ -1065,6 +1350,63 @@ class AppSearchField extends StatelessWidget {
     );
   }
 }
+
+/// Shared mobile bottom sheet framing for filters, actions, and short forms.
+/// Callers own the content and business logic; the helper standardizes safe
+/// areas, drag handle, surface color, and top corner radius.
+Future<T?> showAppBottomSheet<T>({
+  required BuildContext context,
+  required WidgetBuilder builder,
+  bool isScrollControlled = false,
+  Color? backgroundColor,
+}) {
+  final theme = Theme.of(context);
+  return showModalBottomSheet<T>(
+    context: context,
+    builder: builder,
+    isScrollControlled: isScrollControlled,
+    useSafeArea: true,
+    showDragHandle: true,
+    backgroundColor: backgroundColor ?? theme.colorScheme.surface,
+    shape: const RoundedRectangleBorder(
+      borderRadius: BorderRadius.vertical(
+        top: Radius.circular(AppBorderRadius.xlarge),
+      ),
+    ),
+  );
+}
+
+Future<bool?> showAppConfirmationDialog({
+  required BuildContext context,
+  required String title,
+  required String message,
+  required String confirmLabel,
+  required String cancelLabel,
+  bool destructive = false,
+}) => showDialog<bool>(
+  context: context,
+  builder: (dialogContext) => AlertDialog(
+    shape: RoundedRectangleBorder(borderRadius: AppBorderRadius.largeRadius),
+    title: Text(title),
+    content: Text(message),
+    actions: [
+      TextButton(
+        onPressed: () => Navigator.of(dialogContext).pop(false),
+        child: Text(cancelLabel),
+      ),
+      FilledButton(
+        style: destructive
+            ? FilledButton.styleFrom(
+                backgroundColor: Theme.of(context).colorScheme.error,
+                foregroundColor: Theme.of(context).colorScheme.onError,
+              )
+            : null,
+        onPressed: () => Navigator.of(dialogContext).pop(true),
+        child: Text(confirmLabel),
+      ),
+    ],
+  ),
+);
 
 /// A reusable category selector chip for property types.
 class AppCategoryChip extends StatelessWidget {
@@ -1130,6 +1472,7 @@ class AppHeroBanner extends StatelessWidget {
     required this.onLocationChange,
     required this.onNotificationsTap,
     this.hasLocation = true,
+    this.showNotificationAction = true,
     super.key,
   });
 
@@ -1139,6 +1482,7 @@ class AppHeroBanner extends StatelessWidget {
   final VoidCallback onLocationChange;
   final VoidCallback onNotificationsTap;
   final bool hasLocation;
+  final bool showNotificationAction;
 
   @override
   Widget build(BuildContext context) {
@@ -1191,7 +1535,8 @@ class AppHeroBanner extends StatelessWidget {
             ),
           ),
           const SizedBox(width: AppSpacing.md),
-          _NotificationsButton(onTap: onNotificationsTap),
+          if (showNotificationAction)
+            _NotificationsButton(onTap: onNotificationsTap),
         ],
       ),
     );

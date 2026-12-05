@@ -6,7 +6,6 @@ import 'package:get_keja_mobile/app/theme/app_theme.dart';
 import 'package:get_keja_mobile/features/payments/data/datasources/payment_remote_datasource.dart';
 import 'package:get_keja_mobile/features/payments/data/repositories/payment_repository_impl.dart';
 import 'package:get_keja_mobile/features/payments/domain/entities/payment_models.dart';
-import 'package:get_keja_mobile/features/payments/domain/repositories/payment_repository.dart';
 import 'package:get_keja_mobile/features/payments/presentation/pages/payment_method_selection_page.dart';
 import 'package:get_keja_mobile/features/payments/presentation/state/payment_provider.dart';
 import 'package:get_keja_mobile/l10n/generated/app_localizations.dart';
@@ -31,6 +30,16 @@ class FakeRemoteDataSource implements PaymentRemoteDataSource {
   @override
   Future<MpesaInitiateResponse> initiateMpesaPayment({
     required String invoiceId,
+    required num amount,
+    required String phoneNumber,
+    String? idempotencyKey,
+  }) async {
+    throw UnimplementedError();
+  }
+
+  @override
+  Future<MpesaInitiateResponse> initiateDepositPayment({
+    required String depositId,
     required num amount,
     required String phoneNumber,
     String? idempotencyKey,
@@ -123,6 +132,58 @@ class FakeRemoteDataSource implements PaymentRemoteDataSource {
   }) async {
     throw UnimplementedError();
   }
+
+  @override
+  Future<List<DepositModel>> listManagedDeposits({
+    String? propertyId,
+    String? tenancyId,
+    String? status,
+  }) async => throw UnimplementedError();
+
+  @override
+  Future<DepositModel> getDepositDetail(String depositId) async =>
+      throw UnimplementedError();
+
+  @override
+  Future<DepositEligibilityModel> checkDepositEligibility(
+    String depositId,
+  ) async => throw UnimplementedError();
+
+  @override
+  Future<DepositDeductionModel> proposeDepositDeduction({
+    required String depositId,
+    required num amount,
+    required String currency,
+    required String reason,
+    required String description,
+    String? evidenceReference,
+    required String idempotencyKey,
+  }) async => throw UnimplementedError();
+
+  @override
+  Future<void> respondToDepositDeduction({
+    required String deductionId,
+    required String decision,
+    String? response,
+  }) async => throw UnimplementedError();
+
+  @override
+  Future<DepositSettlementModel> initiateDepositSettlement({
+    required String depositId,
+    required num amount,
+    required String idempotencyKey,
+  }) async => throw UnimplementedError();
+
+  @override
+  Future<void> submitDepositSettlementEvidence({
+    required String settlementId,
+    required String evidenceReference,
+    String? externalTransactionReference,
+  }) async => throw UnimplementedError();
+
+  @override
+  Future<DepositReconciliationModel> reconcileDeposit(String depositId) async =>
+      throw UnimplementedError();
 
   @override
   Future<DepositListResponse> listDeposits() async {

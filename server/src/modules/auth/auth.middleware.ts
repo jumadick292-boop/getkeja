@@ -181,7 +181,7 @@ export const requireAdminRole: RequestHandler = async (
       throw new UnauthorizedError();
     }
 
-    const hasAdminRole = await (await import('./auth.repository.js')).hasSystemRole(result.user.id);
+    const hasAdminRole = await (await import('./authorization.service.js')).hasPlatformAdminAccess(result.user.id);
     if (!hasAdminRole) {
       throw new ForbiddenError('Administrator access required');
     }

@@ -145,13 +145,26 @@ export async function createJobFromQuotation(
   const existing = await repo.findJobByRequestId(requestId);
   if (existing) return repo.getJobDetail(existing);
 
-  const reqRow = await pool.query<{ details: Record<string, unknown>; customer_user_id: string; category_id: string; domain: string }>(
-    `SELECT details, customer_user_id AS "customer_user_id", category_id, domain::text AS domain FROM service_requests WHERE id = $1`,
+  const reqRow = await pool.query<{ details: Record<string, unknown>; customer_user_id: string; category_id: string; domain: string; savedLocationId: string | null; serviceAddress: string | null }>(
+    `SELECT details, customer_user_id AS "customer_user_id", category_id, domain::text AS domain,
+            saved_location_id AS "savedLocationId", service_address AS "serviceAddress"
+       FROM service_requests WHERE id = $1`,
     [requestId],
   );
   if (!reqRow.rows[0]) throw new NotFoundError('Service request not found');
   const req = reqRow.rows[0];
   const scope = { ...(req.details ?? {}), ...(input.scope ?? {}) };
+  let serviceAddress = req.serviceAddress ?? input.serviceAddress ?? null;
+  if (req.savedLocationId) {
+    const location = await pool.query<{ formattedAddress: string | null }>(
+      `SELECT formatted_address AS "formattedAddress"
+         FROM saved_locations
+        WHERE id = $1 AND user_id = $2`,
+      [req.savedLocationId, req.customer_user_id],
+    );
+    if (!location.rows[0]) throw new ForbiddenError('The finishing service location is not owned by this customer');
+    serviceAddress = location.rows[0].formattedAddress ?? serviceAddress;
+  }
 
   const created = await transaction(async (client) => {
     await client.query(`SELECT id FROM service_requests WHERE id = $1 FOR UPDATE`, [requestId]);
@@ -169,7 +182,7 @@ export async function createJobFromQuotation(
       propertyId: input.propertyId ?? null,
       unitId: input.unitId ?? null,
       tenancyId: input.tenancyId ?? null,
-      serviceAddress: input.serviceAddress ?? null,
+      serviceAddress,
       agreedPrice: accepted.totalAmount,
       currency: accepted.currency,
       scope,
@@ -225,7 +238,8 @@ export async function reportException(userId: string, jobId: string, type: strin
 export async function decideAmendment(userId: string, jobId: string, amendmentId: string, decision: 'approve' | 'reject') {
   const job = await loadJobForCustomer(userId, jobId);
   await transaction(async (client) => {
-    await repo.decideAmendment(jobId, amendmentId, decision === 'approve' ? 'approved' : 'rejected', userId);
+    const resolved = await repo.decideAmendment(jobId, amendmentId, decision === 'approve' ? 'approved' : 'rejected', userId);
+    if (!resolved) throw new ConflictError('Amendment already decided');
     await repo.insertHistory(client, { jobId, action: `amendment_${decision}`, changedBy: userId });
   });
   return toCustomerDetail(await repo.getJobDetail(job));
@@ -234,7 +248,8 @@ export async function decideAmendment(userId: string, jobId: string, amendmentId
 export async function decideMaterial(userId: string, jobId: string, materialId: string, decision: 'approve' | 'reject') {
   const job = await loadJobForCustomer(userId, jobId);
   await transaction(async (client) => {
-    await repo.setMaterialApproval(jobId, materialId, decision === 'approve' ? 'approved' : 'rejected');
+    const resolved = await repo.setMaterialApproval(jobId, materialId, decision === 'approve' ? 'approved' : 'rejected');
+    if (!resolved) throw new ConflictError('Material proposal already decided');
     await repo.insertHistory(client, { jobId, action: `material_${decision}`, changedBy: userId });
   });
   return toCustomerDetail(await repo.getJobDetail(job));
@@ -353,7 +368,8 @@ export async function decideMaterialProvider(userId: string, organizationId: str
   if (!job) throw new NotFoundError('Finishing job not found');
   await assertProviderAccess(context, job, 'provider.finishing.propose_changes');
   await transaction(async (client) => {
-    await repo.setMaterialApproval(jobId, materialId, decision === 'approve' ? 'approved' : 'rejected');
+    const resolved = await repo.setMaterialApproval(jobId, materialId, decision === 'approve' ? 'approved' : 'rejected');
+    if (!resolved) throw new ConflictError('Material proposal already decided');
     await repo.insertHistory(client, { jobId, action: `material_${decision}`, changedBy: userId });
   });
   return repo.getJobDetail(job);

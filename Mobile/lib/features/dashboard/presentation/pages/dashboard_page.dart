@@ -6,7 +6,7 @@ import 'package:go_router/go_router.dart';
 import '../../../../l10n/generated/app_localizations.dart';
 
 import '../../../../app/theme/design_system.dart';
-import '../../../profile/presentation/widgets/profile_photo_avatar.dart';
+import '../../../../core/widgets/dashboard_shell.dart';
 import '../../../authentication/presentation/state/auth_state.dart';
 
 class DashboardPage extends ConsumerStatefulWidget {
@@ -17,63 +17,25 @@ class DashboardPage extends ConsumerStatefulWidget {
 }
 
 class _DashboardPageState extends ConsumerState<DashboardPage> {
-  int _selectedIndex = 0;
-
   @override
   Widget build(BuildContext context) {
     final authState = ref.watch(authNotifierProvider);
     final user = authState.user;
     final l10n = AppLocalizations.of(context)!;
 
-    final tabs = [
-      _HomeTab(
-        user: user,
-        onNotificationTap: () => context.push('/notifications'),
-      ),
-      _ExploreTab(),
-      _SiteVisitsTab(),
-      _ProfileTab(user: user),
-    ];
-
-    return Scaffold(
-      body: IndexedStack(index: _selectedIndex, children: tabs),
-      bottomNavigationBar: NavigationBar(
-        selectedIndex: _selectedIndex,
-        onDestinationSelected: (index) {
-          setState(() => _selectedIndex = index);
-        },
-        destinations: [
-          NavigationDestination(
-            icon: Icon(Icons.home_outlined),
-            selectedIcon: Icon(Icons.home_rounded),
-            label: l10n.home,
-          ),
-          NavigationDestination(
-            icon: Icon(Icons.explore_outlined),
-            selectedIcon: Icon(Icons.explore_rounded),
-            label: l10n.explore,
-          ),
-          NavigationDestination(
-            icon: Icon(Icons.event_outlined),
-            selectedIcon: Icon(Icons.event_rounded),
-            label: l10n.visits,
-          ),
-          NavigationDestination(
-            icon: Icon(Icons.person_outline),
-            selectedIcon: Icon(Icons.person_rounded),
-            label: l10n.profile,
-          ),
-        ],
-      ),
+    return DashboardShell(
+      title: l10n.home,
+      currentPath: '/dashboard',
+      destinations: DashboardMenus.general(l10n),
+      body: _HomeTab(user: user),
     );
   }
 }
 
 class _HomeTab extends StatelessWidget {
-  const _HomeTab({this.user, required this.onNotificationTap});
+  const _HomeTab({this.user});
 
   final AuthUser? user;
-  final VoidCallback onNotificationTap;
 
   @override
   Widget build(BuildContext context) {
@@ -82,7 +44,7 @@ class _HomeTab extends StatelessWidget {
       child: ListView(
         padding: const EdgeInsets.fromLTRB(20, 12, 20, 28),
         children: [
-          _HomeHeader(onNotifications: onNotificationTap),
+          const _HomeHeader(),
           const SizedBox(height: 20),
           _HeroCard(),
           const SizedBox(height: 24),
@@ -167,9 +129,7 @@ class _HomeTab extends StatelessWidget {
 }
 
 class _HomeHeader extends StatelessWidget {
-  const _HomeHeader({required this.onNotifications});
-
-  final VoidCallback onNotifications;
+  const _HomeHeader();
 
   @override
   Widget build(BuildContext context) {
@@ -229,16 +189,6 @@ class _HomeHeader extends StatelessWidget {
               ),
             ],
           ),
-        ),
-        IconButton(
-          onPressed: onNotifications,
-          tooltip: 'Notifications',
-          style: IconButton.styleFrom(
-            backgroundColor: theme.colorScheme.surface,
-            foregroundColor: theme.colorScheme.primary,
-            side: BorderSide(color: theme.colorScheme.outline),
-          ),
-          icon: const Icon(Icons.notifications_none_rounded),
         ),
       ],
     );
@@ -397,260 +347,6 @@ class _ServiceTile extends StatelessWidget {
             ],
           ),
         ),
-      ),
-    );
-  }
-}
-
-class _ExploreTab extends StatelessWidget {
-  const _ExploreTab();
-
-  @override
-  Widget build(BuildContext context) {
-    final textTheme = Theme.of(context).textTheme;
-
-    return SafeArea(
-      child: Padding(
-        padding: const EdgeInsets.fromLTRB(20, 12, 20, 20),
-        child: Column(
-          crossAxisAlignment: CrossAxisAlignment.start,
-          children: [
-            Row(
-              children: [
-                Container(
-                  width: 42,
-                  height: 42,
-                  decoration: BoxDecoration(
-                    color: AppColors.brand,
-                    borderRadius: BorderRadius.circular(13),
-                  ),
-                  child: Icon(
-                    Icons.explore_outlined,
-                    color: AppColors.navy,
-                    size: 22,
-                  ),
-                ),
-                const SizedBox(width: 12),
-                Text(
-                  'Explore',
-                  style: textTheme.titleLarge?.copyWith(
-                    fontWeight: FontWeight.w700,
-                  ),
-                ),
-              ],
-            ),
-            Expanded(
-              child: Center(
-                child: Column(
-                  mainAxisSize: MainAxisSize.min,
-                  children: [
-                    Container(
-                      width: 72,
-                      height: 72,
-                      decoration: BoxDecoration(
-                        color: Theme.of(context).colorScheme.primaryContainer,
-                        shape: BoxShape.circle,
-                      ),
-                      child: Icon(
-                        Icons.explore_outlined,
-                        size: 32,
-                        color: Theme.of(context).colorScheme.onPrimaryContainer,
-                      ),
-                    ),
-                    const SizedBox(height: 16),
-                    Text(
-                      'Browse neighbourhoods, compare rents and save the homes you like.',
-                      textAlign: TextAlign.center,
-                      style: textTheme.bodySmall?.copyWith(
-                        color: Theme.of(context).colorScheme.onSurfaceVariant,
-                      ),
-                    ),
-                    const SizedBox(height: 16),
-                    FilledButton.icon(
-                      onPressed: () => context.push('/house-seeker/search'),
-                      icon: const Icon(Icons.search),
-                      label: const Text('Browse homes'),
-                    ),
-                  ],
-                ),
-              ),
-            ),
-          ],
-        ),
-      ),
-    );
-  }
-}
-
-class _SiteVisitsTab extends StatelessWidget {
-  const _SiteVisitsTab();
-
-  @override
-  Widget build(BuildContext context) {
-    final textTheme = Theme.of(context).textTheme;
-
-    return SafeArea(
-      child: Padding(
-        padding: const EdgeInsets.fromLTRB(20, 12, 20, 20),
-        child: Column(
-          crossAxisAlignment: CrossAxisAlignment.start,
-          children: [
-            Row(
-              children: [
-                Container(
-                  width: 42,
-                  height: 42,
-                  decoration: BoxDecoration(
-                    color: AppColors.brand,
-                    borderRadius: BorderRadius.circular(13),
-                  ),
-                  child: Icon(
-                    Icons.event_available_outlined,
-                    color: AppColors.navy,
-                    size: 22,
-                  ),
-                ),
-                const SizedBox(width: 12),
-                Text(
-                  'Site visits',
-                  style: textTheme.titleLarge?.copyWith(
-                    fontWeight: FontWeight.w700,
-                  ),
-                ),
-              ],
-            ),
-            Expanded(
-              child: Center(
-                child: Column(
-                  mainAxisSize: MainAxisSize.min,
-                  children: [
-                    Container(
-                      width: 72,
-                      height: 72,
-                      decoration: BoxDecoration(
-                        color: Theme.of(context).colorScheme.primaryContainer,
-                        shape: BoxShape.circle,
-                      ),
-                      child: Icon(
-                        Icons.event_available_outlined,
-                        size: 32,
-                        color: Theme.of(context).colorScheme.onPrimaryContainer,
-                      ),
-                    ),
-                    const SizedBox(height: 16),
-                    Text(
-                      'Book viewings with landlords and keep track of every visit.',
-                      textAlign: TextAlign.center,
-                      style: textTheme.bodySmall?.copyWith(
-                        color: Theme.of(context).colorScheme.onSurfaceVariant,
-                      ),
-                    ),
-                    const SizedBox(height: 16),
-                    FilledButton.icon(
-                      onPressed: () => context.push('/house-seeker/visits'),
-                      icon: const Icon(Icons.event_available),
-                      label: const Text('View site visits'),
-                    ),
-                  ],
-                ),
-              ),
-            ),
-          ],
-        ),
-      ),
-    );
-  }
-}
-
-class _ProfileTab extends ConsumerWidget {
-  const _ProfileTab({this.user});
-
-  final AuthUser? user;
-
-  @override
-  Widget build(BuildContext context, WidgetRef ref) {
-    final colors = Theme.of(context).colorScheme;
-    final name = [
-      user?.firstName,
-      user?.lastName,
-    ].whereType<String>().where((part) => part.isNotEmpty).join(' ');
-    final email = user?.email;
-    final initialsSource = name.isNotEmpty ? name : email;
-
-    return SafeArea(
-      child: ListView(
-        padding: const EdgeInsets.all(24),
-        children: [
-          const SizedBox(height: 24),
-          Center(
-            child: ProfilePhotoAvatar(
-              radius: 34,
-              initials: initialsSource?.isNotEmpty == true
-                  ? initialsSource![0].toUpperCase()
-                  : 'G',
-            ),
-          ),
-          const SizedBox(height: 16),
-          Text(
-            name.isNotEmpty ? name : 'GetKeja member',
-            textAlign: TextAlign.center,
-            style: Theme.of(
-              context,
-            ).textTheme.titleLarge?.copyWith(fontWeight: FontWeight.w700),
-          ),
-          const SizedBox(height: 4),
-          Text(
-            email ?? '',
-            textAlign: TextAlign.center,
-            style: TextStyle(color: colors.onSurfaceVariant),
-          ),
-          const SizedBox(height: 28),
-          OutlinedButton.icon(
-            onPressed: () => context.push('/profile'),
-            icon: const Icon(Icons.person_outline_rounded),
-            label: const Text('View profile'),
-            style: OutlinedButton.styleFrom(
-              minimumSize: const Size(double.infinity, 48),
-            ),
-          ),
-          const SizedBox(height: 12),
-          OutlinedButton.icon(
-            onPressed: () => context.push('/account'),
-            icon: const Icon(Icons.settings_outlined),
-            label: const Text('Settings'),
-            style: OutlinedButton.styleFrom(
-              minimumSize: const Size(double.infinity, 48),
-            ),
-          ),
-          const SizedBox(height: 12),
-          OutlinedButton.icon(
-            onPressed: () async {
-              try {
-                await ref
-                    .read(authNotifierProvider.notifier)
-                    .handleAction(const AuthAction.logout());
-              } on Exception {
-                if (!context.mounted) return;
-                ScaffoldMessenger.of(context).showSnackBar(
-                  const SnackBar(
-                    content: Text(
-                      'Signed out on this device, but the server session could not be revoked.',
-                    ),
-                  ),
-                );
-              } finally {
-                if (context.mounted) context.go('/welcome');
-              }
-            },
-            icon: const Icon(Icons.logout_rounded),
-            label: const Text('Sign out'),
-            style: OutlinedButton.styleFrom(
-              minimumSize: const Size(double.infinity, 48),
-              foregroundColor: Theme.of(context).colorScheme.error,
-              side: BorderSide(color: Theme.of(context).colorScheme.error),
-            ),
-          ),
-        ],
       ),
     );
   }

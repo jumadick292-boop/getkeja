@@ -16,6 +16,7 @@ import * as tenantRepo from '../tenant/tenant.repository.js';
 import * as landlordRepo from '../landlord/landlord.repository.js';
 import * as authz from '../auth/authorization.service.js';
 import * as paymentService from './payment.service.js';
+import * as depositManagementService from './deposit-management.service.js';
 import {
   mpesaDarajaAdapter,
   mpesaPaybillAdapter,
@@ -26,6 +27,8 @@ import { pesapalAdapter } from './pesapal.service.js';
 import { pool } from '../../db/pool.js';
 import {
   initiateMpesaPaymentSchema,
+  initiateDepositPaymentSchema,
+  recordReversalSchema,
   receiptQuerySchema,
   statementQuerySchema,
 } from './payments.schema.js';
@@ -237,6 +240,52 @@ export async function initiatePayment(
       provider: result.provider,
       message:
         'Complete the payment through your selected channel. Confirmation may take a short time.',
+    },
+  });
+}
+
+/**
+ * POST /api/v1/payments/deposits/:depositId/payments
+ * Start a provider-backed payment against the caller's own deposit obligation.
+ */
+export async function initiateDepositPayment(
+  req: AuthenticatedRequest,
+  res: Response,
+) {
+  const { userId, tenant, activeTenancy } = await resolveTenantTenancy(req);
+  const { depositId } = req.params as { depositId: string };
+  const data = initiateDepositPaymentSchema.parse(req.body);
+  const deposit = await pool.query<{ id: string }>(
+    `SELECT id FROM tenant_deposits
+      WHERE id = $1 AND tenant_id = $2 AND tenancy_id = $3`,
+    [depositId, tenant.id, activeTenancy.id],
+  );
+  if (!deposit.rows[0]) throw new NotFoundError('Deposit obligation not found');
+
+  const result = await paymentService.initiateDepositPayment({
+    depositId,
+    tenantId: tenant.id,
+    amount: data.amount,
+    phoneNumber: data.phoneNumber,
+    idempotencyKey: data.idempotencyKey ?? `deposit:${depositId}:${Date.now()}`,
+    createdBy: userId,
+    provider: data.provider,
+    merchantReference: data.merchantReference,
+  });
+
+  res.status(201).json({
+    success: true,
+    data: {
+      status: result.status,
+      paymentTransactionId: result.paymentTransactionId,
+      providerTransactionId: result.providerTransactionId,
+      checkoutRequestId: result.providerTransactionId,
+      merchantRequestId: result.merchantRequestId,
+      checkoutUrl: result.checkoutUrl,
+      amount: result.amount,
+      depositId,
+      provider: result.provider,
+      message: 'Payment is pending provider confirmation.',
     },
   });
 }
@@ -545,39 +594,9 @@ export async function getStatement(req: AuthenticatedRequest, res: Response) {
  * Deposit information for the authenticated tenant.
  */
 export async function listDeposits(req: AuthenticatedRequest, res: Response) {
-  const { tenant, activeTenancy } = await resolveTenantTenancy(req);
-
-  const deposits = await pool.query(
-    `SELECT id, expected_amount as "expectedAmount",
-            received_amount as "receivedAmount",
-            outstanding_amount as "outstandingAmount", currency, status,
-            deposit_scheme_reference as "depositSchemeReference",
-            held_by as "heldBy", refund_due_date as "refundDueDate",
-            refund_amount as "refundAmount", refunded_at as "refundedAt",
-            created_at as "createdAt", updated_at as "updatedAt"
-     FROM tenant_deposits
-     WHERE tenant_id = $1
-     ORDER BY created_at DESC`,
-    [tenant.id],
-  );
-
-  const depositIds = deposits.rows.map((r) => r.id);
-  let transactions: any[] = [];
-  if (depositIds.length > 0) {
-    const tx = await pool.query(
-      `SELECT id, deposit_id as "depositId",
-              transaction_type as "transactionType", amount, currency,
-              transaction_date as "transactionDate", reference, notes,
-              created_at as "createdAt"
-       FROM deposit_transactions
-       WHERE deposit_id = ANY($1)
-       ORDER BY transaction_date DESC`,
-      [depositIds],
-    );
-    transactions = tx.rows;
-  }
-
-  res.json({ success: true, data: { deposits: deposits.rows, transactions } });
+  const userId = assertAuth(req);
+  const data = await depositManagementService.listTenantDeposits(userId);
+  res.json({ success: true, data });
 }
 
 /**
@@ -669,22 +688,18 @@ export async function recordReversal(req: AuthenticatedRequest, res: Response) {
     reason,
     providerReversalId,
     providerPayload,
-  } = req.body;
-
-  if (!paymentTransactionId || !reversalReference || !amount || !reason) {
-    throw new ValidationError(
-      'paymentTransactionId, reversalReference, amount and reason are required',
-    );
-  }
+    currency,
+  } = recordReversalSchema.parse(req.body);
 
   const id = await paymentService.recordPaymentReversal({
     paymentTransactionId,
     reversalReference,
     providerReversalId: providerReversalId ?? null,
-    amount: Number(amount),
+    amount,
+    currency,
     reason,
     createdBy: userId,
-    providerPayload: providerPayload ?? null,
+    providerPayload: providerPayload ?? undefined,
   });
 
   res.status(201).json({ success: true, data: { id } });

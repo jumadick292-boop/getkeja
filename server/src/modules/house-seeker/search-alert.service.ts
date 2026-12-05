@@ -6,12 +6,16 @@
 // existing pg-boss worker infrastructure. Does not create a duplicate
 // notification system or job queue.
 
-import { pool } from '../../db/pool.js';
-import { NotificationService } from '../auth/notification.service.js';
-import type { NotificationCategory, NotificationChannel } from '../auth/auth.types.js';
+import { pool } from "../../db/pool.js";
+import { NotificationService } from "../auth/notification.service.js";
+import type {
+  NotificationCategory,
+  NotificationChannel,
+} from "../auth/auth.types.js";
+import { listingMatchesSavedSearchCriteria } from "./search-alert-matcher.js";
 
 // Search alert frequencies.
-export type SearchAlertFrequency = 'immediate' | 'daily' | 'weekly';
+export type SearchAlertFrequency = "immediate" | "daily" | "weekly";
 
 // How far back to look for recently published listings when backfilling alerts.
 const RECENT_LISTINGS_WINDOW_MINUTES = 60;
@@ -23,103 +27,14 @@ const MAX_SAVED_SEARCHES_PER_BATCH = 500;
 const MAX_NOTIFICATIONS_PER_BATCH = 100;
 
 // Category used for search-alert notifications.
-const SEARCH_ALERT_CATEGORY: NotificationCategory = 'property';
+const SEARCH_ALERT_CATEGORY: NotificationCategory = "property";
 
 // Channels used for search-alert notifications (respect user preferences).
-const SEARCH_ALERT_CHANNELS: NotificationChannel[] = ['in_app', 'email', 'push'];
-
-/**
- * Check whether a listing matches a saved search's criteria.
- * Reuses the same field semantics as the search API.
- */
-function listingMatchesCriteria(
-  listing: Record<string, unknown>,
-  criteria: Record<string, unknown>,
-): boolean {
-  // Keyword search.
-  if (criteria.q) {
-    const q = String(criteria.q).toLowerCase();
-    const haystack = [
-      listing.title,
-      listing.description,
-      listing.propertyTitle,
-      listing.address,
-      listing.city,
-      listing.county,
-    ]
-      .filter(Boolean)
-      .join(' ')
-      .toLowerCase();
-    if (!haystack.includes(q)) return false;
-  }
-
-  // City.
-  if (criteria.city && listing.city) {
-    if (String(listing.city).toLowerCase() !== String(criteria.city).toLowerCase()) return false;
-  }
-
-  // County.
-  if (criteria.county && listing.county) {
-    if (String(listing.county).toLowerCase() !== String(criteria.county).toLowerCase()) return false;
-  }
-
-  // Neighbourhood (matched against address).
-  if (criteria.neighbourhood && listing.address) {
-    if (!String(listing.address).toLowerCase().includes(String(criteria.neighbourhood).toLowerCase()))
-      return false;
-  }
-
-  // Property type.
-  if (criteria.propertyType && listing.propertyType) {
-    if (String(listing.propertyType).toLowerCase() !== String(criteria.propertyType).toLowerCase())
-      return false;
-  }
-
-  // Price range.
-  const rentAmount = listing.rentAmount !== null && listing.rentAmount !== undefined
-    ? Number(listing.rentAmount)
-    : null;
-  if (rentAmount === null) {
-    // If the listing has no price, it can't match a price range.
-    if (criteria.rentMin !== undefined || criteria.rentMax !== undefined) return false;
-  } else {
-    if (criteria.rentMin !== undefined && rentAmount < Number(criteria.rentMin)) return false;
-    if (criteria.rentMax !== undefined && rentAmount > Number(criteria.rentMax)) return false;
-  }
-
-  // Bedrooms.
-  if (criteria.bedrooms !== undefined) {
-    const bedrooms = listing.bedrooms !== null && listing.bedrooms !== undefined
-      ? Number(listing.bedrooms)
-      : null;
-    if (bedrooms === null || bedrooms < Number(criteria.bedrooms)) return false;
-  }
-
-  // Bathrooms.
-  if (criteria.bathrooms !== undefined) {
-    const bathrooms = listing.bathrooms !== null && listing.bathrooms !== undefined
-      ? Number(listing.bathrooms)
-      : null;
-    if (bathrooms === null || bathrooms < Number(criteria.bathrooms)) return false;
-  }
-
-  // Furnished.
-  if (criteria.furnished !== undefined && listing.furnished !== undefined) {
-    const wanted = String(criteria.furnished) === 'true';
-    if (Boolean(listing.furnished) !== wanted) return false;
-  }
-
-  // Amenities (comma-separated string, matched against JSONB ? operator).
-  if (criteria.amenities && listing.amenities) {
-    const amenities = String(criteria.amenities).split(',').map((a) => a.trim()).filter(Boolean);
-    const listingAmenities = listing.amenities as unknown as Record<string, unknown>;
-    for (const amenity of amenities) {
-      if (!(amenity in listingAmenities)) return false;
-    }
-  }
-
-  return true;
-}
+const SEARCH_ALERT_CHANNELS: NotificationChannel[] = [
+  "in_app",
+  "email",
+  "push",
+];
 
 /**
  * Determine whether an alert should be sent now based on frequency and
@@ -131,18 +46,22 @@ function shouldSendAlert(
 ): boolean {
   const now = new Date();
   switch (frequency) {
-    case 'immediate':
+    case "immediate":
       return true;
-    case 'daily':
+    case "daily":
       if (!lastAlertedAt) return true;
       const lastAlertDate = new Date(lastAlertedAt);
-      return now.getDate() !== lastAlertDate.getDate() ||
-             now.getMonth() !== lastAlertDate.getMonth() ||
-             now.getFullYear() !== lastAlertDate.getFullYear();
-    case 'weekly':
+      return (
+        now.getDate() !== lastAlertDate.getDate() ||
+        now.getMonth() !== lastAlertDate.getMonth() ||
+        now.getFullYear() !== lastAlertDate.getFullYear()
+      );
+    case "weekly":
       if (!lastAlertedAt) return true;
       const lastAlert = new Date(lastAlertedAt);
-      const daysDiff = Math.floor((now.getTime() - lastAlert.getTime()) / (1000 * 60 * 60 * 24));
+      const daysDiff = Math.floor(
+        (now.getTime() - lastAlert.getTime()) / (1000 * 60 * 60 * 24),
+      );
       return daysDiff >= 7;
     default:
       return true;
@@ -163,7 +82,7 @@ function formatPropertySummary(listing: Record<string, unknown>): string {
   if (listing.rentAmount !== null && listing.rentAmount !== undefined) {
     parts.push(`KES ${Number(listing.rentAmount)}`);
   }
-  return parts.join(' · ');
+  return parts.join(" · ");
 }
 
 export class SearchAlertService {
@@ -185,9 +104,17 @@ export class SearchAlertService {
     const listingResult = await pool.query(
       `SELECT pl.id AS "listingId", pl.title, pl.description, p.title AS "propertyTitle",
               p.city, p.county, p.address, p.property_type AS "propertyType",
+              p.listing_intent AS "listingIntent", p.market_category AS "marketCategory",
+              p.intended_audience AS "intendedAudience",
               COALESCE(pl.rent_amount, u.rent_amount) AS "rentAmount",
               u.bedrooms, u.bathrooms, pl.furnished,
               COALESCE(NULLIF(pl.amenities, '[]'::jsonb), NULLIF(p.amenities, '[]'::jsonb), '[]'::jsonb) AS amenities,
+              p.commercial_details AS "commercialDetails",
+              p.student_details AS "studentDetails",
+              p.short_stay_details AS "shortStayDetails",
+              p.land_details AS "landDetails",
+              (SELECT COALESCE(sum(sr.available_beds), 0)::int
+                 FROM student_rooms sr WHERE sr.property_id = p.id) AS "availableBeds",
               pl.status
        FROM property_listings pl
        JOIN properties p ON p.id = pl.property_id
@@ -199,7 +126,8 @@ export class SearchAlertService {
     if (!listing) return { matched: 0, notified: 0, skipped: 0 };
 
     // Only match published listings.
-    if (listing.status !== 'published') return { matched: 0, notified: 0, skipped: 0 };
+    if (listing.status !== "published")
+      return { matched: 0, notified: 0, skipped: 0 };
 
     // Fetch all active saved searches with alerts enabled, in bounded batches.
     const searchesResult = await pool.query(
@@ -220,9 +148,10 @@ export class SearchAlertService {
 
     for (const search of savedSearches) {
       const criteria = (search.criteria as Record<string, unknown>) ?? {};
-      const frequency = (search.alertFrequency as SearchAlertFrequency) ?? 'immediate';
+      const frequency =
+        (search.alertFrequency as SearchAlertFrequency) ?? "immediate";
 
-      if (!listingMatchesCriteria(listing, criteria)) {
+      if (!listingMatchesSavedSearchCriteria(listing, criteria)) {
         skipped++;
         continue;
       }
@@ -256,7 +185,7 @@ export class SearchAlertService {
         await this.notificationService.createAndSend({
           userId: search.userId as string,
           organisationId: null,
-          eventType: 'saved_search.match',
+          eventType: "saved_search.match",
           category: SEARCH_ALERT_CATEGORY,
           title,
           body,
@@ -269,7 +198,7 @@ export class SearchAlertService {
             searchName,
             summary,
           },
-          priority: 'normal',
+          priority: "normal",
           expiresAt: null,
           channels: SEARCH_ALERT_CHANNELS,
         });
@@ -291,7 +220,10 @@ export class SearchAlertService {
         notified++;
       } catch (error) {
         // Notification failures must not break the matching loop.
-        console.error(`Failed to create alert for saved search ${search.id}:`, error);
+        console.error(
+          `Failed to create alert for saved search ${search.id}:`,
+          error,
+        );
       }
     }
 
@@ -328,7 +260,9 @@ export class SearchAlertService {
 
     for (const listing of listings) {
       processed++;
-      const res = await this.matchListingAgainstSavedSearches(listing.listingId as string);
+      const res = await this.matchListingAgainstSavedSearches(
+        listing.listingId as string,
+      );
       matched += res.matched;
       notified += res.notified;
     }
@@ -345,7 +279,12 @@ export class SearchAlertService {
     searchId: string,
     limit: number,
     offset: number,
-  ): Promise<{ items: Record<string, unknown>[]; total: number; limit: number; offset: number }> {
+  ): Promise<{
+    items: Record<string, unknown>[];
+    total: number;
+    limit: number;
+    offset: number;
+  }> {
     const searchResult = await pool.query(
       `SELECT id, name, criteria, alerts_enabled AS "alertsEnabled",
               alert_frequency AS "alertFrequency"
@@ -353,43 +292,68 @@ export class SearchAlertService {
       [searchId, userId],
     );
     const search = searchResult.rows[0];
-    if (!search) throw new Error('Saved search not found');
+    if (!search) throw new Error("Saved search not found");
 
     const criteria = (search.criteria as Record<string, unknown>) ?? {};
 
     // Build the WHERE clause using the same logic as the search API.
     const values: unknown[] = [userId];
     let bindIdx = 1;
-    const bind = (value: unknown) => { values.push(value); return `$${bindIdx++}`; };
+    const bind = (value: unknown) => {
+      values.push(value);
+      return `$${bindIdx++}`;
+    };
 
     const where: string[] = ["pl.status = 'published'"];
     if (criteria.q) {
       const like = bind(`%${String(criteria.q)}%`);
-      where.push(`(pl.title ILIKE ${like} OR pl.description ILIKE ${like} OR p.address ILIKE ${like} OR p.city ILIKE ${like} OR p.county ILIKE ${like})`);
+      where.push(
+        `(pl.title ILIKE ${like} OR pl.description ILIKE ${like} OR p.address ILIKE ${like} OR p.city ILIKE ${like} OR p.county ILIKE ${like})`,
+      );
     }
-    if (criteria.city) where.push(`p.city ILIKE ${bind(String(criteria.city))}`);
-    if (criteria.county) where.push(`p.county ILIKE ${bind(String(criteria.county))}`);
-    if (criteria.neighbourhood) where.push(`p.address ILIKE ${bind(String(criteria.neighbourhood))}`);
-    if (criteria.propertyType) where.push(`p.property_type = ${bind(String(criteria.propertyType))}`);
-    if (criteria.rentMin !== undefined) where.push(`COALESCE(pl.rent_amount, u.rent_amount) >= ${bind(Number(criteria.rentMin))}`);
-    if (criteria.rentMax !== undefined) where.push(`COALESCE(pl.rent_amount, u.rent_amount) <= ${bind(Number(criteria.rentMax))}`);
-    if (criteria.bedrooms !== undefined) where.push(`u.bedrooms = ${bind(Number(criteria.bedrooms))}`);
-    if (criteria.bathrooms !== undefined) where.push(`u.bathrooms >= ${bind(Number(criteria.bathrooms))}`);
-    if (criteria.furnished !== undefined) where.push(`pl.furnished = ${bind(String(criteria.furnished) === 'true')}`);
+    if (criteria.city)
+      where.push(`p.city ILIKE ${bind(String(criteria.city))}`);
+    if (criteria.county)
+      where.push(`p.county ILIKE ${bind(String(criteria.county))}`);
+    if (criteria.neighbourhood)
+      where.push(`p.address ILIKE ${bind(String(criteria.neighbourhood))}`);
+    if (criteria.propertyType)
+      where.push(`p.property_type = ${bind(String(criteria.propertyType))}`);
+    if (criteria.rentMin !== undefined)
+      where.push(
+        `COALESCE(pl.rent_amount, u.rent_amount) >= ${bind(Number(criteria.rentMin))}`,
+      );
+    if (criteria.rentMax !== undefined)
+      where.push(
+        `COALESCE(pl.rent_amount, u.rent_amount) <= ${bind(Number(criteria.rentMax))}`,
+      );
+    if (criteria.bedrooms !== undefined)
+      where.push(`u.bedrooms = ${bind(Number(criteria.bedrooms))}`);
+    if (criteria.bathrooms !== undefined)
+      where.push(`u.bathrooms >= ${bind(Number(criteria.bathrooms))}`);
+    if (criteria.furnished !== undefined)
+      where.push(
+        `pl.furnished = ${bind(String(criteria.furnished) === "true")}`,
+      );
     if (criteria.amenities) {
-      for (const amenity of String(criteria.amenities).split(',').map((a) => a.trim()).filter(Boolean)) {
+      for (const amenity of String(criteria.amenities)
+        .split(",")
+        .map((a) => a.trim())
+        .filter(Boolean)) {
         const key = bind(amenity);
-        where.push(`(COALESCE(NULLIF(pl.amenities, '[]'::jsonb), NULLIF(p.amenities, '[]'::jsonb), '[]'::jsonb) ? ${key})`);
+        where.push(
+          `(COALESCE(NULLIF(pl.amenities, '[]'::jsonb), NULLIF(p.amenities, '[]'::jsonb), '[]'::jsonb) ? ${key})`,
+        );
       }
     }
 
-    const sort = (criteria.sort as string) ?? 'relevance';
+    const sort = (criteria.sort as string) ?? "relevance";
     const orderClause =
-      sort === 'price_asc'
-        ? 'COALESCE(pl.rent_amount, u.rent_amount) ASC NULLS LAST, pl.published_at DESC NULLS LAST'
-        : sort === 'price_desc'
-          ? 'COALESCE(pl.rent_amount, u.rent_amount) DESC NULLS LAST, pl.published_at DESC NULLS LAST'
-          : 'pl.published_at DESC NULLS LAST, pl.id';
+      sort === "price_asc"
+        ? "COALESCE(pl.rent_amount, u.rent_amount) ASC NULLS LAST, pl.published_at DESC NULLS LAST"
+        : sort === "price_desc"
+          ? "COALESCE(pl.rent_amount, u.rent_amount) DESC NULLS LAST, pl.published_at DESC NULLS LAST"
+          : "pl.published_at DESC NULLS LAST, pl.id";
 
     const limitBind = bind(limit);
     const offsetBind = bind(offset);
@@ -399,7 +363,7 @@ export class SearchAlertService {
        FROM property_listings pl
        JOIN properties p ON p.id = pl.property_id
        LEFT JOIN units u ON u.id = pl.unit_id
-       WHERE ${where.join(' AND ')}`,
+       WHERE ${where.join(" AND ")}`,
       values,
     );
 
@@ -415,7 +379,7 @@ export class SearchAlertService {
        FROM property_listings pl
        JOIN properties p ON p.id = pl.property_id
        LEFT JOIN units u ON u.id = pl.unit_id
-       WHERE ${where.join(' AND ')}
+       WHERE ${where.join(" AND ")}
        ORDER BY ${orderClause}
        LIMIT ${limitBind} OFFSET ${offsetBind}`,
       values,

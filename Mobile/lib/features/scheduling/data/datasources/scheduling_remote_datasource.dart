@@ -73,6 +73,22 @@ class SchedulingRemoteDataSource {
     }
   }
 
+  Future<Map<String, dynamic>> createActivity(Map<String, dynamic> body) async {
+    try {
+      final response = await _dio.post<Map<String, dynamic>>(
+        '$_basePath/activities',
+        data: body,
+      );
+      final data = response.data?['data'];
+      if (data is! Map<String, dynamic>) {
+        throw ServerException(message: 'Invalid response from server.', statusCode: 500, originalError: null);
+      }
+      return data;
+    } on DioException catch (error) {
+      throw _mapError(error);
+    }
+  }
+
   Future<Map<String, dynamic>> requestReschedule(String activityId, {required String requestedStartAt, required String requestedEndAt, String? reason}) async {
     try {
       final response = await _dio.post<Map<String, dynamic>>(

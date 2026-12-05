@@ -5,6 +5,7 @@ import 'package:get_keja_mobile/core/api/api_client.dart';
 import 'package:get_keja_mobile/core/storage/secure_storage.dart';
 import 'package:get_keja_mobile/features/authentication/presentation/state/auth_state.dart';
 import 'package:get_keja_mobile/features/mfa/presentation/pages/mfa_enrollment_page.dart';
+import 'package:get_keja_mobile/l10n/generated/app_localizations.dart';
 
 void main() {
   testWidgets('MFA enrollment fits a phone with enlarged text', (tester) async {
@@ -19,6 +20,8 @@ void main() {
           authNotifierProvider.overrideWith((ref) => _EnrollmentAuthNotifier()),
         ],
         child: MaterialApp(
+          localizationsDelegates: AppLocalizations.localizationsDelegates,
+          supportedLocales: AppLocalizations.supportedLocales,
           builder: (context, child) => MediaQuery(
             data: MediaQuery.of(
               context,

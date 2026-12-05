@@ -58,7 +58,7 @@ class _LandlordSiteVisitDetailPageState
               FilledButton(
                 onPressed: () =>
                     ref.read(propertyNotifierProvider.notifier).clearError(),
-                child: const Text('Retry'),
+                child: Text(l10n.retry),
               ),
             ],
           ),
@@ -69,7 +69,7 @@ class _LandlordSiteVisitDetailPageState
     if (visit == null) {
       return Scaffold(
         appBar: AppBar(title: Text(l10n.siteVisitVisitDetails)),
-        body: const Center(child: Text('Site visit not found')),
+        body: Center(child: Text(l10n.siteVisitNotFound)),
       );
     }
 
@@ -103,7 +103,7 @@ class _LandlordSiteVisitDetailPageState
                             crossAxisAlignment: CrossAxisAlignment.start,
                             children: [
                               Text(
-                                visit.visitorName ?? 'Visitor',
+                                visit.visitorName ?? l10n.visitor,
                                 style: AppTypography.titleLarge.copyWith(
                                   fontWeight: FontWeight.w700,
                                 ),
@@ -118,27 +118,27 @@ class _LandlordSiteVisitDetailPageState
                     const Divider(height: 24),
                     _DetailRow(
                       icon: Icons.event_rounded,
-                      label: 'Date and time',
+                      label: l10n.dateTime,
                       value: visit.scheduledAt != null
                           ? _formatDate(visit.scheduledAt!)
-                          : 'Not set',
+                          : l10n.notSet,
                     ),
                     if (visit.durationMinutes != null)
                       _DetailRow(
                         icon: Icons.timer_rounded,
-                        label: 'Duration',
-                        value: '${visit.durationMinutes} minutes',
+                        label: l10n.duration,
+                        value: l10n.durationMinutes(visit.durationMinutes!),
                       ),
                     if (visit.visitorPhone != null)
                       _DetailRow(
                         icon: Icons.phone_rounded,
-                        label: 'Contact phone',
+                        label: l10n.contactPhone,
                         value: visit.visitorPhone!,
                       ),
                     if (visit.visitorEmail != null)
                       _DetailRow(
                         icon: Icons.email_rounded,
-                        label: 'Email',
+                        label: l10n.emailLabel,
                         value: visit.visitorEmail!,
                       ),
                     if (visit.visitorNotes != null)
@@ -166,19 +166,19 @@ class _LandlordSiteVisitDetailPageState
                       children: [
                         if (visit.canConfirm)
                           _ActionButton(
-                            label: 'Confirm',
+                            label: l10n.confirm,
                             icon: Icons.check_circle_rounded,
                             onPressed: () => _confirmVisit(notifier, visit),
                           ),
                         if (visit.canDecline)
                           _ActionButton(
-                            label: 'Decline',
+                            label: l10n.decline,
                             icon: Icons.cancel_rounded,
                             onPressed: () => _declineVisit(notifier, visit),
                           ),
                         if (visit.canReschedule)
                           _ActionButton(
-                            label: 'Reschedule',
+                            label: l10n.reschedule,
                             icon: Icons.schedule_rounded,
                             onPressed: () => context.push(
                               '/landlord/site-visits/${visit.id}/reschedule',
@@ -186,7 +186,7 @@ class _LandlordSiteVisitDetailPageState
                           ),
                         if (visit.canCancel)
                           _ActionButton(
-                            label: 'Cancel',
+                            label: l10n.cancel,
                             icon: Icons.delete_outline_rounded,
                             onPressed: () => _cancelVisit(notifier, visit),
                           ),
@@ -203,19 +203,20 @@ class _LandlordSiteVisitDetailPageState
   }
 
   Future<void> _confirmVisit(PropertyNotifier notifier, SiteVisit visit) async {
+    final l10n = AppLocalizations.of(context)!;
     final confirmed = await showDialog<bool>(
       context: context,
       builder: (dialogContext) => AlertDialog(
-        title: const Text('Confirm visit?'),
-        content: const Text('Mark this site visit as confirmed.'),
+        title: Text(l10n.confirmVisitTitle),
+        content: Text(l10n.confirmVisitBody),
         actions: [
           TextButton(
             onPressed: () => Navigator.pop(dialogContext, false),
-            child: const Text('Cancel'),
+            child: Text(l10n.cancel),
           ),
           FilledButton(
             onPressed: () => Navigator.pop(dialogContext, true),
-            child: const Text('Confirm'),
+            child: Text(l10n.confirm),
           ),
         ],
       ),
@@ -227,19 +228,20 @@ class _LandlordSiteVisitDetailPageState
   }
 
   Future<void> _declineVisit(PropertyNotifier notifier, SiteVisit visit) async {
+    final l10n = AppLocalizations.of(context)!;
     final confirmed = await showDialog<bool>(
       context: context,
       builder: (dialogContext) => AlertDialog(
-        title: const Text('Decline visit?'),
-        content: const Text('Decline this site visit request.'),
+        title: Text(l10n.declineVisitTitle),
+        content: Text(l10n.declineVisitBody),
         actions: [
           TextButton(
             onPressed: () => Navigator.pop(dialogContext, false),
-            child: const Text('Cancel'),
+            child: Text(l10n.cancel),
           ),
           FilledButton(
             onPressed: () => Navigator.pop(dialogContext, true),
-            child: const Text('Decline'),
+            child: Text(l10n.decline),
           ),
         ],
       ),
@@ -251,19 +253,20 @@ class _LandlordSiteVisitDetailPageState
   }
 
   Future<void> _cancelVisit(PropertyNotifier notifier, SiteVisit visit) async {
+    final l10n = AppLocalizations.of(context)!;
     final confirmed = await showDialog<bool>(
       context: context,
       builder: (dialogContext) => AlertDialog(
-        title: const Text('Cancel visit?'),
-        content: const Text('Cancel this site visit.'),
+        title: Text(l10n.cancelVisitTitle),
+        content: Text(l10n.cancelVisitBody),
         actions: [
           TextButton(
             onPressed: () => Navigator.pop(dialogContext, false),
-            child: const Text('Cancel'),
+            child: Text(l10n.cancel),
           ),
           FilledButton(
             onPressed: () => Navigator.pop(dialogContext, true),
-            child: const Text('Cancel visit'),
+            child: Text(l10n.cancelVisit),
           ),
         ],
       ),

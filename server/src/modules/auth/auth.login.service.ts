@@ -14,6 +14,7 @@ import type {
 } from './auth.types.js';
 import { createEmailProvider, type EmailProviderConfig } from './providers/email.js';
 import { createSmsProvider, type SmsProviderConfig } from './providers/sms.js';
+import { normalizePhoneNumber } from './phone-number.js';
 import { createGoogleOAuthProvider, type GoogleOAuthConfig } from './providers/google.js';
 import { loadEnv } from '../../config/env.js';
 import {
@@ -24,6 +25,7 @@ import {
   delayRepeatedLoginFailures,
 } from '../../middleware/rate-limit.js';
 import { getRedisClient } from '../../db/redis.js';
+import { requiresMfaEnrollment } from './mfa-policy.js';
 
 function hashToken(token: string): string {
   return createHash('sha256').update(token).digest('hex');
@@ -35,12 +37,6 @@ function hashOtp(otp: string): string {
 
 function generateOtp(length: number): string {
   return randomInt(0, 10 ** length).toString().padStart(length, '0');
-}
-
-function normalizeKenyanPhone(phone: string): string {
-  const cleaned = phone.replace(/[\s()+-]/g, '');
-  const local = cleaned.replace(/^254/, '').replace(/^0/, '');
-  return `+254${local}`;
 }
 
 function getEnv() {
@@ -67,7 +63,9 @@ function getGoogleOAuthProvider(): ReturnType<typeof createGoogleOAuthProvider> 
     clientId: env.GOOGLE_CLIENT_ID || '',
     clientSecret: env.GOOGLE_CLIENT_SECRET || '',
     redirectUri: env.GOOGLE_REDIRECT_URI || '',
-    allowedClientIds: env.GOOGLE_ALLOWED_CLIENT_IDS?.split(',').filter(Boolean),
+    allowedClientIds: [env.GOOGLE_CLIENT_ID, ...(env.GOOGLE_ALLOWED_CLIENT_IDS?.split(',') ?? [])]
+      .map((clientId) => clientId?.trim())
+      .filter((clientId): clientId is string => Boolean(clientId)),
   });
 }
 
@@ -116,11 +114,7 @@ function isAccountEligible(user: AuthUser): boolean {
 async function checkMfaRequirement(
   user: AuthUser,
 ): Promise<{ required: boolean; enrollmentRequired: boolean; availableMethods: string[] }> {
-  if (!user.mfaEnrollmentRequired && !user.mfaEnabled && !user.mfaEnrolledAt) {
-    return { required: false, enrollmentRequired: false, availableMethods: [] };
-  }
-
-  if (!user.mfaEnabled || !user.mfaEnrolledAt || user.mfaEnrollmentRequired) {
+  if (requiresMfaEnrollment(user)) {
     return { required: false, enrollmentRequired: true, availableMethods: [] };
   }
 
@@ -145,10 +139,10 @@ async function checkMfaRequirement(
     }
   }
 
-  const recoveryMethodAvailable = methods.some(
+  const recoveryMethod = methods.find(
     method => method.methodType === 'recovery_codes' && method.isActive && method.isVerified && !method.deletedAt,
   );
-  if (recoveryMethodAvailable && await authRepository.countUnusedRecoveryCodes(user.id) > 0) {
+  if (recoveryMethod && await authRepository.countUnusedRecoveryCodes(user.id, recoveryMethod.id) > 0) {
     availableMethods.push('recovery_codes');
   }
 
@@ -191,7 +185,7 @@ async function verifyPassword(
 }
 
 async function finishPrimaryAuthentication(user: AuthUser): Promise<LoginResult> {
-  const { required, enrollmentRequired, availableMethods } = await checkMfaRequirement(user);
+  const { enrollmentRequired, availableMethods } = await checkMfaRequirement(user);
   if (enrollmentRequired) {
     return {
       user,
@@ -199,18 +193,6 @@ async function finishPrimaryAuthentication(user: AuthUser): Promise<LoginResult>
       enrollmentToken: await createMfaEnrollmentTransaction(user.id),
     };
   }
-  if (!required) {
-    const session = await sessionService.createSessionForUser(user, {
-      deviceId: null,
-      userAgent: null,
-      ipAddress: null,
-    });
-    return {
-      ...session,
-      authenticationStatus: 'complete',
-    };
-  }
-
   const handoff = await createMfaChallengeForUser(user.id, availableMethods);
   return {
     user,
@@ -242,40 +224,6 @@ export async function resolveMfaEnrollmentTransaction(token: string): Promise<Au
 
 export async function consumeMfaEnrollmentTransaction(token: string): Promise<void> {
   await getRedisClient().del(`auth:mfa-enrollment:${hashToken(token)}`);
-}
-
-export async function skipMfaEnrollment(
-  token: string,
-  userId: string,
-  deviceInfo: {
-    deviceId: string | null;
-    userAgent: string | null;
-    ipAddress: string | null;
-  },
-): Promise<Awaited<ReturnType<typeof sessionService.createSessionForUser>>> {
-  const transactionKey = `auth:mfa-enrollment:${hashToken(token)}`;
-  const transactionUserId = await getRedisClient().eval(
-    "local userId = redis.call('GET', KEYS[1]); if userId then redis.call('DEL', KEYS[1]); end; return userId",
-    1,
-    transactionKey,
-  ) as string | null;
-
-  if (transactionUserId !== userId) {
-    throw new UnauthorizedError('MFA enrollment is not available');
-  }
-
-  const user = await authRepository.findUserWithRolesById(userId);
-  if (!user) {
-    throw new UnauthorizedError();
-  }
-  await checkAccountState(user);
-
-  const skipped = await authRepository.skipUserMfaEnrollment(userId);
-  if (!skipped) {
-    throw new UnauthorizedError('MFA enrollment is not available');
-  }
-
-  return sessionService.createSessionForUser(user, deviceInfo);
 }
 
 export async function loginWithEmail(
@@ -317,6 +265,14 @@ export async function loginWithEmail(
 }
 
 export async function loginAfterEmailVerification(userId: string): Promise<LoginResult> {
+  return loginAfterVerification(userId);
+}
+
+export async function loginAfterPhoneVerification(userId: string): Promise<LoginResult> {
+  return loginAfterVerification(userId);
+}
+
+async function loginAfterVerification(userId: string): Promise<LoginResult> {
   const user = await authRepository.findUserWithRolesById(userId);
   if (!user) {
     throw new UnauthorizedError('Invalid credentials');
@@ -330,7 +286,7 @@ export async function loginWithPhone(
   phone: string,
   password: string,
 ): Promise<LoginResult> {
-  const normalizedPhone = normalizeKenyanPhone(phone);
+  const normalizedPhone = normalizePhoneNumber(phone);
   await delayRepeatedLoginFailures(normalizedPhone, 'phone');
   const loginIdentity = await authRepository.findLoginIdentity('phone', normalizedPhone);
   const passwordValid = await verifyPassword(loginIdentity?.passwordHash, password);
@@ -397,6 +353,7 @@ export async function requestEmailLoginOtp(email: string): Promise<void> {
       null,
       { method: 'email_otp' },
     );
+    throw new HttpError('Authentication message delivery unavailable', 503, undefined, 'MESSAGE_DELIVERY_UNAVAILABLE');
   }
 }
 
@@ -417,7 +374,7 @@ export async function verifyEmailLoginOtp(email: string, otp: string): Promise<L
 }
 
 export async function requestPhoneLoginOtp(phone: string): Promise<void> {
-  const normalizedPhone = normalizeKenyanPhone(phone);
+  const normalizedPhone = normalizePhoneNumber(phone);
   if (!(await reserveOtpResend(normalizedPhone, 'phone'))) return;
   const loginIdentity = await authRepository.findLoginIdentity('phone', normalizedPhone);
   if (!loginIdentity?.verifiedAt) return;
@@ -450,11 +407,12 @@ export async function requestPhoneLoginOtp(phone: string): Promise<void> {
       null,
       { method: 'phone_otp' },
     );
+    throw new HttpError('Authentication message delivery unavailable', 503, undefined, 'MESSAGE_DELIVERY_UNAVAILABLE');
   }
 }
 
 export async function verifyPhoneLoginOtp(phone: string, otp: string): Promise<LoginResult> {
-  const normalizedPhone = normalizeKenyanPhone(phone);
+  const normalizedPhone = normalizePhoneNumber(phone);
   const otpHash = hashOtp(otp);
 
   const loginIdentity = await authRepository.findLoginIdentity('phone', normalizedPhone);
@@ -588,6 +546,12 @@ export async function completeMfaChallenge(
     throw new UnauthorizedError('Invalid or expired MFA challenge');
   }
 
+  const preCheckUser = await authRepository.findUserWithRolesById(challenge.userId);
+  if (!preCheckUser) {
+    throw new UnauthorizedError('Invalid or expired MFA challenge');
+  }
+  await checkAccountState(preCheckUser);
+
   // Use the MFA service to verify the challenge
   const result = await mfaService.verifyMfaChallenge(
     challenge.userId,
@@ -600,6 +564,12 @@ export async function completeMfaChallenge(
     throw new UnauthorizedError(result.message);
   }
 
+  const userBeforeSession = await authRepository.findUserWithRolesById(challenge.userId);
+  if (!userBeforeSession) {
+    throw new HttpError('User not found after MFA verification', 500);
+  }
+  await checkAccountState(userBeforeSession);
+
   // Update last MFA verified timestamp BEFORE creating session
   // This ensures the session's created_at is >= last_mfa_verified_at
   await authRepository.updateUserLastMfaVerified(challenge.userId);
@@ -608,6 +578,7 @@ export async function completeMfaChallenge(
   if (!user) {
     throw new HttpError('User not found after MFA verification', 500);
   }
+  await checkAccountState(user);
 
   // Create a new session with access and refresh tokens
   const sessionResult = await sessionService.createSessionForUser(user, deviceInfo);

@@ -16,7 +16,7 @@ class ProviderCalendarPage extends ConsumerStatefulWidget {
 
 class _ProviderCalendarPageState extends ConsumerState<ProviderCalendarPage> {
   _ViewMode _mode = _ViewMode.week;
-  Set<String> _domains = <String>{'moving', 'garbage', 'laundry'};
+  Set<String> _domains = <String>{'moving', 'garbage', 'laundry', 'cleaning'};
 
   (String, String) _window() {
     final now = DateTime.now();
@@ -53,6 +53,9 @@ class _ProviderCalendarPageState extends ConsumerState<ProviderCalendarPage> {
       case 'laundry':
         context.push('/laundry/provider/orders/$resourceId');
         break;
+      case 'cleaning':
+        context.push('/cleaning-operations/provider/jobs/$resourceId');
+        break;
       default:
         ScaffoldMessenger.of(context).showSnackBar(
           const SnackBar(content: Text('No detail view for this activity')),
@@ -85,9 +88,14 @@ class _ProviderCalendarPageState extends ConsumerState<ProviderCalendarPage> {
           Wrap(
             spacing: 8,
             children: [
-              for (final domain in const <String>['moving', 'garbage', 'laundry'])
+              for (final domain in const <String>['moving', 'garbage', 'laundry', 'cleaning'])
                 FilterChip(
-                  label: Text(domain == 'garbage' ? l10n.domainGarbage : domain == 'moving' ? l10n.domainMoving : l10n.domainLaundry),
+                  label: Text(switch (domain) {
+                    'garbage' => l10n.domainGarbage,
+                    'moving' => l10n.domainMoving,
+                    'cleaning' => l10n.domainCleaning,
+                    _ => l10n.domainLaundry,
+                  }),
                   selected: _domains.contains(domain),
                   onSelected: (selected) => setState(() {
                     if (selected) {

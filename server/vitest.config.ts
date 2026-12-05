@@ -1,4 +1,11 @@
 import { defineConfig } from 'vitest/config';
+import {
+  resolveIsolatedTestDatabaseUrl,
+  resolveIsolatedTestRedisUrl,
+} from './src/test-infrastructure-safety.js';
+
+resolveIsolatedTestRedisUrl(process.env);
+resolveIsolatedTestDatabaseUrl(process.env);
 
 export default defineConfig({
   test: {

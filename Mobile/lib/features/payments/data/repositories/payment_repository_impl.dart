@@ -39,6 +39,30 @@ class PaymentRepositoryImpl implements PaymentRepository {
   }
 
   @override
+  Future<MpesaInitiateResponse> initiateDepositPayment({
+    required String depositId,
+    required num amount,
+    required String phoneNumber,
+    String? idempotencyKey,
+  }) async {
+    try {
+      return await _remote.initiateDepositPayment(
+        depositId: depositId,
+        amount: amount,
+        phoneNumber: phoneNumber,
+        idempotencyKey: idempotencyKey,
+      );
+    } on AppException {
+      rethrow;
+    } catch (error) {
+      throw ServerException(
+        message: 'Failed to initiate deposit payment.',
+        originalError: error,
+      );
+    }
+  }
+
+  @override
   Future<MpesaInitiateResponse> initiateMpesaPayment({
     required String invoiceId,
     required num amount,
@@ -218,6 +242,168 @@ class PaymentRepositoryImpl implements PaymentRepository {
     } catch (error) {
       throw ServerException(
         message: 'Failed to load deposits.',
+        originalError: error,
+      );
+    }
+  }
+
+  @override
+  Future<List<DepositModel>> listManagedDeposits({
+    String? propertyId,
+    String? tenancyId,
+    String? status,
+  }) async {
+    try {
+      return await _remote.listManagedDeposits(
+        propertyId: propertyId,
+        tenancyId: tenancyId,
+        status: status,
+      );
+    } on AppException {
+      rethrow;
+    } catch (error) {
+      throw ServerException(
+        message: 'Failed to load managed deposits.',
+        originalError: error,
+      );
+    }
+  }
+
+  @override
+  Future<DepositModel> getDepositDetail(String depositId) async {
+    try {
+      return await _remote.getDepositDetail(depositId);
+    } on AppException {
+      rethrow;
+    } catch (error) {
+      throw ServerException(
+        message: 'Failed to load deposit details.',
+        originalError: error,
+      );
+    }
+  }
+
+  @override
+  Future<DepositEligibilityModel> checkDepositEligibility(
+    String depositId,
+  ) async {
+    try {
+      return await _remote.checkDepositEligibility(depositId);
+    } on AppException {
+      rethrow;
+    } catch (error) {
+      throw ServerException(
+        message: 'Failed to check deposit settlement eligibility.',
+        originalError: error,
+      );
+    }
+  }
+
+  @override
+  Future<DepositDeductionModel> proposeDepositDeduction({
+    required String depositId,
+    required num amount,
+    required String currency,
+    required String reason,
+    required String description,
+    String? evidenceReference,
+    required String idempotencyKey,
+  }) async {
+    try {
+      return await _remote.proposeDepositDeduction(
+        depositId: depositId,
+        amount: amount,
+        currency: currency,
+        reason: reason,
+        description: description,
+        evidenceReference: evidenceReference,
+        idempotencyKey: idempotencyKey,
+      );
+    } on AppException {
+      rethrow;
+    } catch (error) {
+      throw ServerException(
+        message: 'Failed to propose deposit deduction.',
+        originalError: error,
+      );
+    }
+  }
+
+  @override
+  Future<void> respondToDepositDeduction({
+    required String deductionId,
+    required String decision,
+    String? response,
+  }) async {
+    try {
+      await _remote.respondToDepositDeduction(
+        deductionId: deductionId,
+        decision: decision,
+        response: response,
+      );
+    } on AppException {
+      rethrow;
+    } catch (error) {
+      throw ServerException(
+        message: 'Failed to respond to deposit deduction.',
+        originalError: error,
+      );
+    }
+  }
+
+  @override
+  Future<DepositSettlementModel> initiateDepositSettlement({
+    required String depositId,
+    required num amount,
+    required String idempotencyKey,
+  }) async {
+    try {
+      return await _remote.initiateDepositSettlement(
+        depositId: depositId,
+        amount: amount,
+        idempotencyKey: idempotencyKey,
+      );
+    } on AppException {
+      rethrow;
+    } catch (error) {
+      throw ServerException(
+        message: 'Failed to initiate deposit settlement.',
+        originalError: error,
+      );
+    }
+  }
+
+  @override
+  Future<void> submitDepositSettlementEvidence({
+    required String settlementId,
+    required String evidenceReference,
+    String? externalTransactionReference,
+  }) async {
+    try {
+      await _remote.submitDepositSettlementEvidence(
+        settlementId: settlementId,
+        evidenceReference: evidenceReference,
+        externalTransactionReference: externalTransactionReference,
+      );
+    } on AppException {
+      rethrow;
+    } catch (error) {
+      throw ServerException(
+        message: 'Failed to submit deposit settlement evidence.',
+        originalError: error,
+      );
+    }
+  }
+
+  @override
+  Future<DepositReconciliationModel> reconcileDeposit(String depositId) async {
+    try {
+      return await _remote.reconcileDeposit(depositId);
+    } on AppException {
+      rethrow;
+    } catch (error) {
+      throw ServerException(
+        message: 'Failed to reconcile deposit.',
         originalError: error,
       );
     }

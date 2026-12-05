@@ -61,6 +61,7 @@ describe('cross-origin protections', () => {
       .set('Origin', 'http://localhost:3000');
     expect(allowed.status).toBe(200);
     expect(allowed.headers['access-control-allow-origin']).toBe('http://localhost:3000');
+    expect(allowed.headers['access-control-expose-headers']).toBe('X-Access-Token');
 
     const denied = await request(app)
       .get('/health')

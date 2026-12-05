@@ -9,6 +9,7 @@ import 'package:go_router/go_router.dart';
 import 'package:get_keja_mobile/app/theme/design_system.dart';
 import 'package:get_keja_mobile/core/api/api_client.dart';
 import 'package:get_keja_mobile/core/widgets/design_widgets.dart';
+import 'package:get_keja_mobile/core/widgets/dashboard_shell.dart';
 import 'package:get_keja_mobile/features/authentication/presentation/state/auth_state.dart';
 import 'package:get_keja_mobile/features/house_seeker/domain/entities/house_seeker_models.dart';
 import 'package:get_keja_mobile/features/house_seeker/presentation/state/house_seeker_state.dart';
@@ -223,9 +224,12 @@ class _HouseSeekerHomePageState extends ConsumerState<HouseSeekerHomePage> {
               .toString()
         : null;
 
-    return Scaffold(
-      backgroundColor: theme.colorScheme.surfaceContainerHighest,
+    return DashboardShell(
+      title: l10n.explore,
+      currentPath: '/house-seeker',
+      destinations: DashboardMenus.general(l10n),
       body: SafeArea(
+        top: false,
         child: RefreshIndicator(
           onRefresh: _onRefresh,
           color: theme.colorScheme.primary,
@@ -246,6 +250,7 @@ class _HouseSeekerHomePageState extends ConsumerState<HouseSeekerHomePage> {
                         context.pushNamed('profile-location'),
                     onNotificationsTap: () =>
                         context.pushNamed('notifications'),
+                    showNotificationAction: false,
                     hasLocation: personalLocation != null,
                   ),
                 ),
@@ -264,12 +269,150 @@ class _HouseSeekerHomePageState extends ConsumerState<HouseSeekerHomePage> {
                 ),
               SliverToBoxAdapter(
                 child: Padding(
+                  padding: const EdgeInsets.fromLTRB(
+                    AppSpacing.lg,
+                    AppSpacing.sm,
+                    AppSpacing.lg,
+                    AppSpacing.sm,
+                  ),
+                  child: Text(
+                    l10n.whatAreYouLookingFor,
+                    style: AppTypography.headlineSmall.copyWith(
+                      color: AppColors.navy,
+                      fontWeight: FontWeight.w800,
+                    ),
+                  ),
+                ),
+              ),
+              SliverToBoxAdapter(
+                child: Padding(
                   padding: AppSpacing.screenPadding.copyWith(
                     bottom: AppSpacing.md,
                   ),
                   child: AppSearchField(
                     controller: _searchController,
                     onSubmit: _submitSearch,
+                  ),
+                ),
+              ),
+              SliverToBoxAdapter(
+                child: Padding(
+                  padding: const EdgeInsets.fromLTRB(
+                    AppSpacing.lg,
+                    AppSpacing.sm,
+                    AppSpacing.lg,
+                    AppSpacing.xs,
+                  ),
+                  child: AppSectionHeader(
+                    title: l10n.exploreHomesAndListings,
+                    action: l10n.allListings,
+                    onAction: () => _applyFilter(const HouseSeekerFilter()),
+                  ),
+                ),
+              ),
+              SliverToBoxAdapter(
+                child: _DiscoveryCategoryGrid(
+                  categories: [
+                    _DiscoveryCategory(
+                      label: l10n.homesForRent,
+                      icon: Icons.key_outlined,
+                      filter: const HouseSeekerFilter(intent: 'rent'),
+                      color: AppColors.brandTint,
+                    ),
+                    _DiscoveryCategory(
+                      label: l10n.homesForSale,
+                      icon: Icons.home_work_outlined,
+                      filter: const HouseSeekerFilter(intent: 'sale'),
+                      color: const Color(0xFFFFEEE8),
+                    ),
+                    _DiscoveryCategory(
+                      label: l10n.studentHousing,
+                      icon: Icons.school_outlined,
+                      filter: const HouseSeekerFilter(
+                        marketCategory: 'student',
+                      ),
+                      color: const Color(0xFFEAF0FF),
+                    ),
+                    _DiscoveryCategory(
+                      label: l10n.shortStays,
+                      icon: Icons.luggage_outlined,
+                      filter: const HouseSeekerFilter(
+                        marketCategory: 'short_stay',
+                      ),
+                      color: const Color(0xFFFFF4D6),
+                    ),
+                    _DiscoveryCategory(
+                      label: l10n.commercialSpaces,
+                      icon: Icons.storefront_outlined,
+                      filter: const HouseSeekerFilter(
+                        marketCategory: 'commercial',
+                      ),
+                      color: const Color(0xFFEAF7F5),
+                    ),
+                    _DiscoveryCategory(
+                      label: l10n.landForSale,
+                      icon: Icons.landscape_outlined,
+                      filter: const HouseSeekerFilter(marketCategory: 'land'),
+                      color: const Color(0xFFEAF2E3),
+                    ),
+                  ],
+                  onSelect: _applyFilter,
+                ),
+              ),
+              SliverToBoxAdapter(
+                child: Padding(
+                  padding: const EdgeInsets.fromLTRB(
+                    AppSpacing.lg,
+                    AppSpacing.lg,
+                    AppSpacing.lg,
+                    AppSpacing.xs,
+                  ),
+                  child: AppSectionHeader(
+                    title: l10n.servicesNearYou,
+                    subtitle: l10n.serviceCategoryDescription,
+                    action: l10n.seeAll,
+                    onAction: () =>
+                        context.pushNamed('service-provider-discovery'),
+                  ),
+                ),
+              ),
+              SliverToBoxAdapter(
+                child: _ServiceCategoryGrid(
+                  categories: [
+                    _ServiceCategory(
+                      label: l10n.providerCategoryMoving,
+                      icon: Icons.local_shipping_outlined,
+                      color: AppColors.brandTint,
+                      category: 'moving_service_provider',
+                    ),
+                    _ServiceCategory(
+                      label: l10n.providerCategoryLaundry,
+                      icon: Icons.local_laundry_service_outlined,
+                      color: const Color(0xFFEAF0FF),
+                      category: 'laundry_service_provider',
+                    ),
+                    _ServiceCategory(
+                      label: l10n.providerCategoryGarbage,
+                      icon: Icons.delete_outline_rounded,
+                      color: const Color(0xFFFFEEE8),
+                      category: 'garbage_collection_provider',
+                    ),
+                  ],
+                ),
+              ),
+              SliverToBoxAdapter(
+                child: Padding(
+                  padding: const EdgeInsets.fromLTRB(
+                    AppSpacing.lg,
+                    AppSpacing.sm,
+                    AppSpacing.lg,
+                    AppSpacing.md,
+                  ),
+                  child: OutlinedButton.icon(
+                    onPressed: () =>
+                        context.pushNamed('service-provider-discovery'),
+                    icon: const Icon(Icons.grid_view_rounded),
+                    label: Text(l10n.browseAllServices),
                   ),
                 ),
               ),
@@ -342,6 +485,156 @@ class _HouseSeekerHomePageState extends ConsumerState<HouseSeekerHomePage> {
   }
 }
 
+class _DiscoveryCategory {
+  const _DiscoveryCategory({
+    required this.label,
+    required this.icon,
+    required this.filter,
+    required this.color,
+  });
+
+  final String label;
+  final IconData icon;
+  final HouseSeekerFilter filter;
+  final Color color;
+}
+
+class _DiscoveryCategoryGrid extends StatelessWidget {
+  const _DiscoveryCategoryGrid({
+    required this.categories,
+    required this.onSelect,
+  });
+
+  final List<_DiscoveryCategory> categories;
+  final ValueChanged<HouseSeekerFilter> onSelect;
+
+  @override
+  Widget build(BuildContext context) {
+    return GridView.count(
+      key: const ValueKey('discovery-listing-categories'),
+      crossAxisCount: 2,
+      shrinkWrap: true,
+      physics: const NeverScrollableScrollPhysics(),
+      padding: const EdgeInsets.symmetric(horizontal: AppSpacing.lg),
+      crossAxisSpacing: AppSpacing.sm,
+      mainAxisSpacing: AppSpacing.sm,
+      childAspectRatio: 1.65,
+      children: categories
+          .map(
+            (category) => Material(
+              color: category.color,
+              borderRadius: AppBorderRadius.largeRadius,
+              child: InkWell(
+                borderRadius: AppBorderRadius.largeRadius,
+                onTap: () => onSelect(category.filter),
+                child: Padding(
+                  padding: const EdgeInsets.all(AppSpacing.md),
+                  child: Row(
+                    children: [
+                      Icon(category.icon, color: AppColors.navy, size: 25),
+                      const SizedBox(width: AppSpacing.sm),
+                      Expanded(
+                        child: Text(
+                          category.label,
+                          maxLines: 2,
+                          overflow: TextOverflow.ellipsis,
+                          style: AppTypography.labelMedium.copyWith(
+                            color: AppColors.navy,
+                            fontWeight: FontWeight.w700,
+                          ),
+                        ),
+                      ),
+                    ],
+                  ),
+                ),
+              ),
+            ),
+          )
+          .toList(growable: false),
+    );
+  }
+}
+
+class _ServiceCategory {
+  const _ServiceCategory({
+    required this.label,
+    required this.icon,
+    required this.color,
+    required this.category,
+  });
+
+  final String label;
+  final IconData icon;
+  final Color color;
+  final String category;
+}
+
+class _ServiceCategoryGrid extends StatelessWidget {
+  const _ServiceCategoryGrid({required this.categories});
+
+  final List<_ServiceCategory> categories;
+
+  @override
+  Widget build(BuildContext context) {
+    return GridView.count(
+      key: const ValueKey('discovery-service-categories'),
+      crossAxisCount: 2,
+      shrinkWrap: true,
+      physics: const NeverScrollableScrollPhysics(),
+      padding: const EdgeInsets.symmetric(horizontal: AppSpacing.lg),
+      crossAxisSpacing: AppSpacing.sm,
+      mainAxisSpacing: AppSpacing.sm,
+      childAspectRatio: 1.65,
+      children: categories
+          .map(
+            (category) => Material(
+              color: Theme.of(context).colorScheme.surface,
+              borderRadius: AppBorderRadius.largeRadius,
+              child: InkWell(
+                borderRadius: AppBorderRadius.largeRadius,
+                onTap: () => context.pushNamed(
+                  'service-provider-discovery',
+                  extra: {'category': category.category},
+                ),
+                child: Container(
+                  padding: const EdgeInsets.all(AppSpacing.md),
+                  decoration: BoxDecoration(
+                    borderRadius: AppBorderRadius.largeRadius,
+                    border: Border.all(color: AppColors.border),
+                  ),
+                  child: Row(
+                    children: [
+                      Container(
+                        width: 42,
+                        height: 42,
+                        decoration: BoxDecoration(
+                          color: category.color,
+                          borderRadius: AppBorderRadius.mediumRadius,
+                        ),
+                        child: Icon(category.icon, color: AppColors.navy),
+                      ),
+                      const SizedBox(width: AppSpacing.sm),
+                      Expanded(
+                        child: Text(
+                          category.label,
+                          maxLines: 2,
+                          overflow: TextOverflow.ellipsis,
+                          style: AppTypography.labelMedium.copyWith(
+                            fontWeight: FontWeight.w700,
+                          ),
+                        ),
+                      ),
+                    ],
+                  ),
+                ),
+              ),
+            ),
+          )
+          .toList(growable: false),
+    );
+  }
+}
+
 class _FeaturedList extends StatelessWidget {
   const _FeaturedList({
     required this.listings,
@@ -361,34 +654,48 @@ class _FeaturedList extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    Widget buildCard(BuildContext context, int index) {
+      final listing = listings[index];
+      return Consumer(
+        builder: (_, ref, __) {
+          final savedAsync = ref.watch(houseSeekerSavedIdsProvider);
+          final comparedIds = ref.watch(houseSeekerComparisonIdsProvider);
+          final isSaved =
+              savedAsync.asData?.value.contains(listing.listingId) ?? false;
+          final isCompared = comparedIds.contains(listing.listingId);
+          return HouseSeekerListingCard(
+            listing: listing,
+            onTap: () => onTap(listing),
+            onToggleSave: () => onToggleSave(listing),
+            isSaved: isSaved,
+            onToggleCompare: () => onToggleCompare(listing),
+            isCompared: isCompared,
+            onEnquire: () => onEnquire(listing),
+          );
+        },
+      );
+    }
+
+    if (isSmall) {
+      return SliverList(
+        delegate: SliverChildBuilderDelegate(
+          buildCard,
+          childCount: listings.length,
+        ),
+      );
+    }
+
     return SliverGrid(
       gridDelegate: SliverGridDelegateWithFixedCrossAxisCount(
-        crossAxisCount: isSmall ? 1 : 2,
+        crossAxisCount: 2,
         childAspectRatio: 0.72,
         crossAxisSpacing: AppSpacing.md,
         mainAxisSpacing: AppSpacing.md,
       ),
-      delegate: SliverChildBuilderDelegate((context, index) {
-        final listing = listings[index];
-        return Consumer(
-          builder: (_, ref, __) {
-            final savedAsync = ref.watch(houseSeekerSavedIdsProvider);
-            final comparedIds = ref.watch(houseSeekerComparisonIdsProvider);
-            final isSaved =
-                savedAsync.asData?.value.contains(listing.listingId) ?? false;
-            final isCompared = comparedIds.contains(listing.listingId);
-            return HouseSeekerListingCard(
-              listing: listing,
-              onTap: () => onTap(listing),
-              onToggleSave: () => onToggleSave(listing),
-              isSaved: isSaved,
-              onToggleCompare: () => onToggleCompare(listing),
-              isCompared: isCompared,
-              onEnquire: () => onEnquire(listing),
-            );
-          },
-        );
-      }, childCount: listings.length),
+      delegate: SliverChildBuilderDelegate(
+        buildCard,
+        childCount: listings.length,
+      ),
     );
   }
 }

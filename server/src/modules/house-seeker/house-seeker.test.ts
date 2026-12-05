@@ -2,6 +2,7 @@ import { describe, expect, it, beforeEach, afterEach } from 'vitest';
 import request from 'supertest';
 import { createApp } from '../../app.js';
 import { pool } from '../../db/pool.js';
+import { createMfaAuthenticatedAccount } from '../../test-fixtures/mfa-authenticated-account.js';
 
 const app = createApp({ nodeEnv: 'test' });
 
@@ -18,44 +19,16 @@ let publishedListingId: string;
 let suspendedListingId: string;
 
 async function registerAndLogin(role: string): Promise<{ id: string; token: string }> {
-  const email = `test${Date.now()}${Math.floor(Math.random() * 100000)}@example.com`;
-  const reg = await request(app).post('/api/auth/register/email').send({
-    firstName: 'Test',
-    lastName: role,
-    email,
-    password: 'password123',
-    role,
-    termsAccepted: true,
+  const account = await createMfaAuthenticatedAccount(app, {
+    legacyRole: role,
+    provisionedRoles: [role],
   });
-  expect(reg.status).toBe(201);
-
   await pool.query(
-    `UPDATE user_login_identities SET verified_at = NOW() WHERE identifier = $1 AND provider = 'email'`,
-    [email],
-  );
-  await pool.query(
-    `UPDATE users SET email_verified = TRUE, account_status = 'active', mfa_enrollment_required = FALSE WHERE email = $1`,
-    [email],
-  );
-  // Phone lives on user_profiles, not users.
-  await pool.query(
-    `INSERT INTO user_profiles (user_id, phone_number) VALUES ((SELECT id FROM users WHERE email = $1), $2)
+    `INSERT INTO user_profiles (user_id, phone_number) VALUES ($1, $2)
      ON CONFLICT (user_id) DO UPDATE SET phone_number = EXCLUDED.phone_number`,
-    [email, `+2547${Math.floor(Math.random() * 900000000 + 100000000)}`],
+    [account.id, `+2547${Math.floor(Math.random() * 900000000 + 100000000)}`],
   );
-
-  const user = await pool.query('SELECT id FROM users WHERE email = $1', [email]);
-  const userId = user.rows[0].id;
-  await pool.query(
-    `INSERT INTO user_roles (user_id, role_id) VALUES ($1, $2) ON CONFLICT DO NOTHING`,
-    [userId, role],
-  );
-
-  const login = await request(app).post('/api/auth/login/email').send({ email, password: 'password123' });
-  expect(login.status).toBe(200);
-  const token = login.headers['x-access-token'] as string;
-  expect(token).toBeDefined();
-  return { id: userId, token };
+  return { id: account.id, token: account.accessToken };
 }
 
 function authHeaders(token: string) {
@@ -92,6 +65,7 @@ async function createPublishedPropertyAndListing(ownerId: string): Promise<{ pro
 }
 
 async function cleanupTestData(): Promise<void> {
+  await pool.query('ALTER TABLE listing_moderation_reviews DISABLE TRIGGER trg_listing_moderation_immutable');
   await pool.query('DELETE FROM listing_reports');
   await pool.query('DELETE FROM saved_searches');
   await pool.query('DELETE FROM saved_listings');
@@ -121,8 +95,15 @@ async function cleanupTestData(): Promise<void> {
   await pool.query('DELETE FROM units');
   await pool.query('DELETE FROM property_ownerships');
   await pool.query('DELETE FROM properties');
+  await pool.query('ALTER TABLE listing_moderation_reviews ENABLE TRIGGER trg_listing_moderation_immutable');
   await pool.query(`DELETE FROM user_roles WHERE role_id IN ('landlord', 'house_seeker', 'tenant')`);
   await pool.query(`DELETE FROM users WHERE email LIKE 'test%@example.com'`);
+  await pool.query(`DELETE FROM refresh_tokens WHERE user_id IN (SELECT id FROM users WHERE email LIKE 'mfa-fixture-%@example.invalid')`);
+  await pool.query(`DELETE FROM sessions WHERE user_id IN (SELECT id FROM users WHERE email LIKE 'mfa-fixture-%@example.invalid')`);
+  await pool.query(`DELETE FROM user_roles WHERE user_id IN (SELECT id FROM users WHERE email LIKE 'mfa-fixture-%@example.invalid')`);
+  await pool.query(`DELETE FROM user_profiles WHERE user_id IN (SELECT id FROM users WHERE email LIKE 'mfa-fixture-%@example.invalid')`);
+  await pool.query(`DELETE FROM user_login_identities WHERE user_id IN (SELECT id FROM users WHERE email LIKE 'mfa-fixture-%@example.invalid')`);
+  await pool.query(`DELETE FROM users WHERE email LIKE 'mfa-fixture-%@example.invalid'`);
 }
 
 beforeEach(async () => {
@@ -211,6 +192,47 @@ describe('House Seeker discovery', () => {
     expect(response.body).toHaveProperty('landlordFirstName');
     expect(response.body).toHaveProperty('landlordUserId');
     expect(response.body.landlordUserId).toBe(landlordUserId);
+    expect(Array.isArray(response.body.images)).toBe(true);
+    expect(response.body.images.length).toBeGreaterThanOrEqual(1);
+    expect(Array.isArray(response.body.videos)).toBe(true);
+    expect(response.body).not.toHaveProperty('publicId');
+    expect(response.body).not.toHaveProperty('uploadedBy');
+  });
+
+  it('deduplicates managed and legacy property image URLs', async () => {
+    const duplicateUrl = 'https://example.com/1.jpg';
+    await pool.query(
+      `INSERT INTO property_media
+         (property_id, type, url, public_id, mime_type, file_size_bytes, cover, sort_order, uploaded_by)
+       VALUES ($1, 'image', $2, 'dedupe-test', 'image/jpeg', 1000, TRUE, 0, $3),
+              ($1, 'image', 'https://example.com/2.jpg', 'dedupe-test-2', 'image/jpeg', 1000, FALSE, 1, $3)`,
+      [propertyId, duplicateUrl, landlordUserId],
+    );
+    await pool.query(
+      `UPDATE properties SET managed_media_enabled = TRUE WHERE id = $1`,
+      [propertyId],
+    );
+    const response = await request(app)
+      .get(`/api/v1/house-seeker/listings/${publishedListingId}`)
+      .set(authHeaders(seekerToken));
+    expect(response.status).toBe(200);
+    const images = response.body.images as string[];
+    expect(images.filter((url) => url === duplicateUrl)).toHaveLength(1);
+    expect(images).toContain('https://example.com/2.jpg');
+  });
+
+  it('returns related listings without unbound SQL parameters', async () => {
+    const response = await request(app)
+      .get(`/api/v1/house-seeker/listings/${publishedListingId}/related`)
+      .set(authHeaders(seekerToken));
+
+    expect(response.status).toBe(200);
+    expect(response.body).toMatchObject({
+      items: [],
+      total: 0,
+      limit: 6,
+      offset: 0,
+    });
   });
 
   it('returns map results within viewport bounds', async () => {
@@ -608,6 +630,41 @@ describe('Site visits (seeker side)', () => {
 });
 
 describe('Conversations & messages', () => {
+  it('rejects client-supplied arbitrary landlordUserId participant fields', async () => {
+    const response = await request(app)
+      .post('/api/v1/house-seeker/conversations')
+      .set(authHeaders(seekerToken))
+      .send({
+        propertyId,
+        listingId: publishedListingId,
+        landlordUserId: landlordUserId,
+        message: 'Hello',
+      });
+    expect(response.status).toBe(400);
+  });
+
+  it('rejects a listing/property mismatch when starting a conversation', async () => {
+    const otherProperty = await pool.query<{ id: string }>(
+      `INSERT INTO properties
+         (organisation_id, title, property_type, status, address, city, county, country, total_units, listing_intent, market_category, property_type_key, created_by)
+       VALUES (NULL, 'Other', 'apartment', 'published', 'Addr', 'Nairobi', 'Nairobi', 'KE', 1, 'rent', 'residential', 'one_bedroom_apartment', $1)
+       RETURNING id`,
+      [landlordUserId],
+    );
+    const otherPropertyId = otherProperty.rows[0]?.id;
+    if (!otherPropertyId) throw new Error('Other property insert did not return an ID');
+    const response = await request(app)
+      .post('/api/v1/house-seeker/conversations')
+      .set(authHeaders(seekerToken))
+      .send({
+        propertyId: otherPropertyId,
+        listingId: publishedListingId,
+        message: 'Hello',
+      });
+    expect([403, 404]).toContain(response.status);
+    await pool.query('DELETE FROM properties WHERE id = $1', [otherPropertyId]);
+  });
+
   it('starts a conversation with the landlord and sends a message', async () => {
     const response = await request(app)
       .post('/api/v1/house-seeker/conversations')
@@ -615,7 +672,6 @@ describe('Conversations & messages', () => {
       .send({
         propertyId,
         listingId: publishedListingId,
-        landlordUserId,
         subject: 'About Riverside',
         message: 'Hi, is this available?',
       });
@@ -634,7 +690,7 @@ describe('Conversations & messages', () => {
     const started = await request(app)
       .post('/api/v1/house-seeker/conversations')
       .set(authHeaders(seekerToken))
-      .send({ propertyId, landlordUserId, message: 'Hello' });
+      .send({ propertyId, listingId: publishedListingId, message: 'Hello' });
     const conversationId = started.body.conversation.id;
     const own = await request(app).get('/api/v1/house-seeker/conversations').set(authHeaders(seekerToken));
     expect(own.body.items.length).toBe(1);
@@ -651,7 +707,7 @@ describe('Conversations & messages', () => {
     const started = await request(app)
       .post('/api/v1/house-seeker/conversations')
       .set(authHeaders(seekerToken))
-      .send({ propertyId, landlordUserId, message: 'Hello' });
+      .send({ propertyId, listingId: publishedListingId, message: 'Hello' });
     const conversationId = started.body.conversation.id;
     const read = await request(app)
       .post(`/api/v1/house-seeker/conversations/${conversationId}/read`)
@@ -669,6 +725,43 @@ describe('Rental applications', () => {
     expect(response.status).toBe(201);
     expect(response.body.userId).toBe(seekerUserId);
     expect(response.body.status).toBe('submitted');
+
+    const managerInbox = await request(app)
+      .get('/api/v1/rental-applications/applications')
+      .query({ propertyId })
+      .set(authHeaders(landlordToken));
+    expect(managerInbox.status).toBe(200);
+    expect(managerInbox.body.items.map((item: { id: string }) => item.id)).toContain(response.body.id);
+
+    const applicantDetail = await request(app)
+      .get(`/api/v1/rental-applications/applications/${response.body.id}`)
+      .set(authHeaders(seekerToken));
+    expect(applicantDetail.status).toBe(200);
+    expect(applicantDetail.body.application.id).toBe(response.body.id);
+    expect(applicantDetail.body.history.some(
+      (event: { newStatus?: string }) => event.newStatus === 'submitted',
+    )).toBe(true);
+  });
+
+  it('serializes concurrent submissions and prevents duplicate active applications', async () => {
+    const submissions = await Promise.all([
+      request(app)
+        .post('/api/v1/house-seeker/applications')
+        .set(authHeaders(seekerToken))
+        .send({ propertyId, listingId: publishedListingId }),
+      request(app)
+        .post('/api/v1/house-seeker/applications')
+        .set(authHeaders(seekerToken))
+        .send({ propertyId, listingId: publishedListingId }),
+    ]);
+
+    expect(submissions.map((response) => response.status).sort()).toEqual([201, 409]);
+    const count = await pool.query<{ count: number }>(
+      `SELECT COUNT(*)::int AS count FROM rental_applications
+       WHERE user_id = $1 AND property_id = $2 AND status NOT IN ('withdrawn','rejected','expired')`,
+      [seekerUserId, propertyId],
+    );
+    expect(count.rows[0]!.count).toBe(1);
   });
 
   it('lists only the seeker own applications (IDOR)', async () => {
@@ -693,6 +786,12 @@ describe('Rental applications', () => {
       .set(authHeaders(seekerToken));
     expect(withdrawn.status).toBe(200);
     expect(withdrawn.body.status).toBe('withdrawn');
+    const history = await pool.query<{ new_status: string }>(
+      `SELECT new_status FROM rental_application_history
+       WHERE application_id = $1 ORDER BY created_at`,
+      [applicationId],
+    );
+    expect(history.rows.map((row) => row.new_status)).toContain('withdrawn');
   });
 });
 
@@ -951,21 +1050,19 @@ describe('Property comparison', () => {
     expect(list.body.total).toBe(0);
   });
 
-  it('handles unavailable listings in comparison gracefully', async () => {
-    // Add the draft listing (status != published) to comparison.
+  it('rejects unavailable listings in comparison (Task 16.8)', async () => {
+    // Only published listings may be compared; a draft listing is rejected.
     const add = await request(app)
       .post('/api/v1/house-seeker/comparison')
       .set(authHeaders(seekerToken))
       .send({ listingId: suspendedListingId });
-    expect(add.status).toBe(201);
+    expect(add.status).toBe(422);
 
     const list = await request(app)
       .get('/api/v1/house-seeker/comparison')
       .set(authHeaders(seekerToken));
     expect(list.status).toBe(200);
-    expect(list.body.total).toBe(1);
-    expect(list.body.items[0].listingId).toBe(suspendedListingId);
-    expect(list.body.items[0].listingStatus).toBe('draft');
+    expect(list.body.total).toBe(0);
   });
 
   it('requires authentication for comparison endpoints', async () => {

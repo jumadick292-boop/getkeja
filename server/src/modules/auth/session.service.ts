@@ -14,6 +14,8 @@ import type {
   DeviceUpdateInput,
 } from './auth.types.js';
 import { UnauthorizedError, ForbiddenError, HttpError } from '../../shared/errors.js';
+import { requiresMfaEnrollment, sessionHasCompletedMfa } from './mfa-policy.js';
+import { invalidateUserPermissionCache } from './authorization.service.js';
 
 function hashToken(token: string): string {
   return createHash('sha256').update(token).digest('hex');
@@ -32,6 +34,30 @@ export async function createSessionForUser(
   },
 ): Promise<SessionResult> {
   const e = getEnv();
+
+  const latestUser = await authRepository.findUserWithRolesById(user.id);
+  if (
+    !latestUser ||
+    latestUser.accountStatus !== 'active' ||
+    latestUser.deletedAt !== null ||
+    !latestUser.isActive ||
+    latestUser.isSuspended ||
+    latestUser.isLocked ||
+    latestUser.isDeactivated
+  ) {
+    throw new UnauthorizedError('Invalid credentials');
+  }
+  const verificationAgeMs = latestUser.lastMfaVerifiedAt
+    ? Date.now() - latestUser.lastMfaVerifiedAt.getTime()
+    : Number.POSITIVE_INFINITY;
+  if (
+    requiresMfaEnrollment(latestUser) ||
+    !latestUser.lastMfaVerifiedAt ||
+    verificationAgeMs < 0 ||
+    verificationAgeMs > e.MFA_CHALLENGE_EXPIRY_MINUTES * 60 * 1000
+  ) {
+    throw new ForbiddenError('Complete mandatory MFA before creating a session');
+  }
 
   const familyId = randomUUID();
   const sessionId = randomUUID();
@@ -59,6 +85,7 @@ export async function createSessionForUser(
     idleTimeoutMinutes,
     absoluteTimeoutHours,
     refreshExpiresAt,
+    mfaVerifiedAt: latestUser.lastMfaVerifiedAt,
   });
 
   // Update device activity if device provided
@@ -122,6 +149,17 @@ export async function refreshAccessToken(
   // Check if session is revoked or expired
   if (currentSession.revokedAt || currentSession.idleExpiresAt < new Date() || currentSession.absoluteExpiresAt < new Date()) {
     throw new UnauthorizedError('Session expired or revoked');
+  }
+
+  const currentUser = await authRepository.findUserWithRolesById(jwtPayload.sub);
+  if (!currentUser || !sessionHasCompletedMfa(currentUser, currentSession)) {
+    throw new UnauthorizedError('Complete mandatory MFA before refreshing this session');
+  }
+  if (
+    currentUser.accountStatus !== 'active' || currentUser.deletedAt !== null ||
+    !currentUser.isActive || currentUser.isSuspended || currentUser.isLocked || currentUser.isDeactivated
+  ) {
+    throw new UnauthorizedError('Session no longer valid');
   }
 
   // Rotate the refresh token
@@ -198,7 +236,7 @@ export async function validateAccessToken(accessToken: string): Promise<{ user: 
     user.isSuspended ||
     user.isLocked ||
     user.isDeactivated ||
-    (user.mfaEnrollmentRequired && !user.mfaEnrolledAt)
+    !sessionHasCompletedMfa(user, session)
   ) {
     return null;
   }
@@ -233,6 +271,8 @@ export async function revokeSession(sessionId: string, userId: string, reason: s
     { sessionId, reason },
   );
 
+  await invalidateUserPermissionCache(userId);
+
   return true;
 }
 
@@ -250,6 +290,7 @@ export async function revokeAllUserSessions(userId: string, reason: string): Pro
       { count, reason },
     );
   }
+  await invalidateUserPermissionCache(userId);
   return count;
 }
 

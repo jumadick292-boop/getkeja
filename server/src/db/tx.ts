@@ -6,17 +6,23 @@ import type { PoolClient } from 'pg';
 
 export async function transaction<T>(work: (client: PoolClient) => Promise<T>): Promise<T> {
   const client = await pool.connect();
+  let releaseError: Error | undefined;
   try {
     await client.query('BEGIN');
     const result = await work(client);
     await client.query('COMMIT');
     return result;
   } catch (error) {
-    await client.query('ROLLBACK').catch(() => {
-      // Rollback failure masks the original error intentionally.
-    });
+    try {
+      await client.query('ROLLBACK');
+    } catch (rollbackError) {
+      console.error('[db] transaction rollback failed; preserving original error', rollbackError);
+      releaseError = rollbackError instanceof Error
+        ? rollbackError
+        : new Error('Transaction rollback failed');
+    }
     throw error;
   } finally {
-    client.release();
+    client.release(releaseError);
   }
 }

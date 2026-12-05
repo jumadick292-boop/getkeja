@@ -1,12 +1,18 @@
 #!/usr/bin/env node --experimental-strip-types --import=tsx
 import { runMigrations, getMigrationStatus, createMigration } from './migrate.js';
-import { closeDatabase } from './pool.js';
+import { closeDatabase, pool } from './pool.js';
+import { resolveSafeMigrationTarget, verifyConnectedMigrationTarget } from './migration-target-safety.js';
 
 async function main(): Promise<void> {
   const args = process.argv.slice(2);
   const command = args[0];
 
   try {
+    if (command !== 'create') {
+      const target = resolveSafeMigrationTarget(process.env);
+      console.log(`Migration target: ${target.confirmation} (${target.kind})`);
+      await verifyConnectedMigrationTarget(pool, target);
+    }
     switch (command) {
       case 'up':
       case 'migrate': {

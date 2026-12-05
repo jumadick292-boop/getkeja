@@ -173,10 +173,11 @@ export async function getMfaStatus(userId: string): Promise<MfaStatusResult> {
 
   const methods = await authRepository.findMfaMethodsByUserId(userId);
   const recoveryStatus = await recoveryService.getRecoveryCodesStatus(userId);
+  const legacyRecoveryCodesRemaining = await recoveryService.countLegacyRecoveryCodes(userId);
 
   const hasVerifiedMethod = methods.some(m => m.isVerified && m.isActive && !m.deletedAt);
   const mfaEnabled = user.mfaEnabled && hasVerifiedMethod;
-  const enrollmentRequired = user.mfaEnrollmentRequired && !hasVerifiedMethod;
+  const enrollmentRequired = !mfaEnabled;
 
   return {
     mfaEnabled,
@@ -184,6 +185,7 @@ export async function getMfaStatus(userId: string): Promise<MfaStatusResult> {
     enrollmentRequired,
     methods: methods.filter(m => !m.deletedAt),
     recoveryCodesRemaining: recoveryStatus.remainingCodes,
+    legacyRecoveryCodesRemaining,
   };
 }
 
@@ -271,7 +273,7 @@ export async function createMfaLoginChallenge(
   const recoveryMethod = methods.find(
     m => m.methodType === 'recovery_codes' && m.isVerified && m.isActive && !m.deletedAt,
   );
-  if (recoveryMethod && await authRepository.countUnusedRecoveryCodes(userId) > 0) {
+  if (recoveryMethod && await authRepository.countUnusedRecoveryCodes(userId, recoveryMethod.id) > 0) {
     availableMethods.push('recovery_codes');
   }
 
@@ -688,13 +690,13 @@ export async function regenerateRecoveryCodes(
     throw new Error('Recovery codes not configured');
   }
 
-  // Verify using the recovery code
-  const { valid } = await recoveryService.verifyRecoveryCode(userId, recoveryMethod.id, verificationCode);
-  if (!valid) {
-    throw new Error('Invalid recovery code');
-  }
-
-  const { codes } = await recoveryService.regenerateRecoveryCodes(userId, recoveryMethod.id);
+  // The recovery code is verified first, then consumed in the same database
+  // transaction that installs its replacement set.
+  const { codes } = await recoveryService.regenerateRecoveryCodes(
+    userId,
+    recoveryMethod.id,
+    verificationCode,
+  );
 
   return { success: true, message: 'Recovery codes regenerated', codes };
 }

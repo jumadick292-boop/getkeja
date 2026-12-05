@@ -203,14 +203,28 @@ clients without cookies may omit `Origin`.
   path (without query parameters), status, and response time; request bodies,
   authorization headers, cookies, and response bodies are not logged. Set
   `LOG_LEVEL` to control log verbosity.
-- With `NODE_ENV=development` and the development email/SMS provider selected,
-  verification codes, login OTPs, and password-reset tokens are printed in the
-  server terminal for local testing. Never enable development mode in production;
-  these authentication codes are sensitive.
+- With `NODE_ENV=development` and an explicit development email/SMS provider,
+  verification codes and recovery tokens are printed in the local server
+  terminal for manual development. These values are sensitive; never enable
+  development delivery in production.
 - Configure `GOOGLE_CLIENT_ID`, `GOOGLE_CLIENT_SECRET`, and
-  `GOOGLE_REDIRECT_URI` for Google OAuth. The browser flow uses state plus PKCE.
-- Configure `EMAIL_PROVIDER` / `SMS_PROVIDER` and provider credentials to
-  deliver verification messages.
+  `GOOGLE_REDIRECT_URI` for Google OAuth. These are the Web OAuth client ID,
+  its server-only secret, and the exact callback URL registered in Google Cloud.
+  Production requires all three and an HTTPS callback URL at startup.
+  `GOOGLE_ALLOWED_CLIENT_IDS` optionally adds explicitly trusted token audiences
+  as a comma-separated list; do not add clients that are not issued for this app.
+  Native Flutter sign-in sends a Google ID token to the API, while the browser
+  callback exchanges an authorization code and then verifies its ID token. Both
+  paths verify provider claims; neither accepts a client-supplied email as proof.
+  See `docs/deployment/google-oauth.md` for Android fingerprints, consent-screen,
+  development/production, and safe verification instructions.
+- Production startup requires a configured SendGrid or Mailgun email provider,
+  an HTTPS `EMAIL_BASE_URL`, and a valid sender address. SMS must use Twilio,
+  Africa's Talking, or Vonage with provider credentials, or be explicitly
+  disabled with `SMS_PROVIDER=disabled`. Disabled SMS makes phone verification,
+  phone OTP, SMS MFA and SMS recovery unavailable; those requests fail safely.
+  See `docs/deployment/messaging-configuration.md` for the full secret list and
+  provider setup.
 - `/health` is a liveness check; `/ready` checks PostgreSQL and Redis.
 
 Push delivery is not yet wired to notification delivery attempts; device
