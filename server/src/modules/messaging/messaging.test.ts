@@ -12,12 +12,15 @@ let otherSeeker: { id: string; token: string };
 let propertyId: string;
 let unitId: string;
 let enquiryId: string;
+const createdUserIds: string[] = [];
+const createdPropertyIds: string[] = [];
 
 async function registerAndLogin(role: string): Promise<{ id: string; token: string }> {
   const account = await createMfaAuthenticatedAccount(app, {
     legacyRole: role,
     provisionedRoles: [role],
   });
+  createdUserIds.push(account.id);
   await pool.query(
     `INSERT INTO user_profiles (user_id, phone_number) VALUES ($1, $2)
      ON CONFLICT (user_id) DO UPDATE SET phone_number = EXCLUDED.phone_number`,
@@ -27,25 +30,55 @@ async function registerAndLogin(role: string): Promise<{ id: string; token: stri
 }
 
 async function cleanup() {
+  const userIds = [...new Set(createdUserIds)];
+  const propertyIds = [...new Set(createdPropertyIds)];
+  if (userIds.length === 0 && propertyIds.length === 0) return;
+
+  const conversationIds = `
+    SELECT id FROM conversations
+    WHERE created_by = ANY($1::uuid[]) OR property_id = ANY($2::uuid[])
+  `;
   await pool.query('ALTER TABLE listing_moderation_reviews DISABLE TRIGGER trg_listing_moderation_immutable');
-  await pool.query('DELETE FROM message_read_states');
-  await pool.query('DELETE FROM message_attachments');
-  await pool.query('DELETE FROM messages');
-  await pool.query('DELETE FROM conversation_participants');
-  await pool.query('DELETE FROM conversations');
-  await pool.query('DELETE FROM notification_delivery_attempts');
-  await pool.query('DELETE FROM notification_outbox');
-  await pool.query('DELETE FROM notifications');
-  await pool.query('DELETE FROM property_enquiries');
-  await pool.query('DELETE FROM site_visits');
-  await pool.query('DELETE FROM property_listings');
-  await pool.query('DELETE FROM units');
-  await pool.query('DELETE FROM property_ownerships');
-  await pool.query('DELETE FROM properties');
-  await pool.query('ALTER TABLE listing_moderation_reviews ENABLE TRIGGER trg_listing_moderation_immutable');
-  await pool.query(`DELETE FROM user_roles WHERE role_id IN ('landlord', 'house_seeker')`);
-  await pool.query(`DELETE FROM user_profiles WHERE user_id IN (SELECT id FROM users WHERE email LIKE 'msg%@example.com')`);
-  await pool.query(`DELETE FROM users WHERE email LIKE 'msg%@example.com'`);
+  try {
+    await pool.query(
+      `DELETE FROM notification_outbox
+       WHERE recipient_user_ids && $1::uuid[] OR resource_id = ANY($2::uuid[])`,
+      [userIds, propertyIds],
+    );
+    await pool.query(
+      `DELETE FROM notifications
+       WHERE user_id = ANY($1::uuid[]) OR id IN (
+         SELECT notification_id FROM notification_recipients WHERE user_id = ANY($1::uuid[])
+       )`,
+      [userIds],
+    );
+    await pool.query('DELETE FROM notification_recipients WHERE user_id = ANY($1::uuid[])', [userIds]);
+    await pool.query(
+      `DELETE FROM notification_delivery_attempts
+       WHERE recipient_id = ANY($1::uuid[]) OR notification_id IN (
+         SELECT id FROM notifications WHERE user_id = ANY($1::uuid[])
+       )`,
+      [userIds],
+    );
+    await pool.query(`DELETE FROM conversations WHERE id IN (${conversationIds})`, [userIds, propertyIds]);
+    await pool.query('DELETE FROM property_enquiries WHERE property_id = ANY($1::uuid[])', [propertyIds]);
+    await pool.query('DELETE FROM site_visits WHERE property_id = ANY($1::uuid[])', [propertyIds]);
+    await pool.query(
+      'DELETE FROM property_listings WHERE property_id = ANY($1::uuid[])',
+      [propertyIds],
+    );
+    await pool.query('DELETE FROM property_ownerships WHERE property_id = ANY($1::uuid[])', [propertyIds]);
+    await pool.query('DELETE FROM units WHERE property_id = ANY($1::uuid[])', [propertyIds]);
+    await pool.query('DELETE FROM properties WHERE id = ANY($1::uuid[])', [propertyIds]);
+  } finally {
+    await pool.query('ALTER TABLE listing_moderation_reviews ENABLE TRIGGER trg_listing_moderation_immutable');
+  }
+  await pool.query('DELETE FROM user_profiles WHERE user_id = ANY($1::uuid[])', [userIds]);
+  await pool.query('DELETE FROM role_assignments WHERE user_id = ANY($1::uuid[])', [userIds]);
+  await pool.query('DELETE FROM user_roles WHERE user_id = ANY($1::uuid[])', [userIds]);
+  await pool.query('DELETE FROM users WHERE id = ANY($1::uuid[])', [userIds]);
+  createdUserIds.length = 0;
+  createdPropertyIds.length = 0;
 }
 
 beforeEach(async () => {
@@ -61,6 +94,7 @@ beforeEach(async () => {
     [landlord.id],
   );
   propertyId = prop.rows[0].id;
+  createdPropertyIds.push(propertyId);
   await pool.query(
     `INSERT INTO property_ownerships (property_id, owner_type, user_id, ownership_share, status, created_by)
      VALUES ($1, 'individual', $2, 100, 'active', $2)`,
@@ -109,7 +143,9 @@ describe('Messaging centre — conversations', () => {
 
     // An outbox notification was queued for the landlord.
     const outbox = await pool.query<{ recipient_user_ids: string[]; status: string }>(
-      `SELECT recipient_user_ids, status FROM notification_outbox WHERE event_type = 'message.created'`,
+      `SELECT recipient_user_ids, status FROM notification_outbox
+       WHERE event_type = 'message.created' AND recipient_user_ids && $1::uuid[]`,
+      [[seeker.id, landlord.id, otherSeeker.id]],
     );
     expect(outbox.rows.length).toBeGreaterThanOrEqual(1);
     expect(outbox.rows.some((r) => r.recipient_user_ids.includes(landlord.id))).toBe(true);
@@ -305,10 +341,15 @@ describe('Messaging centre — messages', () => {
   it('emits an idempotent outbox event per message (no duplicate on reprocess)', async () => {
     const id = await createConversation();
     // Clear the start-message event so we measure only the message under test.
-    await pool.query(`DELETE FROM notification_outbox`);
+    await pool.query(
+      'DELETE FROM notification_outbox WHERE recipient_user_ids && $1::uuid[]',
+      [[seeker.id, landlord.id, otherSeeker.id]],
+    );
     await request(app).post(`/api/v1/messaging/conversations/${id}/messages`).set(auth(landlord.token)).send({ content: 'notify me' });
     const outbox = await pool.query<{ id: string; idempotency_key: string }>(
-      `SELECT id, idempotency_key FROM notification_outbox WHERE event_type = 'message.created'`,
+      `SELECT id, idempotency_key FROM notification_outbox
+       WHERE event_type = 'message.created' AND recipient_user_ids && $1::uuid[]`,
+      [[seeker.id, landlord.id, otherSeeker.id]],
     );
     expect(outbox.rows.length).toBe(1);
     expect(outbox.rows[0]!.idempotency_key).toMatch(/^message\.created:/);

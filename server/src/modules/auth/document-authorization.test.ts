@@ -30,12 +30,16 @@ let outsiderToken: string;
 let propertyId: string;
 let unitId: string;
 let orgId: string;
+const createdUserIds: string[] = [];
+const createdPropertyIds: string[] = [];
+const createdOrganisationIds: string[] = [];
 
 async function registerAndLogin(role: string): Promise<{ id: string; token: string }> {
   const account = await createMfaAuthenticatedAccount(app, {
     legacyRole: role,
     provisionedRoles: role === 'house_seeker' ? [] : [role],
   });
+  createdUserIds.push(account.id);
   return { id: account.id, token: account.accessToken };
 }
 
@@ -88,19 +92,40 @@ async function insertDocument(overrides: Record<string, unknown> = {}): Promise<
 }
 
 async function cleanup(): Promise<void> {
-  await pool.query('DELETE FROM property_documents');
-  await pool.query('DELETE FROM tenancy_participants');
-  await pool.query('DELETE FROM tenancy_history');
-  await pool.query('DELETE FROM tenancies');
-  await pool.query('DELETE FROM property_assignments');
-  await pool.query('DELETE FROM unit_access_assignments');
-  await pool.query('DELETE FROM organisation_members');
-  await pool.query('DELETE FROM organisations');
-  await pool.query('DELETE FROM property_ownerships');
-  await pool.query('DELETE FROM units');
-  await pool.query('DELETE FROM properties');
-  await pool.query(`DELETE FROM user_roles WHERE role_id IN ('landlord', 'house_seeker', 'tenant', 'caretaker', 'property_manager')`);
-  await pool.query(`DELETE FROM users WHERE email LIKE 'test%@example.com'`);
+  const userIds = [...new Set(createdUserIds)];
+  const propertyIds = [...new Set(createdPropertyIds)];
+  const organisationIds = [...new Set(createdOrganisationIds)];
+  if (userIds.length === 0 && propertyIds.length === 0 && organisationIds.length === 0) return;
+
+  await pool.query('DELETE FROM property_documents WHERE property_id = ANY($1::uuid[])', [propertyIds]);
+  await pool.query(
+    `DELETE FROM tenancy_participants
+     WHERE tenancy_id IN (SELECT id FROM tenancies WHERE property_id = ANY($1::uuid[]))`,
+    [propertyIds],
+  );
+  await pool.query(
+    `DELETE FROM tenancy_history
+     WHERE tenancy_id IN (SELECT id FROM tenancies WHERE property_id = ANY($1::uuid[]))`,
+    [propertyIds],
+  );
+  await pool.query('DELETE FROM tenancies WHERE property_id = ANY($1::uuid[])', [propertyIds]);
+  await pool.query('DELETE FROM property_assignments WHERE property_id = ANY($1::uuid[])', [propertyIds]);
+  await pool.query('DELETE FROM unit_access_assignments WHERE property_id = ANY($1::uuid[])', [propertyIds]);
+  await pool.query(
+    `DELETE FROM organisation_members
+     WHERE organisation_id = ANY($1::uuid[]) OR user_id = ANY($2::uuid[])`,
+    [organisationIds, userIds],
+  );
+  await pool.query('DELETE FROM property_ownerships WHERE property_id = ANY($1::uuid[])', [propertyIds]);
+  await pool.query('DELETE FROM units WHERE property_id = ANY($1::uuid[])', [propertyIds]);
+  await pool.query('DELETE FROM properties WHERE id = ANY($1::uuid[])', [propertyIds]);
+  await pool.query('DELETE FROM organisations WHERE id = ANY($1::uuid[])', [organisationIds]);
+  await pool.query('DELETE FROM role_assignments WHERE user_id = ANY($1::uuid[])', [userIds]);
+  await pool.query('DELETE FROM user_roles WHERE user_id = ANY($1::uuid[])', [userIds]);
+  await pool.query('DELETE FROM users WHERE id = ANY($1::uuid[])', [userIds]);
+  createdUserIds.length = 0;
+  createdPropertyIds.length = 0;
+  createdOrganisationIds.length = 0;
 }
 
 beforeEach(async () => {
@@ -124,6 +149,7 @@ beforeEach(async () => {
     [ownerId],
   );
   propertyId = prop.rows[0].id;
+  createdPropertyIds.push(propertyId);
   await pool.query(
     `INSERT INTO property_ownerships (property_id, owner_type, user_id, ownership_share, status, created_by)
      VALUES ($1, 'individual', $2, 100.00, 'active', $2)`,
@@ -142,6 +168,7 @@ beforeEach(async () => {
     [`doc-org-${Date.now()}${Math.floor(Math.random() * 100000)}`],
   );
   orgId = org.rows[0].id;
+  createdOrganisationIds.push(orgId);
   await pool.query(
     `INSERT INTO organisation_members (organisation_id, user_id, role, status) VALUES ($1, $2, 'member', 'active')`,
     [orgId, seekerId],
@@ -262,6 +289,7 @@ describe('canAccessPropertyDocument — visibility & allow-list rules', () => {
        VALUES ('Other', 'apartment', 'published', '2 Rd', 'Nairobi', 'Nairobi', 'KE', 1, $1) RETURNING id`,
       [outsiderId],
     );
+    createdPropertyIds.push(other.rows[0].id);
     await pool.query(
       `INSERT INTO property_ownerships (property_id, owner_type, user_id, ownership_share, status, created_by)
        VALUES ($1, 'individual', $2, 100.00, 'active', $2)`,

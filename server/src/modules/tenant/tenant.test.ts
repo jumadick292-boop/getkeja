@@ -271,7 +271,7 @@ describe('Tenant Maintenance Requests API', () => {
     });
 
     it('should record outbox event for new maintenance request', async () => {
-      await request(app)
+      const created = await request(app)
         .post('/api/v1/tenant/maintenance-requests')
         .set(authHeaders(accessToken))
         .send({
@@ -281,9 +281,12 @@ describe('Tenant Maintenance Requests API', () => {
           priority: 'medium',
           description: 'Test description for outbox.',
         });
+      expect(created.status).toBe(201);
 
       const outbox = await pool.query(
-        `SELECT id, event_type, idempotency_key FROM notification_outbox WHERE event_type = 'maintenance_request.created'`,
+        `SELECT id, event_type, idempotency_key FROM notification_outbox
+         WHERE event_type = 'maintenance_request.created' AND idempotency_key = $1`,
+        [`maintenance_request.created:${created.body.data.id}`],
       );
       expect(outbox.rows.length).toBe(1);
       expect(outbox.rows[0].idempotency_key).toMatch(/^maintenance_request\.created:/);
@@ -468,7 +471,7 @@ describe('Tenant Garbage Requests API', () => {
     });
 
     it('should record outbox event for new garbage request', async () => {
-      await request(app)
+      const created = await request(app)
         .post('/api/v1/tenant/garbage-requests')
         .set(authHeaders(accessToken))
         .send({
@@ -476,9 +479,12 @@ describe('Tenant Garbage Requests API', () => {
           category: 'special_pickup',
           description: 'Extra garbage pickup needed.',
         });
+      expect(created.status).toBe(201);
 
       const outbox = await pool.query(
-        `SELECT id, event_type, idempotency_key FROM notification_outbox WHERE event_type = 'garbage_request.created'`,
+        `SELECT id, event_type, idempotency_key FROM notification_outbox
+         WHERE event_type = 'garbage_request.created' AND idempotency_key = $1`,
+        [`garbage_request.created:${created.body.data.id}`],
       );
       expect(outbox.rows.length).toBe(1);
     });
@@ -568,7 +574,7 @@ describe('Tenant Moving Requests API', () => {
     });
 
     it('should record outbox event for new moving request', async () => {
-      await request(app)
+      const created = await request(app)
         .post('/api/v1/tenant/moving-requests')
         .set(authHeaders(accessToken))
         .send({
@@ -577,9 +583,12 @@ describe('Tenant Moving Requests API', () => {
           preferredDateTime: new Date(Date.now() + 86400000).toISOString(),
           itemDescription: 'Items',
         });
+      expect(created.status).toBe(201);
 
       const outbox = await pool.query(
-        `SELECT id, event_type FROM notification_outbox WHERE event_type = 'moving_request.created'`,
+        `SELECT id, event_type FROM notification_outbox
+         WHERE event_type = 'moving_request.created' AND idempotency_key = $1`,
+        [`moving_request.created:${created.body.data.id}`],
       );
       expect(outbox.rows.length).toBe(1);
     });
@@ -698,7 +707,7 @@ describe('Tenant Laundry Requests API', () => {
         [tenantUserId, 'Laundry Co', 'Laundry Service'],
       );
 
-      await request(app)
+      const created = await request(app)
         .post('/api/v1/tenant/laundry-requests')
         .set(authHeaders(accessToken))
         .send({
@@ -708,9 +717,12 @@ describe('Tenant Laundry Requests API', () => {
           preferredDateTime: new Date(Date.now() + 86400000).toISOString(),
           garmentCount: 5,
         });
+      expect(created.status).toBe(201);
 
       const outbox = await pool.query(
-        `SELECT id, event_type FROM notification_outbox WHERE event_type = 'laundry_request.created'`,
+        `SELECT id, event_type FROM notification_outbox
+         WHERE event_type = 'laundry_request.created' AND idempotency_key = $1`,
+        [`laundry_request.created:${created.body.data.id}`],
       );
       expect(outbox.rows.length).toBe(1);
 
