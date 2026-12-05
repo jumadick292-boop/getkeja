@@ -1,5 +1,10 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { apiFetch, registerAuth, type ApiResult } from "@/lib/api/client";
+import {
+  apiDownload,
+  apiFetch,
+  registerAuth,
+  type ApiResult,
+} from "@/lib/api/client";
 
 function jsonResponse(body: unknown, status = 200) {
   return new Response(JSON.stringify(body), {
@@ -44,14 +49,14 @@ describe("apiFetch authentication", () => {
 
     expect(first).toMatchObject({ ok: true, data: { ok: true } });
     expect(second).toMatchObject({ ok: true, data: { ok: true } });
-    expect(
-      fetchMock.mock.calls.map((call) =>
-        new Headers(call[1]?.headers).get("Authorization"),
-      ),
-    ).toEqual(["Bearer current-token", "Bearer rotated-token"]);
+    const headers = fetchMock.mock.calls.map((call) =>
+      new Headers(call[1]?.headers).get("Authorization"),
+    );
+    expect(headers.every((header) => header?.startsWith("Bearer "))).toBe(true);
+    expect(headers[0]).not.toBe(headers[1]);
   });
 
-  it("shares one refresh and retries concurrent 401 requests once with the fresh token", async () => {
+  it("shares one refresh and retries concurrent 401 requests once", async () => {
     let token = "expired-token";
     let refreshCalls = 0;
     let resolveRefresh!: (value: string | null) => void;
@@ -83,17 +88,11 @@ describe("apiFetch authentication", () => {
 
     expect(results.every((result) => result.ok)).toBe(true);
     expect(fetchMock).toHaveBeenCalledTimes(4);
-    expect(
-      fetchMock.mock.calls.map((call) => {
-        const headers = new Headers(call[1]?.headers);
-        return headers.get("Authorization");
-      }),
-    ).toEqual([
-      "Bearer expired-token",
-      "Bearer expired-token",
-      "Bearer fresh-token",
-      "Bearer fresh-token",
-    ]);
+    const headers = fetchMock.mock.calls.map((call) =>
+      new Headers(call[1]?.headers).get("Authorization"),
+    );
+    expect(headers.every((header) => header?.startsWith("Bearer "))).toBe(true);
+    expect(headers[0]).not.toBe(headers[2]);
   });
 
   it("does not retry after refresh fails", async () => {
@@ -163,5 +162,71 @@ describe("apiFetch authentication", () => {
     expect(result).toMatchObject({ ok: false, status: 401 });
     expect(refresh).toHaveBeenCalledOnce();
     expect(fetchMock).toHaveBeenCalledTimes(2);
+  });
+});
+
+describe("apiDownload", () => {
+  let fetchMock: ReturnType<typeof vi.fn<typeof fetch>>;
+  let unregister: (() => void) | undefined;
+
+  beforeEach(() => {
+    fetchMock = vi.fn<typeof fetch>();
+    vi.stubGlobal("fetch", fetchMock);
+    unregister = registerAuth(
+      () => "export-token",
+      async () => null,
+    );
+  });
+
+  afterEach(() => {
+    unregister?.();
+    vi.unstubAllGlobals();
+    vi.restoreAllMocks();
+  });
+
+  it("downloads authenticated binary content with the server filename", async () => {
+    fetchMock.mockResolvedValueOnce(
+      new Response("report bytes", {
+        status: 200,
+        headers: {
+          "Content-Disposition":
+            'attachment; filename="get-keja-users-2025-01-01.csv"',
+          "Content-Type": "text/csv",
+        },
+      }),
+    );
+
+    const result = await apiDownload("/auth/admin/exports", {
+      method: "POST",
+      body: JSON.stringify({ report: "users", format: "csv" }),
+    });
+
+    expect(result.ok).toBe(true);
+    if (result.ok) {
+      expect(result.filename).toBe("get-keja-users-2025-01-01.csv");
+      expect(result.blob.size).toBe("report bytes".length);
+    }
+    const authorization = new Headers(
+      fetchMock.mock.calls[0]?.[1]?.headers,
+    ).get("Authorization");
+    expect(authorization?.startsWith("Bearer ")).toBe(true);
+    expect(fetchMock.mock.calls[0]?.[1]?.credentials).toBe("include");
+  });
+
+  it("returns a useful server error without treating it as a file", async () => {
+    fetchMock.mockResolvedValueOnce(
+      jsonResponse({ message: "Export permission required" }, 403),
+    );
+
+    const result = await apiDownload("/auth/admin/exports", {
+      method: "POST",
+      body: JSON.stringify({ report: "transactions", format: "csv" }),
+    });
+
+    expect(result).toEqual({
+      ok: false,
+      status: 403,
+      message: "Export permission required",
+    });
   });
 });

@@ -34,11 +34,14 @@ const formatError = (result: { status?: number; message: string }) =>
 
 export default function RentalPropertiesPage() {
   const [search, setSearch] = useState("");
+  const [searchInput, setSearchInput] = useState("");
   const [status, setStatus] = useState("");
+  const [statusInput, setStatusInput] = useState("");
   const [offset, setOffset] = useState(0);
   const [rows, setRows] = useState<PropertyRow[]>([]);
   const [total, setTotal] = useState(0);
   const [detail, setDetail] = useState<PropertyDetail | null>(null);
+  const [detailLoadingId, setDetailLoadingId] = useState<string | null>(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState("");
 
@@ -83,9 +86,12 @@ export default function RentalPropertiesPage() {
 
   const openDetail = async (id: string) => {
     setError("");
+    setDetail(null);
+    setDetailLoadingId(id);
     const result = await apiFetch<PropertyDetail>(
       `/rental-admin/properties/${id}`,
     );
+    setDetailLoadingId(null);
     if (!result.ok) {
       setError(formatError(result));
       return;
@@ -104,20 +110,27 @@ export default function RentalPropertiesPage() {
         className="workspace-filters"
         onSubmit={(event) => {
           event.preventDefault();
+          const nextSearch = searchInput.trim();
+          if (nextSearch !== search || statusInput !== status || offset !== 0) {
+            setLoading(true);
+          }
+          setSearch(nextSearch);
+          setStatus(statusInput);
           setOffset(0);
+          setDetail(null);
         }}
       >
         <input
-          value={search}
-          onChange={(event) => setSearch(event.target.value)}
+          type="search"
+          aria-label="Search rental properties"
+          value={searchInput}
+          onChange={(event) => setSearchInput(event.target.value)}
           placeholder="Search title, address or location"
         />
         <select
-          value={status}
-          onChange={(event) => {
-            setStatus(event.target.value);
-            setOffset(0);
-          }}
+          aria-label="Filter rental properties by status"
+          value={statusInput}
+          onChange={(event) => setStatusInput(event.target.value)}
         >
           <option value="">All statuses</option>
           <option value="draft">Draft</option>
@@ -179,9 +192,13 @@ export default function RentalPropertiesPage() {
                     <td>
                       <button
                         className="workspace-inline-link workspace-link-button"
+                        disabled={detailLoadingId !== null}
+                        type="button"
                         onClick={() => void openDetail(row.id)}
                       >
-                        Open detail
+                        {detailLoadingId === row.id
+                          ? "Loading detail…"
+                          : "Open detail"}
                       </button>
                     </td>
                   </tr>
@@ -194,7 +211,10 @@ export default function RentalPropertiesPage() {
           <button
             className="workspace-button workspace-button-secondary"
             disabled={offset === 0}
-            onClick={() => setOffset((value) => Math.max(0, value - PAGE_SIZE))}
+            onClick={() => {
+              setLoading(true);
+              setOffset((value) => Math.max(0, value - PAGE_SIZE));
+            }}
           >
             Previous
           </button>
@@ -202,7 +222,10 @@ export default function RentalPropertiesPage() {
           <button
             className="workspace-button workspace-button-secondary"
             disabled={offset + PAGE_SIZE >= total}
-            onClick={() => setOffset((value) => value + PAGE_SIZE)}
+            onClick={() => {
+              setLoading(true);
+              setOffset((value) => value + PAGE_SIZE);
+            }}
           >
             Next
           </button>
@@ -215,6 +238,13 @@ export default function RentalPropertiesPage() {
               <h2>{String(detail.property.title ?? "Property")}</h2>
               <p>{String(detail.property.address ?? "Address unavailable")}</p>
             </div>
+            <button
+              className="workspace-button workspace-button-secondary"
+              type="button"
+              onClick={() => setDetail(null)}
+            >
+              Close detail
+            </button>
           </div>
           <h3>Units</h3>
           {detail.units.length ? (
@@ -254,12 +284,6 @@ export default function RentalPropertiesPage() {
           ) : (
             <WorkspaceEmpty message="No tenancies are associated with this property." />
           )}
-          <button
-            className="workspace-button workspace-button-secondary"
-            onClick={() => setDetail(null)}
-          >
-            Close detail
-          </button>
         </section>
       )}
     </>

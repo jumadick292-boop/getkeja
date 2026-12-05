@@ -1,6 +1,21 @@
 import { z } from 'zod';
 
 const uuid = z.string().uuid();
+const dateRange = z
+  .object({
+    fromDate: z.iso.date(),
+    toDate: z.iso.date(),
+  })
+  .strict()
+  .superRefine(({ fromDate, toDate }, context) => {
+    const from = Date.parse(`${fromDate}T00:00:00.000Z`);
+    const to = Date.parse(`${toDate}T00:00:00.000Z`);
+    if (from > to) {
+      context.addIssue({ code: 'custom', path: ['toDate'], message: 'toDate must be on or after fromDate' });
+    } else if ((to - from) / 86_400_000 > 365) {
+      context.addIssue({ code: 'custom', path: ['toDate'], message: 'Date range cannot exceed 366 days' });
+    }
+  });
 const pagination = {
   limit: z.coerce.number().int().min(1).max(100).default(20),
   offset: z.coerce.number().int().min(0).default(0),
@@ -12,6 +27,8 @@ export const overviewQuerySchema = z.object({
   fromDate: z.string().datetime().optional(),
   toDate: z.string().datetime().optional(),
 }).strict();
+
+export const trendsQuerySchema = dateRange;
 
 export const transactionQuerySchema = z.object({
   search: z.string().trim().max(200).optional(),

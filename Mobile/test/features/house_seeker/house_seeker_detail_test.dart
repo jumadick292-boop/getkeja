@@ -519,7 +519,7 @@ void main() {
       await tester.pumpWidget(_detailApp(detail: _detailListing));
       await tester.pumpAndSettle();
       expect(find.text('Cosy 1BR Riverside'), findsOneWidget);
-      expect(find.text('KES 45,000/month'), findsOneWidget);
+      expect(find.text('KES 45,000/mo'), findsOneWidget);
       expect(find.text('123 Riverside Drive, Nairobi'), findsOneWidget);
       expect(find.text('Property owner'), findsOneWidget);
       expect(find.text('John'), findsOneWidget);

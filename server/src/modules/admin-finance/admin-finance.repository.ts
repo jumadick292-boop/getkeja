@@ -2,6 +2,7 @@ import { pool } from '../../db/pool.js';
 import { NotFoundError } from '../../shared/errors.js';
 
 type OverviewQuery = { fromDate?: string; toDate?: string };
+type TrendsQuery = { fromDate: string; toDate: string };
 type TransactionQuery = { search?: string; status?: string; provider?: string; fromDate?: string; toDate?: string; limit: number; offset: number };
 type InvoiceQuery = { search?: string; status?: string; propertyId?: string; tenantId?: string; fromDate?: string; toDate?: string; limit: number; offset: number };
 type ReceiptQuery = { search?: string; status?: string; propertyId?: string; limit: number; offset: number };
@@ -40,6 +41,72 @@ export async function overview(query: OverviewQuery) {
          WHERE status IN ('expected','partially_received','received')) AS "depositObligationAmount"
   `, values);
   return result.rows[0];
+}
+
+export async function trends(query: TrendsQuery) {
+  const [summary, daily, recentPayments] = await Promise.all([
+    pool.query(
+      `SELECT currency,
+              COUNT(*) FILTER (WHERE status = 'completed')::int AS completed,
+              COUNT(*) FILTER (WHERE status IN ('pending','processing'))::int AS pending,
+              COUNT(*) FILTER (WHERE status = 'failed')::int AS failed,
+              COUNT(*) FILTER (WHERE status IN ('reversed','refunded'))::int AS reversed,
+              COALESCE(SUM(amount) FILTER (WHERE status = 'completed'), 0)::text AS "confirmedPaymentAmount"
+         FROM payment_transactions
+        WHERE payment_date >= $1::date
+          AND payment_date < ($2::date + INTERVAL '1 day')
+        GROUP BY currency
+        ORDER BY currency`,
+      [query.fromDate, query.toDate],
+    ),
+    pool.query(
+      `WITH days AS (
+         SELECT generate_series($1::date, $2::date, INTERVAL '1 day')::date AS day
+       ), currencies AS (
+         SELECT DISTINCT currency
+           FROM payment_transactions
+          WHERE payment_date >= $1::date
+            AND payment_date < ($2::date + INTERVAL '1 day')
+       ), daily AS (
+         SELECT payment_date::date AS day, currency,
+                COUNT(*) FILTER (WHERE status = 'completed')::int AS completed,
+                COUNT(*) FILTER (WHERE status IN ('pending','processing'))::int AS pending,
+                COUNT(*) FILTER (WHERE status = 'failed')::int AS failed,
+                COALESCE(SUM(amount) FILTER (WHERE status = 'completed'), 0)::text AS "confirmedPaymentAmount"
+           FROM payment_transactions
+          WHERE payment_date >= $1::date
+            AND payment_date < ($2::date + INTERVAL '1 day')
+          GROUP BY payment_date::date, currency
+       )
+       SELECT to_char(days.day, 'YYYY-MM-DD') AS date, currencies.currency,
+              COALESCE(daily.completed, 0)::int AS completed,
+              COALESCE(daily.pending, 0)::int AS pending,
+              COALESCE(daily.failed, 0)::int AS failed,
+              COALESCE(daily."confirmedPaymentAmount", '0') AS "confirmedPaymentAmount"
+         FROM days
+         CROSS JOIN currencies
+         LEFT JOIN daily USING (day, currency)
+        ORDER BY days.day, currencies.currency`,
+      [query.fromDate, query.toDate],
+    ),
+    pool.query(
+      `SELECT status::text AS status, currency, amount::text AS amount,
+              payment_date AS "paymentDate"
+         FROM payment_transactions
+        WHERE payment_date >= $1::date
+          AND payment_date < ($2::date + INTERVAL '1 day')
+        ORDER BY payment_date DESC
+        LIMIT 10`,
+      [query.fromDate, query.toDate],
+    ),
+  ]);
+  return {
+    period: { fromDate: query.fromDate, toDate: query.toDate },
+    updatedAt: new Date().toISOString(),
+    currencies: summary.rows,
+    daily: daily.rows,
+    recentPayments: recentPayments.rows,
+  };
 }
 
 export async function transactions(query: TransactionQuery) {

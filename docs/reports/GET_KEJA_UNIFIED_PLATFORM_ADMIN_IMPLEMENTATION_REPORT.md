@@ -185,4 +185,104 @@ All pre-existing worktree content was preserved. No production/shared database, 
 
 ## 12. Completion status
 
-The authorization and existing-workspace access model now has one canonical full Platform Admin role, with Moderator isolated and historical roles retained safely. The code-level implementation is in place, but the task is **not fully runtime-verified** because isolated backend infrastructure is unavailable. Also, the workspace does not yet implement every domain named in the long-term objective; those gaps are explicitly listed above rather than presented as completed features.
+The authorization and existing-workspace access model now has one canonical full Platform Admin role, with Moderator isolated and historical roles retained safely. At the time of that authorization phase, isolated backend infrastructure was unavailable, so its live integration behavior was not verified. The analytics checks documented below use separate isolated test infrastructure and do not imply live deployment verification. The workspace does not implement every domain named in the long-term objective; those gaps are explicitly listed above rather than presented as completed features.
+
+## 13. Admin dashboard and analytics implementation
+
+The analytics work continued from branch `main`, HEAD `5a13088b52e4dde4819157e8043a29a93592712f`. The pre-existing dirty rental workflow and shared Admin styling changes were preserved. No files were staged or committed.
+
+### User-facing experience
+
+* Replaced the `/admin` landing page with an executive overview and added `/admin/analytics` for category, location, composition, and activity detail.
+* Added date presets for today, 7/30/90 days, this year, and a validated custom range. The API accepts at most 366 inclusive days. Growth compares the selected period with the immediately preceding period of equal length; percentage change is shown only when the previous-period count is non-zero.
+* Added trend charts for registrations, new rental listings, first-time service-provider onboarding, enquiries, rental applications, service requests, and finance-authorized transaction outcomes.
+* Added actual status/category/county breakdowns, user-profile composition, recent business events, and current service/rental operations counts. Empty ranges render explicit empty states rather than fabricated values.
+* Added unit occupancy based only on units explicitly marked `occupied` or `vacant`; reserved, maintenance, unavailable, and other statuses are excluded from the denominator.
+* Added the Analytics navigation entry. Route access requires `admin.users.view`, matching the platform analytics API permission.
+* Updated Admin shared CSS with responsive metric, chart, range-filter, breakdown, and activity layouts.
+
+### Files changed for analytics
+
+| File | Change |
+|---|---|
+| `Client/src/app/(portal)/admin/page.tsx` | Connects the executive overview to the shared intelligence component. |
+| `Client/src/app/(portal)/admin/analytics/page.tsx` | Adds the detailed Analytics route. |
+| `Client/src/components/admin-intelligence.tsx` | Implements date filters, dashboard metrics, charts, breakdowns, activity and permission-gated finance/audit views. |
+| `Client/src/components/admin-workspace.tsx` | Adds Analytics navigation and route permission handling. |
+| `Client/src/app/globals.css` | Adds responsive Analytics presentation styles while retaining the existing dirty Admin/rental styling. |
+| `Client/src/app/(portal)/admin/admin-overview.test.tsx` | Covers real dashboard responses, date filtering, empty states, finance currency separation, and request permissions. |
+| `Client/src/components/admin-workspace.test.tsx` | Covers Analytics navigation and route access. |
+| `server/src/modules/admin-analytics/admin-analytics.{controller,repository,routes,schema,service}.ts` | Adds bounded platform aggregation and the permission-protected overview endpoint. |
+| `server/src/modules/admin-analytics/admin-analytics.{repository,routes,schema}.test.ts` | Tests date validation, aggregation windows/currency grouping, and route permission wiring. |
+| `server/src/modules/admin-finance/admin-finance.{controller,repository,routes,schema,service}.ts` | Adds currency-separated payment trends and finance-permission-protected recent payment outcomes. |
+| `server/src/modules/auth/admin.routes.ts` | Mounts the analytics router under the existing Admin API. |
+| `docs/reports/GET_KEJA_UNIFIED_PLATFORM_ADMIN_IMPLEMENTATION_REPORT.md` | Records this analytics implementation and its verification. |
+
+The already-dirty rental pages and rental workflow tests were not changed during this analytics iteration.
+
+### Data sources and permission boundaries
+
+| Data | Backend source | Access and caveats |
+|---|---|---|
+| User totals, enabled accounts, house seekers, and profile composition | `users`, `specialized_profiles` | `/api/v1/auth/admin/analytics/overview`; requires `admin.users.view`. Enabled accounts are not represented as daily active users. |
+| Provider counts, onboarding, category and verification | `specialized_profiles` and profile-verification records | Provider onboarding counts each account on its first provider-profile creation. Profile composition can overlap when an account has multiple profile categories. |
+| Property inventory, units, listing status, and county distribution | `properties`, `units`, `property_listings` | Same platform analytics permission. Occupancy uses only occupied/vacant unit statuses. |
+| Enquiries, rental applications, service requests and their available lifecycle history | Existing marketplace tables and history records | Trends and activity are date-bounded. Recent activity is a bounded summary, not a paginated event-log export. |
+| Payment value, counts, status trends and recent outcomes | `payment_transactions` using payment date and recorded currency | `/api/v1/admin/finance/trends`; requires `finance.overview.view`. Monetary values remain separated by currency. Recent amounts/outcomes are returned only by this finance-protected endpoint. These are payment transaction amounts, not platform revenue, commission, landlord earnings, or provider payouts. |
+| Authorization/admin audit | Existing authorization audit API | Requested only with `admin.audit.view` and displayed separately from business activity. |
+| Moderation queue | Existing listing moderation API | Requested only with `property.moderate`; no moderation data is requested for users without that permission. |
+
+The overview API is bounded to a maximum one-year date range and returns compact aggregate data. The finance event list is limited to 10 records; the business activity feed is limited to 12. No paginated analytics-event API was found. The bounded export engine documented below can export authorized analytics summaries, not unlimited event histories.
+
+### Measures intentionally not presented
+
+Daily active usage, listing impressions/views, platform revenue or commission, provider payouts, and global arrears are not reported because the reviewed analytics sources do not provide safe authoritative measures for those concepts. Existing invoice/deposit overview aggregates combine amounts without grouping by currency, so those totals are not copied into this dashboard. Rental billing/arrears therefore remain in the existing finance workspace pending currency-safe, authoritative aggregation.
+
+### Verification
+
+| Check | Result |
+|---|---|
+| Client Admin overview and access tests | Passed: 25 tests in 2 files (including date-filter requests, empty states, access boundaries, and responsive navigation behavior). |
+| Backend analytics aggregation/schema/route tests | Passed: 6 tests in 3 files using the repository's dedicated disposable PostgreSQL/Redis configuration. The repository query tests mock database results; no production/shared database was used. |
+| Client TypeScript (`npx tsc --noEmit`) | Passed. |
+| Client ESLint on changed Admin TypeScript/TSX files | Passed. |
+| Client Prettier check on changed Admin files and shared CSS | Passed. |
+| Backend TypeScript (`node --max-old-space-size=4096 ./node_modules/typescript/bin/tsc --noEmit`) | Passed. |
+| Client production build (`npm run build`) | Passed; Next.js generated `/admin` and `/admin/analytics` routes. |
+| `git diff --check` | Passed. |
+
+The isolated test containers were stopped after verification. No migrations, deployment, production changes, commit, or push occurred. These checks verify local compilation, route generation, permission wiring, and isolated unit-level aggregation behavior; they do not claim a live production deployment or production-data reconciliation.
+
+## 14. Central export engine
+
+### User-facing experience
+
+* Added `/admin/exports` as the shared export workspace, with permission-filtered reports, CSV/XLSX/PDF selection, supported search/status/date filters, column selection, immediate download, and recent export audit history.
+* Added reusable module links to the export workspace. URL-backed filters, including date values, are carried into the export form; dates are normalized to ISO calendar dates.
+* Downloads are generated synchronously and returned with private/no-store response headers. Generated files are not retained, so there is no background progress state, download URL, or expiry period to misrepresent.
+* The export history displays audit metadata only. It never contains report contents, filters, credentials, or retained file paths.
+
+### Data, authorization, and safeguards
+
+* Added the authenticated `/api/v1/auth/admin/exports` endpoints for permitted report discovery, bounded export generation, and paginated export history.
+* Reused existing Admin, analytics, finance, rental, profile, and authorization-audit repositories. New SQL is confined to the export repository and only selects wallet ledger fields needed for reports.
+* Each report has an existing granular permission; provider verification exports are restricted to the canonical super-admin role. History is limited to reports allowed by the caller's permissions, while `admin.audit.view` permits viewing authorized administrators' export events.
+* Exports are bounded to 5,000 rows, read in batches of 100, and reject larger datasets with a filter-narrowing response. Export requests are rate limited to 10 per minute per administrator.
+* CSV quoting and formula-injection protection, XLSX formula protection and workbook formatting, and branded paginated PDF output are centralized in one renderer.
+* Password hashes, MFA secrets, tokens, callback payloads, and other report-irrelevant sensitive fields are excluded. Financial reports use existing authoritative records and do not invent payout, commission, or revenue figures.
+
+### Verification
+
+| Check | Result |
+|---|---|
+| Export renderer and service tests | Passed: 8 tests in 2 files, covering CSV escaping/formula safety, XLSX structure/empty output, PDF pagination/empty output, permissions, sensitive-field exclusion, date forwarding, and the 5,000-row cap. |
+| Client authenticated download API tests | Passed: 8 tests. |
+| Client export-page interaction tests | Passed: 2 tests, including actual download initiation and visible history-access errors. |
+| Client full test suite | Passed: 246 tests in 41 files, including the export-page tests. |
+| Client type-check, ESLint, Prettier, and production build | Passed. The build generated `/admin/exports`. |
+| Export server-module TypeScript check | Passed with the existing Express request declarations included. |
+| Fresh disposable PostgreSQL migrations | Passed: all 214 migrations applied to the dedicated test database on port 55432. |
+| Full server test suite | Not verified: the complete run did not finish within the allotted check window. An initial run before migrations failed on absent tables; the rerun after applying migrations was stopped before producing final counts. No complete-suite pass is claimed. |
+| `git diff --check` | Passed at final handoff. |
+
+No production/shared database, live deployment, commit, or push was used. Full backend-suite results remain a verification limitation; focused export tests and a strict TypeScript check cover the new server module.

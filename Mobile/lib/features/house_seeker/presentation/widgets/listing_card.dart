@@ -3,7 +3,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:get_keja_mobile/app/theme/design_system.dart';
 import 'package:get_keja_mobile/features/house_seeker/domain/entities/house_seeker_models.dart';
 import 'package:get_keja_mobile/features/house_seeker/presentation/widgets/format_utils.dart';
-import 'package:get_keja_mobile/features/house_seeker/presentation/widgets/price_label_logic.dart';
+import 'package:get_keja_mobile/features/house_seeker/presentation/widgets/listing_price_label.dart';
 import 'package:get_keja_mobile/l10n/generated/app_localizations.dart';
 
 String _audienceLabel(AppLocalizations l10n, String key) {
@@ -72,23 +72,7 @@ class HouseSeekerListingCard extends ConsumerWidget {
   @override
   Widget build(BuildContext context, WidgetRef ref) {
     final unavailable = showStatusBadge && listing.listingStatus != 'published';
-    final priceLabel = inventoryPriceLabel(
-      pricing: listing.pricing == null
-          ? null
-          : PriceLabelInput(
-              amount: listing.pricing!.amount,
-              priceBasis: listing.pricing!.priceBasis,
-              priceFrequency: listing.pricing!.priceFrequency,
-              negotiable: listing.pricing!.negotiable,
-            ),
-      roomPrice: listing.roomPrice,
-      roomPriceUnit: listing.roomPriceUnit,
-      roomPriceFrequency: listing.roomPriceFrequency,
-      bedPrice: listing.bedPrice,
-      bedPriceUnit: listing.bedPriceUnit,
-      rentAmount: listing.rentAmount,
-      format: formatPrice,
-    );
+    final priceLabel = listingPriceLabel(listing, format: formatPrice);
     return Card(
       clipBehavior: Clip.antiAlias,
       margin: const EdgeInsets.only(bottom: AppSpacing.md),

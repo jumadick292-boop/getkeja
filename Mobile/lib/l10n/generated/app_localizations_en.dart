@@ -556,6 +556,35 @@ class AppLocalizationsEn extends AppLocalizations {
   String get whatDoYouNeed => 'What do you need?';
 
   @override
+  String get findAvailableHomes => 'Find available homes';
+
+  @override
+  String get discoverSearchSaveHomes =>
+      'Discover, search and save rental homes';
+
+  @override
+  String get siteVisitSafety => 'Site visit safety';
+
+  @override
+  String get manageTemporaryLocationSharing =>
+      'Manage temporary location sharing';
+
+  @override
+  String get forLandlords => 'For landlords';
+
+  @override
+  String get manageYourProperties => 'Manage your properties';
+
+  @override
+  String get forProviders => 'For providers';
+
+  @override
+  String get providerOnboardingAndSetup => 'Provider onboarding & setup';
+
+  @override
+  String get openProviderDashboard => 'Open provider dashboard';
+
+  @override
   String get whatAreYouLookingFor => 'What are you looking for?';
 
   @override
@@ -615,7 +644,7 @@ class AppLocalizationsEn extends AppLocalizations {
 
   @override
   String get homeHeroDescription =>
-      'Verified listings, trusted landlords and honest prices across Nairobi.';
+      'Explore available homes and trusted local services across Kenya.';
 
   @override
   String get searchSuburbEstatePrice => 'Search suburb, estate or price';

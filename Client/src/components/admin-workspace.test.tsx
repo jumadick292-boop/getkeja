@@ -140,6 +140,10 @@ describe("administrator workspace authorization and navigation", () => {
     expect(
       screen.getByRole("link", { name: "User management" }),
     ).toHaveAttribute("href", "/admin/users");
+    expect(screen.getByRole("link", { name: "Analytics" })).toHaveAttribute(
+      "href",
+      "/admin/analytics",
+    );
     expect(
       screen.getByRole("link", { name: "Roles & permissions" }),
     ).toHaveAttribute("href", "/admin/access");
@@ -228,6 +232,28 @@ describe("administrator workspace authorization and navigation", () => {
     );
   });
 
+  it("allows authorized user-management staff to open platform analytics", async () => {
+    navigationState.pathname = "/admin/analytics";
+    renderAdmin({
+      id: "analytics-staff",
+      email: "analytics@example.test",
+      roles: ["staff"],
+      globalRoles: ["staff"],
+      permissions: ["admin.users.view"],
+    });
+
+    expect(
+      await screen.findByText("Administrator content"),
+    ).toBeInTheDocument();
+    expect(screen.getByRole("link", { name: "Analytics" })).toHaveAttribute(
+      "href",
+      "/admin/analytics",
+    );
+    expect(
+      screen.queryByRole("link", { name: "Financial audit" }),
+    ).not.toBeInTheDocument();
+  });
+
   it("denies staff with no management permissions", async () => {
     renderAdmin({
       id: "staff-without-management-permissions",
@@ -245,6 +271,7 @@ describe("administrator workspace authorization and navigation", () => {
 
   it.each([
     "/admin/users/user-123",
+    "/admin/analytics",
     "/admin/access",
     "/admin/audit/events/event-123",
     "/admin/rentals/properties/property-123",

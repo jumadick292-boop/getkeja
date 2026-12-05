@@ -1,5 +1,11 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { cleanup, fireEvent, render, screen } from "@testing-library/react";
+import {
+  cleanup,
+  fireEvent,
+  render,
+  screen,
+  waitFor,
+} from "@testing-library/react";
 import type { ApiResult } from "@/lib/api/client";
 import RentalPropertiesPage from "./properties/page";
 import RentalListingsPage from "./listings/page";
@@ -63,6 +69,37 @@ describe("Rental operations Admin workspaces", () => {
     expect(
       await screen.findByText("A1 · vacant · 2_bedroom"),
     ).toBeInTheDocument();
+    fireEvent.click(screen.getByRole("button", { name: "Close detail" }));
+    expect(
+      screen.queryByRole("region", { name: "Property detail" }),
+    ).not.toBeInTheDocument();
+  });
+
+  it("applies rental directory filters only after submitting", async () => {
+    apiFetchMock.mockResolvedValue(
+      success({
+        items: [],
+        total: 0,
+      }),
+    );
+    render(<RentalPropertiesPage />);
+    expect(
+      await screen.findByText("No rental properties match these filters."),
+    ).toBeInTheDocument();
+    fireEvent.change(
+      screen.getByPlaceholderText("Search title, address or location"),
+      { target: { value: "Park Estate" } },
+    );
+    fireEvent.change(screen.getByRole("combobox"), {
+      target: { value: "published" },
+    });
+    expect(apiFetchMock).toHaveBeenCalledTimes(1);
+
+    fireEvent.click(screen.getByRole("button", { name: "Search" }));
+    await waitFor(() => expect(apiFetchMock).toHaveBeenCalledTimes(2));
+    expect(apiFetchMock).toHaveBeenLastCalledWith(
+      "/rental-admin/properties?limit=20&offset=0&search=Park+Estate&status=published",
+    );
   });
 
   it("renders listing moderation oversight without mutation controls", async () => {

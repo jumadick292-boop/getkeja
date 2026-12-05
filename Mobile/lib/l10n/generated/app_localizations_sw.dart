@@ -558,6 +558,35 @@ class AppLocalizationsSw extends AppLocalizations {
   String get whatDoYouNeed => 'Unahitaji nini?';
 
   @override
+  String get findAvailableHomes => 'Tafuta nyumba zinazopatikana';
+
+  @override
+  String get discoverSearchSaveHomes =>
+      'Gundua, tafuta na uhifadhi nyumba za kupangisha';
+
+  @override
+  String get siteVisitSafety => 'Usalama wa ziara ya nyumba';
+
+  @override
+  String get manageTemporaryLocationSharing =>
+      'Dhibiti kushiriki eneo kwa muda';
+
+  @override
+  String get forLandlords => 'Kwa wamiliki wa nyumba';
+
+  @override
+  String get manageYourProperties => 'Dhibiti nyumba zako';
+
+  @override
+  String get forProviders => 'Kwa watoa huduma';
+
+  @override
+  String get providerOnboardingAndSetup => 'Usajili na usanidi wa mtoa huduma';
+
+  @override
+  String get openProviderDashboard => 'Fungua dashibodi ya mtoa huduma';
+
+  @override
   String get whatAreYouLookingFor => 'Unatafuta nini?';
 
   @override
@@ -617,7 +646,7 @@ class AppLocalizationsSw extends AppLocalizations {
 
   @override
   String get homeHeroDescription =>
-      'Nyumba zilizothibitishwa, wenye nyumba wanaoaminika na bei za wazi Nairobi.';
+      'Gundua nyumba zinazopatikana na huduma za karibu zinazoaminika kote Kenya.';
 
   @override
   String get searchSuburbEstatePrice => 'Tafuta kitongoji, estate au bei';

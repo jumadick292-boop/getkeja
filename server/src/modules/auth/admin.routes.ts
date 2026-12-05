@@ -3,11 +3,15 @@ import { validate } from '../../middleware/validate.js';
 import { requireAuth, requirePermission } from './authorization.middleware.js';
 import * as adminController from './admin.controller.js';
 import * as authSchema from './auth.schema.js';
+import { createAdminAnalyticsRouter } from '../admin-analytics/admin-analytics.routes.js';
+import { createAdminExportsRouter } from '../admin-exports/admin-exports.routes.js';
 
 const router = Router();
 
 // Each Admin endpoint requires only the permission for its own operation.
 router.use(requireAuth);
+router.use('/analytics', createAdminAnalyticsRouter());
+router.use('/exports', createAdminExportsRouter());
 
 // Roles
 router.get('/roles', requirePermission('admin.roles.manage'), adminController.getRoles);

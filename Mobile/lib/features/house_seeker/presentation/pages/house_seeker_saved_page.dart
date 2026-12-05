@@ -5,6 +5,8 @@ import 'package:get_keja_mobile/app/theme/design_system.dart';
 import 'package:get_keja_mobile/core/widgets/design_widgets.dart';
 import 'package:get_keja_mobile/features/house_seeker/domain/entities/house_seeker_models.dart';
 import 'package:get_keja_mobile/features/house_seeker/presentation/state/house_seeker_state.dart';
+import 'package:get_keja_mobile/features/house_seeker/presentation/widgets/format_utils.dart';
+import 'package:get_keja_mobile/features/house_seeker/presentation/widgets/listing_price_label.dart';
 import 'package:get_keja_mobile/l10n/generated/app_localizations.dart';
 
 class HouseSeekerSavedPage extends ConsumerWidget {
@@ -240,9 +242,12 @@ class _SavedTile extends StatelessWidget {
                       color: AppColors.mutedText,
                     ),
                   ),
-                if (saved.rentAmount > 0)
+                if (saved.rentAmount > 0 ||
+                    saved.pricing != null ||
+                    saved.roomPrice != null ||
+                    saved.bedPrice != null)
                   Text(
-                    'KES ${saved.rentAmount}${_pricingLabel(saved)}',
+                    savedListingPriceLabel(saved, format: formatPrice),
                     style: AppTypography.bodyMedium.copyWith(
                       color: AppColors.brand,
                       fontWeight: FontWeight.w700,
@@ -281,10 +286,6 @@ class _SavedTile extends StatelessWidget {
       ),
     );
   }
-}
-
-String _pricingLabel(SavedListingModel saved) {
-  return '/mo';
 }
 
 class _EmptySaved extends StatelessWidget {

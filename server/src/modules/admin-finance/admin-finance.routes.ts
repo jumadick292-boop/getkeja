@@ -11,6 +11,7 @@ import {
   receiptQuerySchema,
   reconciliationExceptionQuerySchema,
   reconciliationQuerySchema,
+  trendsQuerySchema,
   transactionQuerySchema,
 } from './admin-finance.schema.js';
 
@@ -19,6 +20,7 @@ export function createAdminFinanceRouter(): Router {
   router.use(requireAuth);
 
   router.get('/overview', requirePermission('finance.overview.view'), validate(overviewQuerySchema, 'query'), controller.overview);
+  router.get('/trends', requirePermission('finance.overview.view'), validate(trendsQuerySchema, 'query'), controller.trends);
   router.get('/transactions', requirePermission('finance.transactions.view'), validate(transactionQuerySchema, 'query'), controller.transactions);
   router.get('/transactions/:id', requirePermission('finance.transactions.view'), validate(financeIdSchema, 'params'), controller.transactionDetail);
   router.get('/invoices', requirePermission('finance.invoices.view'), validate(invoiceQuerySchema, 'query'), controller.invoices);

@@ -1148,6 +1148,60 @@ abstract class AppLocalizations {
   /// **'What do you need?'**
   String get whatDoYouNeed;
 
+  /// No description provided for @findAvailableHomes.
+  ///
+  /// In en, this message translates to:
+  /// **'Find available homes'**
+  String get findAvailableHomes;
+
+  /// No description provided for @discoverSearchSaveHomes.
+  ///
+  /// In en, this message translates to:
+  /// **'Discover, search and save rental homes'**
+  String get discoverSearchSaveHomes;
+
+  /// No description provided for @siteVisitSafety.
+  ///
+  /// In en, this message translates to:
+  /// **'Site visit safety'**
+  String get siteVisitSafety;
+
+  /// No description provided for @manageTemporaryLocationSharing.
+  ///
+  /// In en, this message translates to:
+  /// **'Manage temporary location sharing'**
+  String get manageTemporaryLocationSharing;
+
+  /// No description provided for @forLandlords.
+  ///
+  /// In en, this message translates to:
+  /// **'For landlords'**
+  String get forLandlords;
+
+  /// No description provided for @manageYourProperties.
+  ///
+  /// In en, this message translates to:
+  /// **'Manage your properties'**
+  String get manageYourProperties;
+
+  /// No description provided for @forProviders.
+  ///
+  /// In en, this message translates to:
+  /// **'For providers'**
+  String get forProviders;
+
+  /// No description provided for @providerOnboardingAndSetup.
+  ///
+  /// In en, this message translates to:
+  /// **'Provider onboarding & setup'**
+  String get providerOnboardingAndSetup;
+
+  /// No description provided for @openProviderDashboard.
+  ///
+  /// In en, this message translates to:
+  /// **'Open provider dashboard'**
+  String get openProviderDashboard;
+
   /// No description provided for @whatAreYouLookingFor.
   ///
   /// In en, this message translates to:
@@ -1265,7 +1319,7 @@ abstract class AppLocalizations {
   /// No description provided for @homeHeroDescription.
   ///
   /// In en, this message translates to:
-  /// **'Verified listings, trusted landlords and honest prices across Nairobi.'**
+  /// **'Explore available homes and trusted local services across Kenya.'**
   String get homeHeroDescription;
 
   /// No description provided for @searchSuburbEstatePrice.

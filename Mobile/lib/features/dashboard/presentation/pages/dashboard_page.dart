@@ -39,16 +39,19 @@ class _HomeTab extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    final l10n = AppLocalizations.of(context)!;
+
     return SafeArea(
       bottom: false,
       child: ListView(
+        key: const ValueKey('generic-dashboard-content'),
         padding: const EdgeInsets.fromLTRB(20, 12, 20, 28),
         children: [
-          const _HomeHeader(),
+          _HomeHeader(user: user),
           const SizedBox(height: 20),
-          _HeroCard(),
+          const _HeroCard(),
           const SizedBox(height: 24),
-          const _SectionTitle(title: 'What do you need?'),
+          _SectionTitle(title: l10n.whatDoYouNeed),
           const SizedBox(height: 12),
           GridView.count(
             crossAxisCount: 2,
@@ -59,22 +62,22 @@ class _HomeTab extends StatelessWidget {
             physics: const NeverScrollableScrollPhysics(),
             children: [
               _ServiceTile(
-                label: 'Properties',
+                label: l10n.properties,
                 icon: Icons.home_outlined,
                 onTap: () => context.push('/house-seeker'),
               ),
               _ServiceTile(
-                label: 'Laundries',
+                label: l10n.laundries,
                 icon: Icons.local_laundry_service_outlined,
                 onTap: () => context.push('/laundry/orders'),
               ),
               _ServiceTile(
-                label: 'Movers',
+                label: l10n.movers,
                 icon: Icons.local_shipping_outlined,
                 onTap: () => context.push('/moving/jobs'),
               ),
               _ServiceTile(
-                label: 'Garbage',
+                label: l10n.garbage,
                 icon: Icons.delete_outline_rounded,
                 onTap: () => context.push('/garbage/jobs'),
               ),
@@ -82,45 +85,45 @@ class _HomeTab extends StatelessWidget {
           ),
           const SizedBox(height: 24),
           _SectionTitle(
-            title: 'Find available homes',
-            action: 'Search',
+            title: l10n.findAvailableHomes,
+            action: l10n.searchHomes,
             onAction: () => context.push('/house-seeker'),
           ),
           const SizedBox(height: 12),
           OutlinedButton.icon(
             onPressed: () => context.push('/house-seeker'),
             icon: const Icon(Icons.search_outlined),
-            label: const Text('Discover, search & save rental homes'),
+            label: Text(l10n.discoverSearchSaveHomes),
           ),
           const SizedBox(height: 20),
-          _SectionTitle(title: 'Site visit safety'),
+          _SectionTitle(title: l10n.siteVisitSafety),
           const SizedBox(height: 8),
           OutlinedButton.icon(
             onPressed: () => context.push('/location-sharing'),
             icon: const Icon(Icons.location_searching),
-            label: const Text('Manage temporary location sharing'),
+            label: Text(l10n.manageTemporaryLocationSharing),
           ),
           const SizedBox(height: 24),
-          const _SectionTitle(title: 'For landlords'),
+          _SectionTitle(title: l10n.forLandlords),
           const SizedBox(height: 12),
           OutlinedButton.icon(
             onPressed: () => context.push('/landlord'),
             icon: const Icon(Icons.business_center_outlined),
-            label: const Text('Manage your properties'),
+            label: Text(l10n.manageYourProperties),
           ),
           const SizedBox(height: 24),
-          const _SectionTitle(title: 'For providers'),
+          _SectionTitle(title: l10n.forProviders),
           const SizedBox(height: 12),
           OutlinedButton.icon(
             onPressed: () => context.push('/provider/onboarding'),
             icon: const Icon(Icons.assignment_turned_in_outlined),
-            label: const Text('Provider onboarding & setup'),
+            label: Text(l10n.providerOnboardingAndSetup),
           ),
           const SizedBox(height: 8),
           OutlinedButton.icon(
             onPressed: () => context.push('/provider/dashboard'),
             icon: const Icon(Icons.dashboard_outlined),
-            label: const Text('Open provider dashboard'),
+            label: Text(l10n.openProviderDashboard),
           ),
         ],
       ),
@@ -129,11 +132,18 @@ class _HomeTab extends StatelessWidget {
 }
 
 class _HomeHeader extends StatelessWidget {
-  const _HomeHeader();
+  const _HomeHeader({this.user});
+
+  final AuthUser? user;
 
   @override
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
+    final l10n = AppLocalizations.of(context)!;
+    final firstName = user?.firstName.trim();
+    final greeting = firstName != null && firstName.isNotEmpty
+        ? l10n.welcomeBack(firstName)
+        : l10n.welcomeGuest;
 
     return Row(
       children: [
@@ -162,32 +172,13 @@ class _HomeHeader extends StatelessWidget {
         ),
         const SizedBox(width: 10),
         Expanded(
-          child: Column(
-            mainAxisSize: MainAxisSize.min,
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: [
-              Row(
-                mainAxisSize: MainAxisSize.min,
-                children: [
-                  Icon(
-                    Icons.place_outlined,
-                    size: 13,
-                    color: theme.colorScheme.onSurfaceVariant,
-                  ),
-                  const SizedBox(width: 2),
-                  Flexible(
-                    child: Text(
-                      'Nairobi, Kenya',
-                      maxLines: 1,
-                      overflow: TextOverflow.ellipsis,
-                      style: AppTypography.bodySmall.copyWith(
-                        color: theme.colorScheme.onSurfaceVariant,
-                      ),
-                    ),
-                  ),
-                ],
-              ),
-            ],
+          child: Text(
+            greeting,
+            maxLines: 1,
+            overflow: TextOverflow.ellipsis,
+            style: AppTypography.titleSmall.copyWith(
+              color: theme.colorScheme.onSurfaceVariant,
+            ),
           ),
         ),
       ],
@@ -201,6 +192,7 @@ class _HeroCard extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
+    final l10n = AppLocalizations.of(context)!;
 
     return Container(
       padding: const EdgeInsets.all(20),
@@ -212,7 +204,7 @@ class _HeroCard extends StatelessWidget {
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
           Text(
-            'Find your next home',
+            l10n.findYourNextHome,
             style: AppTypography.headlineSmall.copyWith(
               color: Colors.white,
               fontWeight: FontWeight.w700,
@@ -220,12 +212,12 @@ class _HeroCard extends StatelessWidget {
           ),
           const SizedBox(height: 6),
           Text(
-            'Verified listings, trusted landlords and honest prices across Nairobi.',
+            l10n.homeHeroDescription,
             style: AppTypography.bodySmall.copyWith(color: Colors.white70),
           ),
           const SizedBox(height: 18),
           SearchBar(
-            hintText: 'Search suburb, estate or price',
+            hintText: l10n.searchSuburbEstatePrice,
             onSubmitted: (query) => context.push(
               '/properties/nearby?q=${Uri.encodeQueryComponent(query)}',
             ),

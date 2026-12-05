@@ -1,6 +1,7 @@
 import * as repo from './admin-finance.repository.js';
 
 export type OverviewQuery = { fromDate?: string; toDate?: string };
+export type TrendsQuery = { fromDate: string; toDate: string };
 export type TransactionQuery = { search?: string; status?: string; provider?: string; fromDate?: string; toDate?: string; limit: number; offset: number };
 export type InvoiceQuery = { search?: string; status?: string; propertyId?: string; tenantId?: string; fromDate?: string; toDate?: string; limit: number; offset: number };
 export type ReceiptQuery = { search?: string; status?: string; propertyId?: string; limit: number; offset: number };
@@ -10,6 +11,7 @@ export type DepositQuery = { search?: string; status?: string; propertyId?: stri
 export type AuditQuery = { type?: string; fromDate?: string; toDate?: string; limit: number; offset: number };
 
 export async function overview(query: OverviewQuery) { return repo.overview(query); }
+export async function trends(query: TrendsQuery) { return repo.trends(query); }
 export async function transactions(query: TransactionQuery) { return repo.transactions(query); }
 export async function transactionDetail(id: string) { return repo.transactionDetail(id); }
 export async function invoices(query: InvoiceQuery) { return repo.invoices(query); }

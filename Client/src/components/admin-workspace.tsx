@@ -14,6 +14,7 @@ import {
   FileWarning,
   ChevronDown,
   ClipboardList,
+  Download,
   KeyRound,
   LogOut,
   Menu,
@@ -27,6 +28,31 @@ import { useAuth } from "@/providers/auth-provider";
 
 const navigation = [
   { href: "/admin", label: "Overview", icon: Building2 },
+  {
+    href: "/admin/analytics",
+    label: "Analytics",
+    icon: Activity,
+    permission: "admin.users.view",
+  },
+  {
+    href: "/admin/exports",
+    label: "Data exports",
+    icon: ClipboardList,
+    exportPermissions: [
+      "admin.users.view",
+      "admin.audit.view",
+      "property.moderate",
+      "rental.operations.view",
+      "finance.overview.view",
+      "finance.transactions.view",
+      "finance.invoices.view",
+      "finance.receipts.view",
+      "finance.deposits.view",
+      "finance.audit.view",
+      "wallet.admin.view",
+      "wallet.admin.transactions.view",
+    ],
+  },
   {
     href: "/admin/users",
     label: "User management",
@@ -165,6 +191,27 @@ export function canEnterCentralAdminRoute(
   access: CentralAdminAccess,
   pathname: string,
 ): boolean {
+  if (pathname.startsWith("/admin/exports")) {
+    return (
+      access.isSuperAdmin ||
+      access.permissions.some((permission) =>
+        [
+          "admin.users.view",
+          "admin.audit.view",
+          "property.moderate",
+          "rental.operations.view",
+          "finance.overview.view",
+          "finance.transactions.view",
+          "finance.invoices.view",
+          "finance.receipts.view",
+          "finance.deposits.view",
+          "finance.audit.view",
+          "wallet.admin.view",
+          "wallet.admin.transactions.view",
+        ].includes(permission),
+      )
+    );
+  }
   if (access.isSuperAdmin) return true;
   if (pathname === "/admin" || pathname === "/admin/moderation/profile") {
     return (
@@ -182,6 +229,9 @@ export function canEnterCentralAdminRoute(
     return access.permissions.includes("property.moderate");
   }
   if (pathname.startsWith("/admin/users")) {
+    return access.permissions.includes("admin.users.view");
+  }
+  if (pathname.startsWith("/admin/analytics")) {
     return access.permissions.includes("admin.users.view");
   }
   if (pathname.startsWith("/admin/access")) {
@@ -265,6 +315,49 @@ export function firstCentralAdminRoute(
   );
 }
 
+function exportReportForPath(pathname: string): string | null {
+  if (pathname === "/admin") return "platform-overview";
+  if (pathname.startsWith("/admin/analytics")) return "user-growth";
+  if (pathname.startsWith("/admin/users")) return "users";
+  if (pathname.startsWith("/admin/providers/verification"))
+    return "provider-verifications";
+  if (pathname.startsWith("/admin/rentals/properties")) return "properties";
+  if (pathname.startsWith("/admin/rentals/listings")) return "listings";
+  if (pathname.startsWith("/admin/rentals/applications")) return "applications";
+  if (pathname.startsWith("/admin/rentals/tenancies")) return "tenancies";
+  if (pathname.startsWith("/admin/moderation")) return "moderation-history";
+  if (pathname.startsWith("/admin/finance/transactions")) return "transactions";
+  if (pathname.startsWith("/admin/finance/invoices")) return "invoices";
+  if (pathname.startsWith("/admin/finance/receipts")) return "receipts";
+  if (pathname.startsWith("/admin/finance/deposits")) return "deposits";
+  if (pathname.startsWith("/admin/finance/audit")) return "financial-audit";
+  if (pathname === "/admin/finance") return "financial-trends";
+  if (pathname.startsWith("/admin/audit")) return "admin-audit";
+  return null;
+}
+
+function exportFiltersForReport(report: string): string[] {
+  const filters: Record<string, string[]> = {
+    "platform-overview": ["fromDate", "toDate"],
+    "user-growth": ["fromDate", "toDate"],
+    users: ["search", "status"],
+    "provider-verifications": ["search", "status"],
+    properties: ["search", "status", "propertyType", "city", "county"],
+    listings: ["search", "status", "city", "county"],
+    applications: ["search", "status", "fromDate", "toDate"],
+    tenancies: ["search", "status"],
+    "moderation-history": ["fromDate", "toDate"],
+    transactions: ["search", "status", "provider", "fromDate", "toDate"],
+    invoices: ["search", "status", "propertyId", "fromDate", "toDate"],
+    receipts: ["search", "status", "propertyId"],
+    deposits: ["search", "status", "propertyId"],
+    "financial-trends": ["fromDate", "toDate"],
+    "financial-audit": ["type", "fromDate", "toDate"],
+    "admin-audit": ["fromDate", "toDate"],
+  };
+  return filters[report] ?? [];
+}
+
 export function AdminLayout({ children }: { children: ReactNode }) {
   const { user, loading } = useAuth();
   const pathname = usePathname();
@@ -284,6 +377,10 @@ export function AdminLayout({ children }: { children: ReactNode }) {
         permission.startsWith("finance.") ||
         permission === "rental.operations.view",
     );
+  const exportReport = exportReportForPath(pathname);
+  const exportHref = exportReport
+    ? `/admin/exports?report=${encodeURIComponent(exportReport)}`
+    : null;
 
   useEffect(() => {
     if (loading) return;
@@ -328,9 +425,15 @@ export function AdminLayout({ children }: { children: ReactNode }) {
     (item) =>
       access.isSuperAdmin ||
       (!("superAdminOnly" in item && item.superAdminOnly) &&
-        (!("permission" in item) ||
-          (typeof item.permission === "string" &&
-            permissions.includes(item.permission)))),
+        (("exportPermissions" in item &&
+          Array.isArray(item.exportPermissions) &&
+          item.exportPermissions.some((permission) =>
+            permissions.includes(permission),
+          )) ||
+          (!("exportPermissions" in item) &&
+            (!("permission" in item) ||
+              (typeof item.permission === "string" &&
+                permissions.includes(item.permission)))))),
   );
   const moderationOnly =
     access.isModerator &&
@@ -415,6 +518,35 @@ export function AdminLayout({ children }: { children: ReactNode }) {
           navigationOpen={navigationOpen}
           onToggleNavigation={() => setNavigationOpen((open) => !open)}
         />
+        {exportHref && (
+          <div className="workspace-export-quick">
+            <Link
+              href={exportHref}
+              className="workspace-button workspace-button-secondary"
+              onClick={(event) => {
+                event.preventDefault();
+                if (!exportReport) return;
+                const source = new URLSearchParams(window.location.search);
+                const target = new URLSearchParams({ report: exportReport });
+                for (const key of exportFiltersForReport(exportReport)) {
+                  const value = source.get(key);
+                  if (value) {
+                    target.set(
+                      key,
+                      key === "fromDate" || key === "toDate"
+                        ? value.slice(0, 10)
+                        : value,
+                    );
+                  }
+                }
+                router.push(`/admin/exports?${target.toString()}`);
+              }}
+            >
+              <Download size={15} aria-hidden="true" />
+              Export this module
+            </Link>
+          </div>
+        )}
         <main className="workspace-content">{children}</main>
       </div>
     </div>

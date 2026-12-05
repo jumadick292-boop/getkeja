@@ -8,6 +8,7 @@ import type {
   ReceiptQuery,
   ReconciliationExceptionQuery,
   ReconciliationQuery,
+  TrendsQuery,
   TransactionQuery,
 } from './admin-finance.service.js';
 import * as service from './admin-finance.service.js';
@@ -22,6 +23,9 @@ function send(next: NextFunction, res: Response, promise: Promise<unknown>) {
 
 export async function overview(req: AuthenticatedRequest, res: Response, next: NextFunction) {
   send(next, res, service.overview(req.query as unknown as OverviewQuery));
+}
+export async function trends(req: AuthenticatedRequest, res: Response, next: NextFunction) {
+  send(next, res, service.trends(req.query as unknown as TrendsQuery));
 }
 export async function transactions(req: AuthenticatedRequest, res: Response, next: NextFunction) {
   send(next, res, service.transactions(req.query as unknown as TransactionQuery));

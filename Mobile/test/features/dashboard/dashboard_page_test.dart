@@ -34,6 +34,42 @@ void main() {
     expect(find.text('Profile'), findsOneWidget);
   });
 
+  testWidgets('generic landing is localized and does not invent a location', (
+    tester,
+  ) async {
+    await tester.pumpWidget(
+      _app(_RecordingAuthNotifier(), locale: const Locale('sw')),
+    );
+    await tester.pumpAndSettle();
+
+    expect(find.text('Unahitaji nini?'), findsOneWidget);
+    expect(find.text('Tafuta nyumba yako inayofuata'), findsOneWidget);
+    expect(find.text('Nairobi, Kenya'), findsNothing);
+    expect(find.text('Karibu GetKeja'), findsOneWidget);
+    await tester.scrollUntilVisible(
+      find.text('Kwa wamiliki wa nyumba'),
+      300,
+      scrollable: find
+          .descendant(
+            of: find.byKey(const ValueKey('generic-dashboard-content')),
+            matching: find.byType(Scrollable),
+          )
+          .first,
+    );
+    expect(find.text('Kwa wamiliki wa nyumba'), findsOneWidget);
+    await tester.scrollUntilVisible(
+      find.text('Kwa watoa huduma'),
+      300,
+      scrollable: find
+          .descendant(
+            of: find.byKey(const ValueKey('generic-dashboard-content')),
+            matching: find.byType(Scrollable),
+          )
+          .first,
+    );
+    expect(find.text('Kwa watoa huduma'), findsOneWidget);
+  });
+
   testWidgets('profile destination opens profile and account settings', (
     tester,
   ) async {
@@ -70,7 +106,11 @@ void main() {
   });
 }
 
-Widget _app(_RecordingAuthNotifier notifier, {double textScaleFactor = 1}) {
+Widget _app(
+  _RecordingAuthNotifier notifier, {
+  double textScaleFactor = 1,
+  Locale locale = const Locale('en'),
+}) {
   final router = GoRouter(
     initialLocation: '/dashboard',
     routes: [
@@ -130,6 +170,7 @@ Widget _app(_RecordingAuthNotifier notifier, {double textScaleFactor = 1}) {
       routerConfig: router,
       localizationsDelegates: AppLocalizations.localizationsDelegates,
       supportedLocales: AppLocalizations.supportedLocales,
+      locale: locale,
       builder: (context, child) => MediaQuery(
         data: MediaQuery.of(
           context,

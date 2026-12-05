@@ -11,6 +11,10 @@ export type ApiResult<T> =
       details?: unknown;
     };
 
+export type DownloadResult =
+  | { ok: true; blob: Blob; filename: string; status: number }
+  | { ok: false; status: number; message: string };
+
 type AuthRegistration = {
   getToken: () => string | null;
   refresh: () => Promise<string | null>;
@@ -123,6 +127,66 @@ export async function apiFetch<T>(
     return {
       ok: true,
       data: (json?.data ?? json) as T,
+      status: response.status,
+    };
+  } catch (error) {
+    return {
+      ok: false,
+      status: 0,
+      message: error instanceof Error ? error.message : "Network error",
+    };
+  }
+}
+
+export async function apiDownload(
+  path: string,
+  init: RequestInit = {},
+): Promise<DownloadResult> {
+  try {
+    const token = authRegistration?.getToken() ?? null;
+    const send = async (accessToken: string | null) => {
+      const headers = new Headers(init.headers);
+      if (!headers.has("Content-Type")) {
+        headers.set("Content-Type", "application/json");
+      }
+      if (accessToken) headers.set("Authorization", `Bearer ${accessToken}`);
+      return fetch(`${API_BASE}${path}`, {
+        ...init,
+        credentials: "include",
+        headers,
+      });
+    };
+
+    let response = await send(token);
+    if (response.status === 401 && authRegistration) {
+      const refreshedToken = await refreshAuthSession();
+      if (refreshedToken) response = await send(refreshedToken);
+    }
+
+    if (!response.ok) {
+      const text = await response.text();
+      let message = response.statusText || "Download failed";
+      try {
+        const body = JSON.parse(text) as { message?: string };
+        message = body.message ?? message;
+      } catch {
+        if (text) message = text;
+      }
+      return { ok: false, status: response.status, message };
+    }
+
+    const disposition = response.headers.get("Content-Disposition") ?? "";
+    const encodedFilename = disposition.match(
+      /filename\*=UTF-8''([^;]+)/i,
+    )?.[1];
+    const plainFilename = disposition.match(/filename="?([^";]+)"?/i)?.[1];
+    const filename = encodedFilename
+      ? decodeURIComponent(encodedFilename)
+      : (plainFilename ?? "get-keja-export");
+    return {
+      ok: true,
+      blob: await response.blob(),
+      filename: filename.replace(/[\\/:*?"<>|]/g, "_"),
       status: response.status,
     };
   } catch (error) {

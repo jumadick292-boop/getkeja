@@ -7,6 +7,7 @@ import 'package:get_keja_mobile/core/widgets/design_widgets.dart';
 import 'package:get_keja_mobile/features/house_seeker/domain/entities/house_seeker_models.dart';
 import 'package:get_keja_mobile/features/house_seeker/presentation/state/house_seeker_state.dart';
 import 'package:get_keja_mobile/features/house_seeker/presentation/widgets/format_utils.dart';
+import 'package:get_keja_mobile/features/house_seeker/presentation/widgets/listing_price_label.dart';
 import 'package:get_keja_mobile/l10n/generated/app_localizations.dart';
 
 class HouseSeekerListingDetailPage extends ConsumerWidget {
@@ -150,9 +151,13 @@ class _DetailContentState extends ConsumerState<_DetailContent> {
                     const SizedBox(width: AppSpacing.sm),
                     Flexible(
                       child: Text(
-                        widget.listing.rentAmount == null
+                        widget.listing.rentAmount == null &&
+                                widget.listing.pricing == null
                             ? l10n.priceOnRequest
-                            : '${formatPrice(widget.listing.rentAmount)}${widget.listing.pricingLabel}',
+                            : listingPriceLabel(
+                                widget.listing,
+                                format: formatPrice,
+                              ),
                         style: AppTypography.titleLarge.copyWith(
                           color: AppColors.brand,
                           fontWeight: FontWeight.w700,
@@ -1639,11 +1644,7 @@ class _RelatedPropertyCard extends StatelessWidget {
                   ),
                   const SizedBox(height: AppSpacing.xs),
                   Text(
-                    '${formatPrice(listing.rentAmount)}${listing.rentAmount != null
-                        ? listing is ListingDetailModel
-                              ? (listing as ListingDetailModel).pricingLabel
-                              : '/month'
-                        : ''}',
+                    listingPriceLabel(listing, format: formatPrice),
                     style: AppTypography.titleMedium.copyWith(
                       color: AppColors.brand,
                       fontWeight: FontWeight.w700,

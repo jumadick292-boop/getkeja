@@ -542,6 +542,12 @@ class SavedListingModel {
     this.availableFrom,
     this.availableTo,
     this.publishedAt,
+    this.pricing,
+    this.roomPrice,
+    this.roomPriceUnit,
+    this.roomPriceFrequency,
+    this.bedPrice,
+    this.bedPriceUnit,
   });
 
   final String savedId;
@@ -571,6 +577,12 @@ class SavedListingModel {
   final String? availableFrom;
   final String? availableTo;
   final String? publishedAt;
+  final StructuredPricing? pricing;
+  final num? roomPrice;
+  final String? roomPriceUnit;
+  final String? roomPriceFrequency;
+  final num? bedPrice;
+  final String? bedPriceUnit;
 
   bool get isAvailable => listingStatus == 'published';
 
@@ -614,6 +626,14 @@ class SavedListingModel {
       availableFrom: json['availableFrom'] as String?,
       availableTo: json['availableTo'] as String?,
       publishedAt: json['publishedAt'] as String?,
+      pricing: StructuredPricing.fromJson(
+        (json['pricing'] as Map?)?.cast<String, dynamic>(),
+      ),
+      roomPrice: json['roomPrice'] as num?,
+      roomPriceUnit: json['roomPriceUnit'] as String?,
+      roomPriceFrequency: json['roomPriceFrequency'] as String?,
+      bedPrice: json['bedPrice'] as num?,
+      bedPriceUnit: json['bedPriceUnit'] as String?,
     );
   }
 }
@@ -1360,9 +1380,7 @@ class ComparisonRemoveResult {
   final bool removed;
 
   factory ComparisonRemoveResult.fromJson(Map<String, dynamic> json) {
-    return ComparisonRemoveResult(
-      removed: json['removed'] as bool? ?? false,
-    );
+    return ComparisonRemoveResult(removed: json['removed'] as bool? ?? false);
   }
 }
 
