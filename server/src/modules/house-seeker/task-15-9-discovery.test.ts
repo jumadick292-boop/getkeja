@@ -85,7 +85,9 @@ async function createProperty(opts: { intent?: string; category?: string; typeKe
   unitId = unit.rows[0].id as string;
 }
 
-async function createListing(opts: { status?: string; rent?: number | null; unitRent?: number | null } = {}) {
+async function createListing(
+  opts: { status?: string; rent?: number | null; unitRent?: number | null } = {},
+): Promise<string> {
   if (typeof opts.unitRent === 'number') {
     await pool.query(`UPDATE units SET rent_amount = $2 WHERE id = $1`, [unitId, opts.unitRent]);
   }
@@ -96,6 +98,7 @@ async function createListing(opts: { status?: string; rent?: number | null; unit
     [propertyId, unitId, opts.status ?? 'published', opts.rent === undefined ? 45000 : opts.rent, (opts.status ?? 'published') === 'published' ? new Date() : null, ownerUserId],
   );
   listingId = listing.rows[0].id as string;
+  return listingId;
 }
 
 async function addPropertyPricing(subjectType: string, subjectId: string | null, amount: number, basis = 'per_property', frequency = 'monthly') {
@@ -163,30 +166,37 @@ afterEach(async () => {
 
 describe('Published-only, category and intent discovery', () => {
   it('returns only published listings', async () => {
-    await createListing({ status: 'published' });
-    await createListing({ status: 'draft', rent: 50000 });
+    const publishedListingId = await createListing({ status: 'published' });
+    const draftListingId = await createListing({ status: 'draft', rent: 50000 });
     const res = await request(app).get(SEARCH).set(auth(seekerToken));
     expect(res.status).toBe(200);
     expect(res.body.items.every((i: { listingStatus?: string }) => i.listingStatus !== 'draft')).toBe(true);
-    expect(res.body.total).toBe(1);
+    const resultListingIds = res.body.items.map((item: { listingId: string }) => item.listingId);
+    expect(resultListingIds).toContain(publishedListingId);
+    expect(resultListingIds).not.toContain(draftListingId);
   });
 
   it('filters by market category', async () => {
-    await createListing();
+    const residentialListingId = await createListing();
     const res = await request(app).get(SEARCH).query({ marketCategory: 'commercial' }).set(auth(seekerToken));
-    expect(res.body.total).toBe(0);
+    expect(res.body.items.every((item: { marketCategory: string }) => item.marketCategory === 'commercial')).toBe(true);
+    expect(res.body.items.map((item: { listingId: string }) => item.listingId)).not.toContain(residentialListingId);
     const res2 = await request(app).get(SEARCH).query({ marketCategory: 'residential' }).set(auth(seekerToken));
-    expect(res2.body.total).toBe(1);
+    expect(res2.body.items.every((item: { marketCategory: string }) => item.marketCategory === 'residential')).toBe(true);
+    expect(res2.body.items.map((item: { listingId: string }) => item.listingId)).toContain(residentialListingId);
   });
 
   it('separates rent from sale by intent', async () => {
     await createProperty({ intent: 'sale' });
-    await createListing();
+    const saleListingId = await createListing();
     const rent = await request(app).get(SEARCH).query({ intent: 'rent' }).set(auth(seekerToken));
-    expect(rent.body.total).toBe(0);
+    expect(rent.body.items.every((item: { listingIntent: string }) => item.listingIntent === 'rent')).toBe(true);
+    expect(rent.body.items.map((item: { listingId: string }) => item.listingId)).not.toContain(saleListingId);
     const sale = await request(app).get(SEARCH).query({ intent: 'sale' }).set(auth(seekerToken));
-    expect(sale.body.total).toBe(1);
-    expect(sale.body.items[0].listingIntent).toBe('sale');
+    expect(sale.body.items.map((item: { listingId: string }) => item.listingId)).toContain(saleListingId);
+    expect(sale.body.items.find((item: { listingId: string }) => item.listingId === saleListingId)).toMatchObject({
+      listingIntent: 'sale',
+    });
   });
 
   it('paginates and combines filters', async () => {
@@ -265,19 +275,32 @@ describe('Legacy classification safety (Phase E)', () => {
 
 describe('Map, saved-search dedup, provider authorization, archival', () => {
   it('map results exclude unpublished listings', async () => {
-    await createListing({ status: 'published' });
+    const mapListingId = await createListing({ status: 'published' });
+    const latitude = -1.05 + Math.random() * 0.1;
+    const longitude = 36.0 + Math.random() * 0.1;
+    await pool.query('UPDATE properties SET latitude = $2, longitude = $3 WHERE id = $1', [
+      propertyId,
+      latitude,
+      longitude,
+    ]);
+    const bounds = {
+      north: latitude + 0.0001,
+      south: latitude - 0.0001,
+      east: longitude + 0.0001,
+      west: longitude - 0.0001,
+    };
     const map = await request(app)
       .get('/api/v1/house-seeker/listings/map')
-      .query({ north: 0, south: -5, east: 40, west: 30 })
+      .query(bounds)
       .set(auth(seekerToken));
     expect(map.status).toBe(200);
-    expect(map.body.count).toBe(1);
-    await pool.query(`UPDATE property_listings SET status = 'draft' WHERE id = $1`, [listingId]);
+    expect(map.body.items.map((item: { listingId: string }) => item.listingId)).toContain(mapListingId);
+    await pool.query(`UPDATE property_listings SET status = 'draft' WHERE id = $1`, [mapListingId]);
     const map2 = await request(app)
       .get('/api/v1/house-seeker/listings/map')
-      .query({ north: 0, south: -5, east: 40, west: 30 })
+      .query(bounds)
       .set(auth(seekerToken));
-    expect(map2.body.count).toBe(0);
+    expect(map2.body.items.map((item: { listingId: string }) => item.listingId)).not.toContain(mapListingId);
   });
 
   it('deduplicates saved-search alerts per listing', async () => {
